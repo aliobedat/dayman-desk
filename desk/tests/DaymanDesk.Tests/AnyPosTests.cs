@@ -782,7 +782,7 @@ public static class AnyPosTests
             Assert.Equal("K7Q2M9XP0A", doc.RootElement.GetProperty("code").GetString(), "binds the printed code");
             Assert.Equal("10432", doc.RootElement.GetProperty("invoiceNo").GetString(), "invoice from the OCR");
             Assert.Equal("6.670", doc.RootElement.GetProperty("amount").GetString(), "amount from the OCR");
-            Assert.Equal("K7Q2M9XP0A", rig.Cfg.Current.PrintedCodes["2026-11-20|10432"], "remembered for a reprint");
+            Assert.Equal("K7Q2M9XP0A", rig.Cfg.Current.PrintedCodes["2026-11-20|10432|6670"], "remembered for a reprint");
         }
         finally { server.StopAll(); }
     }
@@ -1109,5 +1109,52 @@ public static class AnyPosTests
         rig.Ocr.LanguageTag = "en-US";
         await rig.Agent.ProcessJobAsync(Receipts.Raster(), 5, 1);
         Assert.Equal(1, reconfirm, "a later change still asks again");
+    }
+
+    // ---------- WO-118 ----------
+
+    /// <summary>The POS prints two copies of one image receipt: the second takes no pool code, the first copy's code stands.</summary>
+    public static async Task TestSecondCopyOfImageReceiptTakesNoPoolCode()
+    {
+        var rig = PoolRig(400, "K7Q2M9XP0A", "K7Q2M9XP0B");
+        rig.Ocr.Read = _ => OcrReceipt;
+        var first = await rig.Agent.ProcessJobAsync(Receipts.Raster(), 5, 1, printer: "POS-80");
+        rig.Now += TimeSpan.FromSeconds(5);
+        var second = await rig.Agent.ProcessJobAsync(Receipts.Raster(), 5, 2, printer: "POS-80");
+        Assert.True(first.QrPrinted && first.Registered, first.Status);
+        Assert.True(rig.Printed.All(b => !HasUrl(b, PoolBase + "K7Q2M9XP0B")), "no fresh code for the copy");
+        Assert.Equal("K7Q2M9XP0B", rig.Cfg.Current.CodePool.Single().Code, "the second code stays in the pool");
+        Assert.True(rig.Calls("/receipt").All(b => b.Contains("K7Q2M9XP0A")), "both bind the first copy's code");
+        Assert.True(!second.Status.Contains("لا يعمل"), second.Status);
+        Assert.Equal(0, rig.Cfg.Current.VoidCodes.Count, "nothing to void");
+        // Another printer, or after 60 s, is a new receipt.
+        rig.Now += TimeSpan.FromSeconds(61);
+        await rig.Agent.ProcessJobAsync(Receipts.Raster(), 5, 3, printer: "POS-80");
+        Assert.True(rig.Printed.Any(b => HasUrl(b, PoolBase + "K7Q2M9XP0B")), "later: an instant qr again");
+    }
+
+    /// <summary>An instant QR whose picture turns out unreadable (or not a receipt) is reported for voiding.</summary>
+    public static async Task TestUnboundInstantCodeIsVoided()
+    {
+        var rig = PoolRig(400, "K7Q2M9XP0A", "K7Q2M9XP0B");
+        rig.Ocr.Read = _ => new[] { "مطعم جمرة", "شكرا لزيارتكم" };
+        var rec = await rig.Agent.ProcessJobAsync(Receipts.Raster(), 5, 1, printer: "POS-80");
+        Assert.True(rec.QrPrinted == false && !rec.Registered, rec.Status);
+        Assert.True(rig.Printed.Any(b => HasUrl(b, PoolBase + "K7Q2M9XP0A")), "the instant slip printed");
+        Assert.Equal("K7Q2M9XP0A", rig.Cfg.Current.VoidCodes.Single(), "reported for voiding");
+        Assert.Equal(0, rig.Calls("/receipt").Count, "never bound");
+    }
+
+    /// <summary>An instant QR on an amount out of range: the binding is still sent, so the server voids the code.</summary>
+    public static async Task TestOutOfRangeInstantCodeIsSentForVoiding()
+    {
+        var rig = PoolRig(400, "K7Q2M9XP0A");
+        rig.Ocr.Read = _ => new[] { "مطعم جمرة", "رقم الفاتورة: ١٠٤٣٢", "الإجمالي: 0.500 د.أ", "شكرا لزيارتكم" };
+        rig.Http.Respond = (r, _) => r.RequestUri!.AbsolutePath.EndsWith("/receipt")
+            ? FakeHandler.Json(422, "{\"error\":\"OUT_OF_RANGE\"}") : new HttpResponseMessage(HttpStatusCode.NoContent);
+        var rec = await rig.Agent.ProcessJobAsync(Receipts.Raster(), 5, 1, printer: "POS-80");
+        Assert.True(rig.Calls("/receipt").Single().Contains("K7Q2M9XP0A"), "binding sent with the printed code");
+        Assert.True(rec.Status.Contains("المبلغ خارج الحد"), rec.Status);
+        Assert.Equal(0, rig.Cfg.Current.VoidCodes.Count, "the server voids it on its refusal");
     }
 }

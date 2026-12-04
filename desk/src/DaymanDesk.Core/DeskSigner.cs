@@ -124,5 +124,19 @@ public static class DeskSigner
 public static class Amman
 {
     public static readonly TimeSpan Offset = TimeSpan.FromHours(3);
-    public static DateTimeOffset Now => DateTimeOffset.UtcNow.ToOffset(Offset);
+    static long _correctionTicks;
+
+    /// <summary>
+    /// WO-118: the server's clock minus this PC's, learned from the last heartbeat (DeskAgent sets it; zero before
+    /// any). Old Windows 7 PCs are often an hour off: every Amman day and time goes by the server's clock.
+    /// </summary>
+    public static TimeSpan Correction
+    {
+        get => TimeSpan.FromTicks(System.Threading.Interlocked.Read(ref _correctionTicks));
+        set => System.Threading.Interlocked.Exchange(ref _correctionTicks, value.Ticks);
+    }
+
+    /// <summary>The PC's own clock in Amman time, uncorrected (what the correction is measured against).</summary>
+    public static DateTimeOffset PcNow => DateTimeOffset.UtcNow.ToOffset(Offset);
+    public static DateTimeOffset Now => (DateTimeOffset.UtcNow + Correction).ToOffset(Offset);
 }

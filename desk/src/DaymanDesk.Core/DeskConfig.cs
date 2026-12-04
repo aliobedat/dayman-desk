@@ -104,6 +104,15 @@ public sealed class DeskConfig
     public bool KeyRegistered { get; set; }
     public long NextSeq { get; set; } = 1;
 
+    /// <summary>
+    /// WO-118: unbound pool codes whose slip printed but that will never be bound (not a receipt, unreadable, a dropped
+    /// queue item). Sent with the next /codes call («void») so the server voids them; cleared once sent.
+    /// </summary>
+    public List<string> VoidCodes { get; set; } = new();
+
+    /// <summary>WO-118: the server's clock minus this PC's (ms), from the last heartbeat; 0 before any.</summary>
+    public long ClockOffsetMs { get; set; }
+
     // Learned from the shop's receipts
     public int? CodePage { get; set; }
     public int? CodeTable { get; set; }
@@ -165,6 +174,7 @@ public sealed class DeskConfig
         UnknownFormatsReported ??= new();
         CodePool ??= new();
         PrintedCodes ??= new();
+        VoidCodes ??= new();
         if (Printers.Count == 0 && !string.IsNullOrEmpty(PrinterName))
             Printers.Add(new PrinterRoute
             {
@@ -279,9 +289,22 @@ public sealed class ConfigStore
         var main = TryRead(_path);
         if (main != null) return main;
         var bak = TryRead(BackupPath);
-        if (bak != null) { LoadedFromBackup = true; return bak; }
+        if (bak != null)
+        {
+            LoadedFromBackup = true;
+            // WO-118: config.json.bak is up to a minute older than the lost config.json. A signed seq is never reused,
+            // and the first pool codes (taken first) may already be on a printed slip: forgotten here, never printed again.
+            bak.NextSeq += BackupSeqMargin;
+            bak.CodePool.RemoveRange(0, Math.Min(BackupPoolMargin, bak.CodePool.Count));
+            return bak;
+        }
         return new DeskConfig();
     }
+
+    /// <summary>WO-118: what a restore from config.json.bak skips (seqs) and drops (pool codes from the front).</summary>
+    public const int BackupSeqMargin = 1000, BackupPoolMargin = 50;
+    /// <summary>WO-118: config.json.bak is rewritten at most this often (and whenever the stored token changes).</summary>
+    public static readonly TimeSpan BackupEvery = TimeSpan.FromMinutes(1);
 
     static DeskConfig? TryRead(string path)
     {
@@ -323,20 +346,38 @@ public sealed class ConfigStore
         }
     }
 
+    /// <summary>
+    /// WO-118: a change in memory only, for the print path (a pool code is taken before its slip prints); the next
+    /// Update writes it, which the caller does right after printing.
+    /// </summary>
+    public void UpdateInMemory(Action<DeskConfig> change)
+    {
+        lock (_lock) change(Current);
+    }
+
+    // WO-118: the change and its serialization happen under _lock; the disk write under _writeLock, so a slow flush
+    // never holds back a change in memory. A write older than the one already on disk is skipped (it is contained in it).
+    readonly object _writeLock = new();
+    long _serialized, _written;
+    DateTime _lastBackupUtc = DateTime.MinValue;
+    (string?, string?) _backupToken;
+
     public void Update(Action<DeskConfig> change)
     {
+        string json;
+        long version;
+        (string?, string?) token;
         lock (_lock)
         {
             change(Current);
             var c = Current;
-            bool migrated = false;
             if (_protector != null)
             {
                 if (_plainPending != null && c.DeviceToken == _plainPending)
                 {
                     var s = _migrationAllowed ? Seal(c.DeviceToken) : null;
                     if (s == null) { c.TokenPlain = _plainPending; c.TokenProtected = null; } // the v0 token stays as it was
-                    else { c.TokenProtected = s; c.TokenPlain = null; _plainPending = null; migrated = TokenMigrated = true; }
+                    else { c.TokenProtected = s; c.TokenPlain = null; _plainPending = null; TokenMigrated = true; }
                 }
                 else
                 {
@@ -347,21 +388,37 @@ public sealed class ConfigStore
             }
             else c.TokenPlain = string.IsNullOrEmpty(c.DeviceToken) ? null : c.DeviceToken;
             c.MirrorLegacy();
-            Write();
-            // Again: the first write moved the plain-token file to config.json.bak.
-            if (migrated) Write();
+            json = JsonSerializer.Serialize(c, WriteOptions);
+            version = ++_serialized;
+            token = (c.TokenPlain, c.TokenProtected);
+        }
+        lock (_writeLock)
+        {
+            if (version <= _written) return; // a later state is already on disk
+            Write(json, token);
+            _written = version;
         }
     }
 
-    void Write()
+    static readonly JsonSerializerOptions WriteOptions = new(DeskApiClient.Json) { WriteIndented = true };
+
+    void Write(string json, (string?, string?) token)
     {
         var dir = System.IO.Path.GetDirectoryName(_path);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
         var tmp = _path + ".tmp";
-        FileUtil.WriteAllTextDurable(tmp, JsonSerializer.Serialize(Current, new JsonSerializerOptions(DeskApiClient.Json) { WriteIndented = true }));
-        // Keep the last good file: the watchdog falls back to it if config.json is ever unreadable.
-        if (TryRead(_path) != null) FileUtil.WriteAllBytesDurable(BackupPath, File.ReadAllBytes(_path));
+        FileUtil.WriteAllTextDurable(tmp, json);
         FileUtil.MoveOverwrite(tmp, _path);
+        // Keep a recent good copy: the watchdog falls back to it if config.json is ever unreadable. WO-118: written from
+        // this same text (never re-read), at most once a minute, and at once when the stored token changed (a plain or
+        // revoked token never lingers in it). The first write after a start always refreshes it.
+        var now = DateTime.UtcNow;
+        if (token != _backupToken || now - _lastBackupUtc >= ConfigStore.BackupEvery || now < _lastBackupUtc)
+        {
+            FileUtil.WriteAllTextDurable(BackupPath, json);
+            _lastBackupUtc = now;
+            _backupToken = token;
+        }
     }
 
     /// <summary>

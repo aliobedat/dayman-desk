@@ -1,7 +1,7 @@
-# Dayman Desk API contract (v1.4 WO-97, Ali 26 Nov 2026; v1.3 WO-94, Ali 25 Nov 2026; v1.2 WO-90 and v1.1, Ali 20 Nov 2026; v1 19 Nov 2026)
+# Dayman Desk API contract (v1.5 WO-117, Ali 4 Dec 2026; v1.4 WO-97, Ali 26 Nov 2026; v1.3 WO-94, Ali 25 Nov 2026; v1.2 WO-90 and v1.1, Ali 20 Nov 2026; v1 19 Nov 2026)
 
 Both the server (WO-84, WO-86 items 8-12) and the Windows program (WO-85, WO-86 items 1-7) implement exactly this.
-This file is the single source; v1.1 changes are marked **v1.1**, v1.2 changes **v1.2**, v1.3 changes **v1.3**, v1.4 changes **v1.4**. All are backward compatible
+This file is the single source; v1.1 changes are marked **v1.1**, v1.2 changes **v1.2**, v1.3 changes **v1.3**, v1.4 changes **v1.4**, v1.5 changes **v1.5**. All are backward compatible
 (an older program ignores them and keeps working unchanged; a newer program works with an older server). Base URL: `https://daymanjo.com/api/desk`
 (configurable in the program). JSON, UTF-8. Every error body: `{ "error": "<CODE>", "message": "<Arabic text>" }`.
 Every call except `pair` sends `Authorization: Bearer <deviceToken>`; a missing, wrong or revoked token → 401
@@ -33,21 +33,30 @@ at once even while the PC is offline. QR content: `claimBase` with `/s/` replace
   characters the URL stays under 180 characters.
 - The server: the device by its number in the shop of the link, its key, the signature; a stopped device's QR reads «هذا
   الرمز لا يعمل»; a print day after today (Amman) is refused; the QR works through the print day plus `codeValidityDays`. The claim then follows every rule
-  of a `/receipt` code (one award, the cashier's entry of the invoice first wins, the daily cap). A second scan of the
+  of a `/receipt` code (one award, the cashier's entry of the invoice first wins; **WO-117** never the daily code cap,
+  and a bonus-points day is the print day's). A second scan of the
   same QR (device + seq) gives nothing more.
 - Send `/receipt` for it as usual with `"seq": <its seq>` and no `code`: the answer names the receipt's one code
   (`already: true` when the customer scanned first); no second code is ever made. `seq` with `code` → 400 `BAD_INPUT`.
   A `/receipt` without `seq` for the same invoice and print day also finds it.
 
 ## POST /codes (**v1.2**, WO-90)
-Request `{ "count": 50 }` (`count` optional, 1-100, default 50).
-200 `{ "codes": ["K7Q2M9XP2T", ...], "claimBase": "https://daymanjo.com/c/<shopToken>/s/" }`
+Request `{ "count": 50, "void": ["K7Q2M9XP2T", ...] }` (`count` optional, 1-100, default 50; `void` optional, **v1.5**).
+200 `{ "codes": ["K7Q2M9XP2T", ...], "claimBase": "https://daymanjo.com/c/<shopToken>/s/", "voided": 0 }`
+- **v1.5** (WO-117) `void`: up to 100 pool codes the program will never print (its pool was emptied: a new pairing, a
+  revoked token). Each that is this device's own, still unbound pool code is voided with any reservation on it, so a
+  scan reads «هذا الرمز لا يعمل», never the reserved message. Any other code (another device's, already bound, unknown)
+  is ignored silently. A malformed code → 400 `BAD_INPUT`. `voided`: how many were voided. An older program sends no `void`.
 - Fresh random codes reserved for this device (the pool). A pool code has no invoice and no amount and is not
   claimable: a customer who scans one before it is bound gets nothing yet and nothing is consumed (**v1.3**: the code
   is reserved for his card and redeemed at its binding, see `/receipt`; v1.2 read «فاتورتك قيد التسجيل، جرّب بعد دقيقة.»). Pool codes count in no cap and no statistic (not «فاتورة غير مُستلمة») and are voided when the owner stops
   the device. One never bound within 30 days of its refill expires (a claim reads the usual expired message, `/receipt`
-  answers `CODE_REFUSED`). A device holds at most 300 live unbound codes: past that `codes` is shorter or `[]`.
+  answers `CODE_REFUSED`). A device holds at most 1000 live unbound codes: past that `codes` is shorter or `[]`.
 - `claimBase` + code is the code's claim URL (the same as `/receipt`'s `claimUrl`), so the program prints offline.
+- **WO-118** `void` (optional, at most 100 codes): this device's unbound pool codes whose slip printed but that will never
+  be bound (an instant QR on a picture that was not a readable receipt, or a queued binding dropped after 7 days). The
+  program keeps them in its config until a `/codes` call succeeds (offline they wait), sends them with the next refill
+  (asking for at least 1 code when its pool is full), and omits the field when it has none. The answer adds `voided`.
 - Rate limit: 60 calls per device per hour. 400 `BAD_INPUT`.
 
 ## POST /receipt
@@ -66,10 +75,11 @@ Request `{ "clientId": "<uuid v4>", "invoiceNo": "10432", "amount": "12.500", "p
   (accepted edge case: two tills printed one invoice; the slip of the second is dead). A refusal below (`BAD_INPUT`,
   `OUT_OF_RANGE`, `INVOICE_USED`, `INVOICE_VOIDED`) voids the offered code too, so its scan reads «هذا الرمز لا يعمل».
   Without `code` (a v1.1 program) nothing changes.
-- **v1.3** a pool code a customer scanned before its binding is reserved for his card («تم حفظ نقاط فاتورتك. رح تنضاف
-  لبطاقتك تلقائياً.»); the binding redeems it for him at once (another card's scan is refused). Accepted risk: a
+- **v1.3** a pool code a customer scanned before its binding is reserved for his card (**WO-117**: «تم حفظ الكود على
+  بطاقتك، وستُضاف النقاط فور تسجيل الفاتورة.»); the binding redeems it for him at once (another card's scan is refused). Accepted risk: a
   reservation is lost when the binding is refused (as above), the invoice already has another code, or the device is revoked. `seq` (optional, 0 to 4294967295): see «Signed QR».
-409 `INVOICE_USED` (a purchase not undone already carries this invoice number: the cashier entered it).
+409 `INVOICE_USED` (a purchase not undone already carries this invoice number: the cashier entered it; **WO-117** also when
+the cashier enters it during a reserved binding: the binding is undone and the offered code voided).
 409 `INVOICE_VOIDED` (**WO-88**: the owner voided this invoice's code with «إلغاء الكود»; the same invoice on the same
 Amman day never gets a code again). No QR, not queued, no report: the receipt is done.
 409 `CODE_REFUSED` (**v1.2**: `code` is not an unbound, unvoided, unexpired pool code of this device; nothing is registered).

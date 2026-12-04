@@ -360,7 +360,7 @@ sealed class Runtime : IDisposable
     {
         var at = Amman.Now;
         // WO-116b: runs to its first await, so the instant slip is printed before the sample is written.
-        _ = Agent.ProcessJobAsync(j.Data, j.ForwardMs, j.Seq, j.PrinterUnreachable, () => Server.Release(j.Seq, j.PrevSeq));
+        _ = Agent.ProcessJobAsync(j.Data, j.ForwardMs, j.Seq, j.PrinterUnreachable, () => Server.Release(j.Seq, j.PrevSeq), j.Route.Id);
         try { Samples.Save(j.Data, at); }
         catch (Exception ex) { Log.Warn("sample save: " + ex.Message); }
     }

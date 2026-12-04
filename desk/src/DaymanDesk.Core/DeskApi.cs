@@ -20,9 +20,11 @@ public sealed record ReceiptRequest(string ClientId, string InvoiceNo, string Am
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Code = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? Seq = null);
 public sealed record ReceiptResponse(string Code, string ClaimUrl, string ExpiresAt, bool Already);
-/// <summary>v1.2 (WO-90): a refill of the device's pool of pre-issued codes.</summary>
-public sealed record CodesRequest(int Count);
-public sealed record CodesResponse(List<string>? Codes, string? ClaimBase);
+/// <summary>v1.2 (WO-90): a refill of the device's pool of pre-issued codes. WO-118: <paramref name="Void"/> lists up to
+/// 100 of this device's unbound pool codes that will never be bound (omitted when none); the answer counts them in voided.</summary>
+public sealed record CodesRequest(int Count,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<string>? Void = null);
+public sealed record CodesResponse(List<string>? Codes, string? ClaimBase, int? Voided = null);
 /// <summary>v1.4 (WO-97): the current problem's code and Arabic text (scrubbed), null when none.</summary>
 /// v1.4: fieldsApplied = the sample id whose owner choice was applied or refused (the server stops answering it).
 public sealed record HeartbeatRequest(string AppVersion, string PrintKind, int QueueLength, long LastForwardMs,

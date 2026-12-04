@@ -126,7 +126,9 @@ public sealed class DeskAgent
     readonly OfflineQueue _queue;
     readonly RollingLog _log;
     readonly Func<long, byte[], bool> _printIfCurrent;
+    /// <summary>WO-118: the corrected Amman time: the PC clock (_clock) plus the server offset from the last heartbeat.</summary>
     readonly Func<DateTimeOffset> _now;
+    readonly Func<DateTimeOffset> _clock;
     readonly IOcr? _ocr;
     readonly string _version;
     readonly Dictionary<string, DateTimeOffset> _lastReport = new();
@@ -178,8 +180,19 @@ public sealed class DeskAgent
         Func<long, byte[], bool> printIfCurrent, string appVersion, Func<DateTimeOffset>? now = null, IOcr? ocr = null)
     {
         _cfg = cfg; _api = api; _queue = queue; _log = log; _printIfCurrent = printIfCurrent;
-        _version = appVersion; _now = now ?? (() => Amman.Now); _ocr = ocr;
+        _version = appVersion; _ocr = ocr;
+        var clock = _clock = now ?? (() => Amman.PcNow);
+        _now = () => clock() + TimeSpan.FromMilliseconds(_cfg.Current.ClockOffsetMs);
+        Amman.Correction = TimeSpan.FromMilliseconds(cfg.Current.ClockOffsetMs);
+        _queue.Dropped = OnQueueDropped;
     }
+
+    /// <summary>WO-118: a server clock further than this from the PC's is taken as a mistake and ignored.</summary>
+    public static readonly TimeSpan MaxClockOffset = TimeSpan.FromHours(48);
+    /// <summary>WO-118: a second copy of an image receipt within this long prints no instant QR.</summary>
+    public static readonly TimeSpan DuplicateWindow = TimeSpan.FromSeconds(60);
+    /// <summary>At most this many codes wait for voiding (the oldest go first); /codes takes 100 per call.</summary>
+    public const int MaxVoidCodes = 2000, VoidPerCall = 100;
 
     public static string KindWire(ReceiptKind k) => k switch { ReceiptKind.Text => "text", ReceiptKind.Image => "image", _ => "unknown" };
 
@@ -191,7 +204,9 @@ public sealed class DeskAgent
 
     /// <param name="printerUnreachable">The TCP/IP printer did not answer and the job went to the spooler queue: no QR.</param>
     /// <param name="printedNothing">WO-91: called when the job is a printer command, not paper (it releases its sequence).</param>
-    public async Task<ReceiptRecord> ProcessJobAsync(byte[] job, long forwardMs, long seqAfterForward, bool printerUnreachable = false, Action? printedNothing = null)
+    /// <param name="printer">WO-118: the route the job came through (a second copy is compared per printer).</param>
+    public async Task<ReceiptRecord> ProcessJobAsync(byte[] job, long forwardMs, long seqAfterForward, bool printerUnreachable = false,
+        Action? printedNothing = null, string? printer = null)
     {
         var at = _now();
         LastForwardMs = forwardMs;
@@ -213,7 +228,13 @@ public sealed class DeskAgent
             {
                 var bmp = _ocr == null ? null : RasterDecoder.Decode(job);
                 // WO-105: a pool QR right after the receipt, before the OCR (the next job, a kitchen ticket, comes ~1 s later).
-                if (bmp != null && !printerUnreachable) (instant, instantSkipped) = PrintInstant(bmp.Height, seqAfterForward);
+                // WO-118: a second copy of the same picture (the POS printed two) prints no instant QR: the first copy's
+                // slip stands (a fresh pool code here would be voided by the server as the invoice already has one).
+                if (bmp != null && !printerUnreachable)
+                {
+                    if (SameAsLastImage(printer, bmp, at)) _log.Info("image job: same picture as the previous one on this printer: no instant qr");
+                    else (instant, instantSkipped) = PrintInstant(bmp.Height, seqAfterForward);
+                }
                 image = await ReadImageAsync(bmp, (a, b) => { lines = a; second = b; }).ConfigureAwait(false);
                 if (image == ImageRead.Read && bmp != null) height = bmp.Height;
             }
@@ -251,6 +272,7 @@ public sealed class DeskAgent
         {
             // Bad bytes must never take the program down: the receipt already printed.
             _log.Error("analyse failed: " + ex.GetType().Name + ": " + ex.Message);
+            if (instant != null) MarkVoid(instant.Code); // WO-118: its slip printed, it is never bound
             rec = new ReceiptRecord { At = at, Kind = ReceiptKind.Unknown, Status = "تعذّر تحليل الفاتورة: بلا QR" };
             Count(c => { c.TodayReceipts++; if (c.Paired) c.TodayNotRegistered++; });
             await ReportAsync("error", "crash", "analyse: " + ex.GetType().Name + ": " + ex.Message, job).ConfigureAwait(false);
@@ -299,6 +321,8 @@ public sealed class DeskAgent
             _log.Error("process failed: " + ex);
             await ReportAsync("error", "crash", "process: " + ex.GetType().Name + ": " + ex.Message).ConfigureAwait(false);
         }
+        // WO-118: a printed instant code that was never sent for binding is reported for voiding (no false promise).
+        if (instant != null && !instant.Used) MarkVoid(instant.Code);
         // WO-91: the sample and slow-forward reports go after the slip, never before it.
         foreach (var report in after)
         {
@@ -371,6 +395,8 @@ public sealed class DeskAgent
         if (c.ImageOtherMaxHeight <= 0 && c.ImageReceiptMinHeight <= 0) return Skip("not learned", "لم يتعلّم البرنامج طول الفاتورة بعد");
         if (height < floor) return Skip($"below height ({height} < {floor} rows)", "أقصر من حد الفاتورة");
         PoolCode? taken = null;
+        // Saved to disk before printing: a power cut after the print must never leave a printed code in the pool
+        // (it would go on a second receipt). WO-118 made the write itself fast (no re-read, .bak once a minute).
         _cfg.Update(x =>
         {
             var now = _now();
@@ -384,14 +410,67 @@ public sealed class DeskAgent
         bool printed = false;
         try { printed = _printIfCurrent(seq, QrReceipt.Build(c.ClaimBase + taken.Code, c.CodePage, c.CodeTable, stampMode: c.StampMode)); }
         catch (ArgumentException) { _log.Error("pool slip not printable"); }
-        if (!printed)
+        finally
         {
-            _cfg.Update(x => { if (!x.CodePool.Any(p => p.Code == taken.Code)) x.CodePool.Insert(0, taken); });
-            return Skip("slip not printed (another job came first)", "طُبع شيء بعدها");
+            try
+            {
+                if (!printed) _cfg.Update(x => { if (!x.CodePool.Any(p => p.Code == taken.Code)) x.CodePool.Insert(0, taken); });
+            }
+            catch (Exception ex) { _log.Warn("pool not saved: " + ex.GetType().Name); }
         }
+        if (!printed) return Skip("slip not printed (another job came first)", "طُبع شيء بعدها");
         _log.Info($"image receipt: pool qr printed before the ocr ({height} rows)");
         ClearProblem(Problems.QrPrintFailed);
         return (new Instant(taken.Code), null);
+    }
+
+    readonly Dictionary<string, (string Hash, DateTimeOffset At)> _lastImage = new();
+
+    /// <summary>WO-118: true when this picture is byte for byte the previous image job on the same printer, within 60 s.</summary>
+    bool SameAsLastImage(string? printer, MonoBitmap bmp, DateTimeOffset at)
+    {
+        string hash;
+        using (var sha = System.Security.Cryptography.SHA256.Create())
+        {
+            var size = BitConverter.GetBytes(bmp.Width);
+            sha.TransformBlock(size, 0, size.Length, null, 0);
+            sha.TransformFinalBlock(bmp.Pixels, 0, bmp.Pixels.Length);
+            hash = Convert.ToBase64String(sha.Hash!);
+        }
+        string key = printer ?? "";
+        lock (_lock)
+        {
+            bool same = _lastImage.TryGetValue(key, out var last) && last.Hash == hash
+                && at >= last.At && at - last.At <= DuplicateWindow;
+            _lastImage[key] = (hash, at);
+            return same;
+        }
+    }
+
+    /// <summary>WO-118: a printed pool code that will never be bound; the next /codes call asks the server to void it.</summary>
+    void MarkVoid(string code)
+    {
+        try
+        {
+            _cfg.Update(c =>
+            {
+                if (!c.Paired || c.VoidCodes.Contains(code)) return;
+                c.VoidCodes.Add(code);
+                if (c.VoidCodes.Count > MaxVoidCodes) c.VoidCodes.RemoveRange(0, c.VoidCodes.Count - MaxVoidCodes);
+            });
+            _log.Warn("printed pool code not bound: reported for voiding");
+        }
+        catch (Exception ex) { _log.Warn("void code not saved: " + ex.GetType().Name); }
+    }
+
+    /// <summary>WO-118: a queued binding dropped unsent (7 days, or the 5000 cap): its printed pool code is voided.</summary>
+    void OnQueueDropped(QueueItem item)
+    {
+        if (item.Type != "receipt") return;
+        ReceiptRequest? req = null;
+        try { req = JsonSerializer.Deserialize<ReceiptRequest>(item.Payload, DeskApiClient.Json); }
+        catch (JsonException) { }
+        if (req?.Code != null && ValidCode(req.Code)) MarkVoid(req.Code);
     }
 
     (Instant?, string?) Skip(string why, string arabic)
@@ -509,7 +588,9 @@ public sealed class DeskAgent
 
         // WO-90: with a pool code the slip prints now and the receipt is bound afterwards (also offline). A reprint
         // of the same invoice the same day prints the same code. No pool code: wait for /receipt as before.
-        string invoiceKey = _now().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "|" + ext.InvoiceNo;
+        // WO-118: the amount (fils) is part of the key: another receipt with a reused or misread number never gets this one's code.
+        string invoiceKey = _now().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "|" + ext.InvoiceNo + "|"
+            + ((long)Math.Round(ext.Total.Value * 1000m, MidpointRounding.AwayFromZero)).ToString(CultureInfo.InvariantCulture);
         // The server's amount bounds (lib/desk.ts: DELIVERY_MIN_FILS to PURCHASE_MAX_FILS): outside them no pool code
         // is printed; /receipt answers 422 and the receipt gets no QR, as before.
         bool inRange = ext.Total.Value >= MinAmount && ext.Total.Value <= MaxAmount;
@@ -517,8 +598,8 @@ public sealed class DeskAgent
         {
             // WO-105: the slip is out; bind its pool code to this receipt (queued when offline).
             instant.Used = true;
-            if (!inRange) { rec.Status = "المبلغ خارج الحد: QR المطبوع لا يعمل"; SetProblem(Problems.OutOfRange); return; }
-            _cfg.Update(c => { if (!c.PrintedCodes.ContainsKey(invoiceKey)) c.PrintedCodes[invoiceKey] = instant.Code; });
+            // WO-118: out of range, the binding is still sent: the server refuses it (422) and voids the printed code.
+            if (inRange) _cfg.Update(c => { if (!c.PrintedCodes.ContainsKey(invoiceKey)) c.PrintedCodes[invoiceKey] = instant.Code; });
             var bind = new ReceiptRequest(
                 Guid.NewGuid().ToString(), ext.InvoiceNo, ext.Total.Value.ToString("0.000", CultureInfo.InvariantCulture),
                 _now().UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture), KindWire(analysis.Kind), instant.Code, null);
@@ -830,7 +911,9 @@ public sealed class DeskAgent
     {
         var cfg = _cfg.Current;
         var now = _now();
-        if (!cfg.Paired || !cfg.QrEnabled || cfg.CodePool.Count(p => p.Until > now) >= PoolRefillAt || now - _poolFailedAt < PoolRetry) return;
+        // WO-118: codes waiting for voiding also make the call (with a pool that needs nothing, it asks for 1).
+        if (!cfg.Paired || !cfg.QrEnabled || (cfg.CodePool.Count(p => p.Until > now) >= PoolRefillAt && cfg.VoidCodes.Count == 0)
+            || now - _poolFailedAt < PoolRetry) return;
         if (Interlocked.Exchange(ref _refilling, 1) == 1) return;
         try
         {
@@ -838,8 +921,9 @@ public sealed class DeskAgent
             for (int round = 0; round < 10; round++)
             {
                 int ready = _cfg.Current.CodePool.Count(p => p.Until > _now());
-                if (ready >= PoolTarget - 20) return;
-                if (!await RefillOnceAsync(token, Math.Min(PoolRefillCount, PoolTarget - ready)).ConfigureAwait(false)) return;
+                bool voids = _cfg.Current.VoidCodes.Count > 0;
+                if (ready >= PoolTarget - 20 && !voids) return;
+                if (!await RefillOnceAsync(token, Math.Max(1, Math.Min(PoolRefillCount, PoolTarget - ready))).ConfigureAwait(false)) return;
             }
         }
         catch (Exception ex) { _poolFailedAt = _now(); _log.Warn("pool refill failed: " + ex.GetType().Name); }
@@ -851,13 +935,16 @@ public sealed class DeskAgent
     {
         {
             int added = 0;
-            var res = await _api.CodesAsync(token, new CodesRequest(count)).ConfigureAwait(false);
+            var voids = _cfg.Current.VoidCodes.Take(VoidPerCall).ToList();
+            var res = await _api.CodesAsync(token, new CodesRequest(count, voids.Count > 0 ? voids : null)).ConfigureAwait(false);
             if (res.Ok && res.Value != null && ValidClaimBase(res.Value.ClaimBase))
             {
                 var fresh = (res.Value.Codes ?? new()).Where(ValidCode).Distinct().ToList();
+                if (voids.Count > 0) _log.Info($"pool: {voids.Count} sent for voiding, {res.Value.Voided?.ToString(CultureInfo.InvariantCulture) ?? "?"} voided");
                 _cfg.Update(c =>
                 {
                     if (c.DeviceToken != token) return; // paired again meanwhile: these codes belong to the old device
+                    c.VoidCodes.RemoveAll(voids.Contains); // WO-118: sent; the server voids those still unbound
                     c.ClaimBase = res.Value.ClaimBase;
                     var until = _now() + PoolLifetime;
                     foreach (var code in fresh)
@@ -865,8 +952,8 @@ public sealed class DeskAgent
                 });
                 if (fresh.Count == 0) _poolFailedAt = _now();
                 _log.Info($"pool: +{fresh.Count}, {_cfg.Current.CodePool.Count} ready");
-                // A short answer (the server's 1000 cap) or nothing new: no further round.
-                return added >= count && _cfg.Current.DeviceToken == token;
+                // A short answer (the server's 1000 cap) or nothing new: no further round (unless codes still wait for voiding).
+                return (added >= count || (voids.Count > 0 && _cfg.Current.VoidCodes.Count > 0)) && _cfg.Current.DeviceToken == token;
             }
             _poolFailedAt = _now();
             if (res.Unauthorized) Unpair(res.Error);
@@ -1119,7 +1206,7 @@ public sealed class DeskAgent
         // WO-90: a revoked device's pool is void on the server; a new pairing starts a new one.
         _cfg.Update(c =>
         {
-            c.DeviceToken = null; c.CodePool.Clear(); c.ClaimBase = null; c.PrintedCodes.Clear();
+            c.DeviceToken = null; c.CodePool.Clear(); c.ClaimBase = null; c.PrintedCodes.Clear(); c.VoidCodes.Clear();
             // WO-95: a key belongs to one pairing (a new pairing sends a new one).
             c.SignKeyProtected = null; c.DeviceNumber = null; c.KeyRegistered = false;
         });
@@ -1188,6 +1275,7 @@ public sealed class DeskAgent
         if (!cfg.Paired) return null;
         string? problemText = string.IsNullOrEmpty(cfg.LastProblem) ? null : ScrubLine(Problems.Describe(cfg.LastProblem, cfg.LastProblemDetail));
         if (problemText?.Length > 400) problemText = problemText[..400];
+        var sentAt = _clock();
         var res = await _api.HeartbeatAsync(cfg.DeviceToken!, new HeartbeatRequest(_version, cfg.LastPrintKind, _queue.Count, LastForwardMs,
             string.IsNullOrEmpty(cfg.LastProblem) ? null : cfg.LastProblem, problemText, AppliedSampleId)).ConfigureAwait(false);
         NoteReach(res.Status);
@@ -1195,13 +1283,16 @@ public sealed class DeskAgent
         {
             var v = res.Value;
             bool newer = SemVer.IsNewer(v.LatestVersion, _version) && SemVer.SafeUrl(v.DownloadUrl);
+            long? offsetMs = ClockOffset(v.ServerTime, sentAt, _clock());
             _cfg.Update(c =>
             {
+                if (offsetMs != null) c.ClockOffsetMs = offsetMs.Value;
                 c.QrEnabled = v.QrEnabled; c.CodeValidityDays = v.CodeValidityDays;
                 if (v.StampMode is "spend" or "visit") c.StampMode = v.StampMode; // WO-107: an older server omits it
                 c.UpdateVersion = newer ? v.LatestVersion!.Trim() : null;
                 c.UpdateUrl = newer ? v.DownloadUrl : null;
             });
+            if (offsetMs != null) Amman.Correction = TimeSpan.FromMilliseconds(offsetMs.Value);
             ClearProblem(Problems.Offline, Problems.RateLimited);
             if (newer) UpdateAvailable?.Invoke(v.LatestVersion!.Trim(), v.DownloadUrl!);
             if (v.FieldsConfirmed != null) ApplyOwnerFields(v.FieldsConfirmed);
@@ -1217,6 +1308,20 @@ public sealed class DeskAgent
             if (res.Status == 0) SetProblem(Problems.Offline);
         }
         return res;
+    }
+
+    /// <summary>
+    /// WO-118: the server's clock minus the PC's (ms), the PC's taken halfway through the call. Null when serverTime does
+    /// not parse or is more than 48 hours away (a mistake, not a wrong PC clock): the last offset then stays.
+    /// </summary>
+    public static long? ClockOffset(string? serverTime, DateTimeOffset sentAt, DateTimeOffset receivedAt)
+    {
+        if (string.IsNullOrEmpty(serverTime) || !DateTimeOffset.TryParse(serverTime, CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal, out var server)) return null;
+        var local = sentAt + TimeSpan.FromTicks((receivedAt - sentAt).Ticks / 2);
+        var offset = server - local;
+        if (offset.Duration() > MaxClockOffset) return null;
+        return (long)offset.TotalMilliseconds;
     }
 
     public async Task<int> FlushQueueAsync()
@@ -1273,7 +1378,7 @@ public sealed class DeskAgent
                 c.CodeValidityDays = v.CodeValidityDays; c.QrEnabled = v.QrEnabled; c.DeviceName = deviceName;
                 c.SamplesSent = 0;
                 // WO-90: the old pool belongs to the old device (the server refuses it for this one).
-                c.CodePool.Clear(); c.ClaimBase = null; c.PrintedCodes.Clear();
+                c.CodePool.Clear(); c.ClaimBase = null; c.PrintedCodes.Clear(); c.VoidCodes.Clear();
                 c.SignKeyProtected = key?.Sealed; c.DeviceNumber = v.DeviceNumber;
                 c.KeyRegistered = key != null && v.DeviceNumber != null; // an older server ignored the key: /key later
                 // A new pairing asks again on the first receipt (it may be another shop or another POS).

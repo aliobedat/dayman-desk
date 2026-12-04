@@ -47,10 +47,27 @@ public sealed class OfflineQueue
 
     public int Count { get { lock (_lock) return _items.Count; } }
 
+    /// <summary>
+    /// WO-118: called (outside the queue's lock) for each item dropped unsent by MaxAge or MaxItems; the agent reports a
+    /// dropped receipt's printed pool code for voiding. A property, so a rebuilt agent replaces the old one's handler.
+    /// </summary>
+    public Action<QueueItem>? Dropped { get; set; }
+
+    void NotifyDropped(List<QueueItem>? dropped)
+    {
+        if (dropped == null) return;
+        foreach (var d in dropped)
+        {
+            try { Dropped?.Invoke(d); }
+            catch (Exception ex) { _log?.Warn("queue drop handler: " + ex.GetType().Name); }
+        }
+    }
+
     public IReadOnlyList<QueueItem> Snapshot() { lock (_lock) return _items.ToList(); }
 
     public void Enqueue<T>(string type, T payload)
     {
+        List<QueueItem>? dropped = null;
         lock (_lock)
         {
             _items.Add(new QueueItem
@@ -59,16 +76,19 @@ public sealed class OfflineQueue
                 Payload = JsonSerializer.Serialize(payload, DeskApiClient.Json),
                 EnqueuedAt = _now(),
             });
-            if (_items.Count(i => i.Type != "receipt") > MaxReports) DropOldest(report: true);
-            while (_items.Count > MaxItems) DropOldest(report: _items.Any(i => i.Type != "receipt"));
+            if (_items.Count(i => i.Type != "receipt") > MaxReports) DropOldest(report: true, ref dropped);
+            while (_items.Count > MaxItems) DropOldest(report: _items.Any(i => i.Type != "receipt"), ref dropped);
             Save();
         }
+        NotifyDropped(dropped);
     }
 
-    void DropOldest(bool report)
+    void DropOldest(bool report, ref List<QueueItem>? dropped)
     {
         int i = _items.FindIndex(x => (x.Type != "receipt") == report);
-        _items.RemoveAt(i < 0 ? 0 : i);
+        if (i < 0) i = 0;
+        (dropped ??= new()).Add(_items[i]);
+        _items.RemoveAt(i);
     }
 
     /// <summary>Each item is tried at most once per flush, oldest first.</summary>
@@ -77,12 +97,15 @@ public sealed class OfflineQueue
     {
         int sent = 0, unsaved = 0;
         List<QueueItem> pass;
+        List<QueueItem>? dropped = null;
         lock (_lock)
         {
             var cutoff = _now() - MaxAge;
+            dropped = _items.Where(i => i.EnqueuedAt < cutoff).ToList();
             if (_items.RemoveAll(i => i.EnqueuedAt < cutoff) > 0) Save();
             pass = _items.ToList();
         }
+        NotifyDropped(dropped);
         var failedTypes = new HashSet<string>();
         try
         {

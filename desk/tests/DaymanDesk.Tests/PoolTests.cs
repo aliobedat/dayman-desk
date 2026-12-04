@@ -75,7 +75,7 @@ public static class PoolTests
         Assert.Equal(1, rig.PrintedBeforeReceipt.Single(), "printed before /receipt was sent");
         Assert.Equal(A, CodeSent(rig.Bodies("/receipt").Single()), "binds the printed code");
         Assert.Equal(1, rig.Cfg.Current.CodePool.Count, "one code used");
-        Assert.Equal(A, rig.Cfg.Current.PrintedCodes["2026-11-20|10432"], "remembered for a reprint");
+        Assert.Equal(A, rig.Cfg.Current.PrintedCodes["2026-11-20|10432|6670"], "remembered for a reprint");
     }
 
     public static async Task TestReprintSameInvoiceSameDayPrintsTheSameCode()
@@ -139,7 +139,7 @@ public static class PoolTests
         var rec = await rig.Agent.ProcessJobAsync(Receipt(), 5, 1);
         Assert.True(rec.Registered && rec.Status.Contains("جهاز آخر"), rec.Status);
         Assert.True(rig.Bodies("/report").Any(b => b.Contains("pool code replaced")), "reported");
-        Assert.Equal(C, rig.Cfg.Current.PrintedCodes["2026-11-20|10432"], "a reprint prints the live code");
+        Assert.Equal(C, rig.Cfg.Current.PrintedCodes["2026-11-20|10432|6670"], "a reprint prints the live code");
         rig.Online(already: true);
         await rig.Agent.ProcessJobAsync(Receipt(), 5, 1);
         Assert.True(SlipHas(rig.Printed[1], Base + C), "reprint carries the first till's code");
@@ -153,7 +153,7 @@ public static class PoolTests
         var rec = await rig.Agent.ProcessJobAsync(Receipt(), 5, 1);
         Assert.True(rec.QrPrinted && !rec.Registered, rec.Status);
         Assert.Equal(0, rig.Queue.Count, "not queued");
-        Assert.Equal("", rig.Cfg.Current.PrintedCodes["2026-11-20|10432"], "refused");
+        Assert.Equal("", rig.Cfg.Current.PrintedCodes["2026-11-20|10432|6670"], "refused");
         await rig.Agent.ProcessJobAsync(Receipt(), 5, 1);
         Assert.Equal(1, rig.Printed.Count, "the reprint gets no QR");
         Assert.Equal<string?>(null, CodeSent(rig.Bodies("/receipt").Last()), "and no pool code");
@@ -224,5 +224,85 @@ public static class PoolTests
         var old = JsonSerializer.Deserialize<ReceiptRequest>("{\"clientId\":\"i\",\"invoiceNo\":\"1\",\"amount\":\"1.000\",\"printedAt\":\"x\",\"kind\":\"text\"}", DeskApiClient.Json)!;
         Assert.Equal<string?>(null, old.Code, "no code");
         Assert.True(!JsonSerializer.Serialize(old, DeskApiClient.Json).Contains("code\""), "sent without a code field");
+    }
+
+    // ---------- WO-118 ----------
+
+    /// <summary>The PC clock is 7.5 h behind: after a heartbeat the invoice day (and printedAt) follow the server's clock.</summary>
+    public static async Task TestServerClockCorrectsTheInvoiceDay()
+    {
+        try
+        {
+            var rig = new Rig(A, B);
+            rig.Online();
+            var online = rig.Http.Respond!;
+            rig.Http.Respond = (r, body) => r.RequestUri!.AbsolutePath.EndsWith("/heartbeat")
+                ? FakeHandler.Json(200, "{\"serverTime\":\"2026-11-20T22:30:00.000Z\",\"qrEnabled\":true,\"codeValidityDays\":2}")
+                : online(r, body);
+            await rig.Agent.HeartbeatAsync();
+            Assert.Equal(7.5 * 3600 * 1000, (double)rig.Cfg.Current.ClockOffsetMs, "offset kept in config");
+            await rig.Agent.ProcessJobAsync(Receipt(), 5, 1);
+            Assert.True(rig.Cfg.Current.PrintedCodes.ContainsKey("2026-11-21|10432|6670"), "the server's day");
+            Assert.True(rig.Bodies("/receipt").Single().Contains("\"printedAt\":\"2026-11-20T22:30:00Z\""), "printedAt corrected");
+            // An absurd server time (3 days away) is ignored: the last offset stays.
+            rig.Http.Respond = (r, body) => r.RequestUri!.AbsolutePath.EndsWith("/heartbeat")
+                ? FakeHandler.Json(200, "{\"serverTime\":\"2026-11-23T22:30:00Z\",\"qrEnabled\":true,\"codeValidityDays\":2}")
+                : online(r, body);
+            await rig.Agent.HeartbeatAsync();
+            Assert.Equal(7.5 * 3600 * 1000, (double)rig.Cfg.Current.ClockOffsetMs, "absurd value ignored");
+            Assert.Equal<long?>(null, DeskAgent.ClockOffset("x", rig.Now, rig.Now), "unparsable ignored");
+        }
+        finally { Amman.Correction = TimeSpan.Zero; }
+    }
+
+    /// <summary>The same invoice number with another amount (reused or misread) never gets the earlier receipt's code.</summary>
+    public static async Task TestReprintKeyIncludesTheAmount()
+    {
+        var rig = new Rig(A, B);
+        rig.Online();
+        await rig.Agent.ProcessJobAsync(Receipt(), 5, 1);
+        var other = Receipts.Cp864(Receipts.Arabic.Select(l => l == "الإجمالي: 6.670" ? "الإجمالي: 7.670" : l).ToArray());
+        await rig.Agent.ProcessJobAsync(other, 5, 2);
+        Assert.True(SlipHas(rig.Printed[1], Base + B), "a new code for the other amount");
+        await rig.Agent.ProcessJobAsync(Receipt(), 5, 3);
+        Assert.True(SlipHas(rig.Printed[2], Base + A), "the true reprint keeps its code");
+    }
+
+    /// <summary>A queued binding dropped after 7 days: its printed code is voided with the next /codes call, then forgotten.</summary>
+    public static async Task TestDroppedQueuedCodeIsVoidedOnRefill()
+    {
+        var rig = new Rig(A);
+        rig.Queue.Enqueue("receipt", new ReceiptRequest(Guid.NewGuid().ToString(), "1", "2.000", "2026-11-20T15:00:00Z", "text", B));
+        rig.Now += TimeSpan.FromDays(8);
+        rig.Http.Respond = (_, _) => FakeHandler.Json(500, "{}");
+        await rig.Agent.FlushQueueAsync();
+        Assert.Equal(B, rig.Cfg.Current.VoidCodes.Single(), "waiting for voiding");
+        rig.Online(refill: new[] { C });
+        await rig.Agent.RefillPoolAsync();
+        using (var d = JsonDocument.Parse(rig.Bodies("/codes").First()))
+            Assert.Equal(B, d.RootElement.GetProperty("void")[0].GetString(), "sent as void");
+        Assert.Equal(0, rig.Cfg.Current.VoidCodes.Count, "cleared once sent");
+        Assert.True(rig.Bodies("/codes").Skip(1).All(b => !b.Contains("void")), "omitted when empty");
+    }
+
+    /// <summary>config.json lost: config.json.bak may be a minute old, so a signed seq jumps ahead and the first pool codes go.</summary>
+    public static void TestBackupRestoreSkipsSeqAndPoolFront()
+    {
+        var path = Path.Combine(Tmp.Dir(), "config.json");
+        var store = new ConfigStore(path);
+        store.Update(c =>
+        {
+            c.NextSeq = 7;
+            c.CodePool = Enumerable.Range(0, 60).Select(i => new PoolCode { Code = "K7Q2M9XP" + i.ToString("00"), Until = DateTimeOffset.UtcNow.AddDays(1) }).ToList();
+        });
+        store.Update(c => c.DeviceToken = "tok");
+        store.Update(c => c.DeviceToken = null); // a token change refreshes the backup at once: no revoked token lingers
+        Assert.True(!File.ReadAllText(store.BackupPath).Contains("tok"), "backup has no old token");
+        File.WriteAllText(path, "{broken");
+        var again = new ConfigStore(path);
+        Assert.True(again.LoadedFromBackup, "backup used");
+        Assert.Equal(7L + ConfigStore.BackupSeqMargin, again.Current.NextSeq, "seq skipped ahead");
+        Assert.Equal(10, again.Current.CodePool.Count, "front of the pool dropped");
+        Assert.Equal("K7Q2M9XP50", again.Current.CodePool[0].Code, "oldest kept is the 51st");
     }
 }
