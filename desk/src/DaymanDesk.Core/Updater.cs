@@ -18,7 +18,8 @@ public static class Updater
     public static readonly TimeSpan IdleAfterJob = TimeSpan.FromMinutes(3);
     public static readonly TimeSpan AttemptEvery = TimeSpan.FromHours(1);
     public static readonly TimeSpan BadVersionSkip = TimeSpan.FromHours(24);
-    public static readonly TimeSpan StartTimeout = TimeSpan.FromSeconds(20);
+    /// <summary>WO-116b: the new exe signals once it listens; an old Windows 7 PC needs more than 20 s to get there.</summary>
+    public static readonly TimeSpan StartTimeout = TimeSpan.FromSeconds(90);
 
     static readonly string[] Hosts = { "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com", "daymanjo.com" };
 
@@ -86,6 +87,8 @@ public static class Updater
                 continue;
             }
             if (code == 404) return false;
+            // WO-116b: GitHub busy or rate limiting: an interrupted download (retried within the hour), not a bad version.
+            if (code == 429 || code >= 500) throw new HttpRequestException("http " + code);
             if (!res.IsSuccessStatusCode) throw new InvalidOperationException("http " + code);
             if (res.Content.Headers.ContentLength > max) throw new InvalidOperationException("too large");
             using var src = await res.Content.ReadAsStreamAsync().ConfigureAwait(false);

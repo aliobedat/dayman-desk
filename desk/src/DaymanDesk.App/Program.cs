@@ -116,6 +116,11 @@ static class Program
 
         // WO-95: .NET Framework 4.8 on Windows 7 does not offer TLS 1.2 by default; the server accepts nothing older.
         ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+        // WO-116b: offline, .NET Framework's HttpClient holds a pool thread per call (DNS, connect): enough threads that
+        // the listeners and slips never wait for the pool to grow (on 2 cores it adds one thread every ~0.5 s).
+        ThreadPool.GetMinThreads(out int minWorkers, out int minIo);
+        ThreadPool.SetMinThreads(Math.Max(minWorkers, 32), Math.Max(minIo, 32));
+        ServicePointManager.DefaultConnectionLimit = 8;
         EnsureIsrgRootX1();
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
@@ -134,7 +139,7 @@ static class Program
         {
             rt.Log.Error("CRASH " + e.ExceptionObject);
             try { rt.Agent.ReportAsync("error", "crash", e.ExceptionObject.ToString() ?? "crash").Wait(3000); } catch { }
-            rt.ExitRestore();
+            rt.ExitRestore(crash: true); // WO-116b: the watchdog starts it again
         };
         Application.ThreadException += (_, e) =>
         {
@@ -144,8 +149,7 @@ static class Program
         TaskScheduler.UnobservedTaskException += (_, e) => { rt.Log.Error("task error " + e.Exception.Message); e.SetObserved(); };
 
         QrReceipt.RasterText = CaptionPicture;
-        rt.Start();
-        if (updatedFrom != null) rt.UpdatedFrom(updatedFrom);
+        rt.Start(updatedFrom);
         Application.Run(new MainForm(rt, startHidden: args.Contains("--tray")));
         return 0;
     }
@@ -272,11 +276,14 @@ static class Program
             var cfg = store.Current;
             // WO-91: after a confirmed «خروج» restore the printers are on their own ports: nothing to watch, no PowerShell.
             bool printersIdle = cfg.Printers.Count == 0 || cfg.RestoredAtExit;
-            if (printersIdle && !cfg.Network.Enabled) return 0;
             var listeners = IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners();
             bool Listening(int port) => listeners.Any(e => e.Port == port && (IPAddress.IsLoopback(e.Address) || e.Address.Equals(IPAddress.Any)));
             bool networkDown = Watchdog.NetworkDown(cfg, Listening);
-            if ((printersIdle || cfg.Printers.All(r => Listening(r.ListenPort))) && !networkDown) return 0;
+            // WO-116b: on but not listening (a crash, or Windows started without the program, Talla): start it again, as
+            // for network mode; it points the printers at itself once it listens. Not after the owner's «خروج».
+            bool restart = cfg.Active && !cfg.OwnerExited && !networkDown
+                && cfg.Printers.Any(r => !string.IsNullOrEmpty(r.PrinterName) && !Listening(r.ListenPort));
+            if (!restart && (printersIdle || cfg.Printers.All(r => Listening(r.ListenPort))) && !networkDown) return 0;
             var log = new RollingLog(Path.Combine(Runtime.DataDir, "logs"));
             if (store.LoadedFromBackup) log.Warn("watchdog: config.json unreadable, using config.json.bak");
             var shell = new PowerShellShell(log);
@@ -286,10 +293,16 @@ static class Program
                 log.Warn($"watchdog: nothing listens on network-mode port {cfg.Network.ListenPort}, starting the tray task");
                 shell.Run(ScheduledTasks.StartTrayScript());
             }
+            if (restart)
+            {
+                log.Warn("watchdog: printing is on but a printer port has no listener, starting the tray task");
+                shell.Run(ScheduledTasks.StartTrayScript());
+            }
             if (printersIdle) return 0;
+            int rc = 0;
             try { Watchdog.Run(cfg, new PrinterSetup(shell, log), Listening, log); }
-            catch (Exception ex) { log.Error("watchdog: restore not confirmed: " + ex.Message); return 1; }
-            return 0;
+            catch (Exception ex) { log.Error("watchdog: restore not confirmed: " + ex.Message); rc = 1; }
+            return rc;
         }
         catch (Exception)
         {

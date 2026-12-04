@@ -118,5 +118,16 @@ namespace DaymanDesk.Core
             if (File.Exists(dst)) File.Replace(src, dst, null);
             else File.Move(src, dst);
         }
+
+        /// <summary>WO-116b: File.WriteAllText (UTF-8, no BOM) flushed to the disk, so a power cut after the rename finds it whole.</summary>
+        public static void WriteAllTextDurable(string path, string text) =>
+            WriteAllBytesDurable(path, new System.Text.UTF8Encoding(false).GetBytes(text));
+
+        public static void WriteAllBytesDurable(string path, byte[] bytes)
+        {
+            using var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
+            fs.Write(bytes, 0, bytes.Length);
+            fs.Flush(true);
+        }
     }
 }

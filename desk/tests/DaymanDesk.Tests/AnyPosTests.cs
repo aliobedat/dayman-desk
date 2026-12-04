@@ -211,6 +211,16 @@ public static class AnyPosTests
         }
     }
 
+    /// <summary>WO-116b: a first read with no invoice number and no total (not a receipt) skips the 2x read.</summary>
+    public static async Task TestNoReceiptSkipsTwoxRead()
+    {
+        var m = new MonoBitmap(576, 100);
+        var ocr = new FakeOcr { Read = _ => new[] { "طاولة 4", "شاورما عربي" } };
+        var (first, second) = await OcrText.ReadTwiceAsync(ocr, m, null, null);
+        Assert.True(ocr.Seen.All(b => b.Width == 576), "no 2x page read");
+        Assert.True(first!.SequenceEqual(second!), "the first read stands as the second");
+    }
+
     public static async Task TestEachPrinterHasItsOwnListenerAndQrGoesToIt()
     {
         var q = new FakeQueue();

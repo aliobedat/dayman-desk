@@ -46,11 +46,12 @@ sealed class Runtime : IDisposable
         bool locked = DataDirLocked = Installer.LockDataDir(Log); // before the token is ever written
         Cfg = OpenConfig(Log);
         Samples = new SampleStore(Path.Combine(DataDir, "samples"));
-        Queue = new OfflineQueue(Path.Combine(DataDir, "queue.json"));
+        Queue = new OfflineQueue(Path.Combine(DataDir, "queue.json"), log: Log);
         Shell = new PowerShellShell(Log);
         Setup = new PrinterSetup(Shell, Log);
         Ocr = new TesseractOcr(Log, locked);
-        _http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+        // WO-116b: no proxy auto-detection (offline on .NET Framework it blocks a pool thread on every call).
+        _http = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(10) };
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("DaymanDesk/" + Version);
         Server = new PassThroughServer(new WinspoolQueue(), Log, OnForwardFailed);
         Server.JobForwarded += OnJob;
@@ -102,8 +103,11 @@ sealed class Runtime : IDisposable
     public bool On => (Cfg.Current.Active && Cfg.Current.Printers.Any(r => Server.IsRunning(r.Id)))
         || (Cfg.Current.Network.Route() is { } n && Server.IsRunning(n.Id));
 
-    /// <summary>At program start: listen first, then (if the owner left it on) point the POS printers at us.</summary>
-    public void Start()
+    /// <summary>
+    /// At program start: listen first, then (if the owner left it on) point the POS printers at us. WO-116b: after an
+    /// auto-update (<paramref name="updatedFrom"/>) the previous version is told as soon as we listen, before the PowerShell.
+    /// </summary>
+    public void Start(string? updatedFrom = null)
     {
         var cfg = Cfg.Current;
         Log.Info($"start v{Version}, active {cfg.Active}, printers {cfg.Printers.Count}, network {cfg.Network.Enabled}, paired {cfg.Paired}");
@@ -134,15 +138,23 @@ sealed class Runtime : IDisposable
                     }
                 }
             }
-            if (cfg.Active) StartPrinters();
+            if (cfg.Active) ListenPrinters();
             StartNetwork();
         }
+        if (updatedFrom != null) UpdatedFrom(updatedFrom);
+        if (cfg.Active) AssignPrinters();
         _heartbeat = new System.Threading.Timer(_ => _ = SafeHeartbeat(), null, TimeSpan.FromSeconds(15), HeartbeatEvery);
         StateChanged?.Invoke();
     }
 
     /// <summary>Each Windows route: its listener first, then its POS printer. A busy port: that printer prints directly.</summary>
     void StartPrinters()
+    {
+        ListenPrinters();
+        AssignPrinters();
+    }
+
+    void ListenPrinters()
     {
         var cfg = Cfg.Current;
         foreach (var r in cfg.Printers.ToList())
@@ -152,8 +164,12 @@ sealed class Runtime : IDisposable
             try { Setup.Restore(r); }
             catch (Exception ex) { Log.Error("restore: " + ex.Message); Agent.SetProblem(Problems.RestoreFailed); }
         }
+    }
+
+    void AssignPrinters()
+    {
         // WO-91: before any printer points at us again, so the watchdog watches it.
-        Cfg.Update(c => c.RestoredAtExit = false);
+        Cfg.Update(c => { c.RestoredAtExit = false; c.OwnerExited = false; });
         try { Setup.Assign(Cfg.Current, r => Server.IsRunning(r.Id)); }
         catch (Exception ex) { Log.Error("assign at start: " + ex.Message); }
     }
@@ -220,7 +236,7 @@ sealed class Runtime : IDisposable
         MigrateToken();
         // A stopped earlier set may still listen on old ports: start clean (a running set keeps its ports).
         if (!Cfg.Current.Active) foreach (var r in Cfg.Current.Printers) Server.Stop(r.Id);
-        Cfg.Update(c => c.RestoredAtExit = false);
+        Cfg.Update(c => { c.RestoredAtExit = false; c.OwnerExited = false; });
         Setup.Install(Cfg, printers, r => Server.Start(r));
         Agent.ClearProblem(Problems.ForwardFailed, Problems.ListenerBusy, Problems.RestoreFailed, Problems.UpdateInstallFailed);
         StateChanged?.Invoke();
@@ -319,17 +335,21 @@ sealed class Runtime : IDisposable
         finally { StateChanged?.Invoke(); }
     }
 
-    /// <summary>Normal exit: the printers go back to their own ports; the next start re-assigns them.</summary>
-    public void ExitRestore()
+    /// <summary>
+    /// Normal exit: the printers go back to their own ports; the next start re-assigns them. WO-116b: after a
+    /// <paramref name="crash"/> RestoredAtExit stays false, so the watchdog starts the program again.
+    /// </summary>
+    public void ExitRestore(bool crash = false, bool owner = false)
     {
         _heartbeat?.Dispose();
+        if (owner) try { Cfg.Update(c => c.OwnerExited = true); } catch (Exception ex) { Log.Error("exit flag: " + ex.Message); }
         try
         {
             Setup.SkippedMissing = false;
             Setup.Restore(Cfg.Current);
             // WO-91: confirmed: the watchdog has nothing to restore until the next start (no PowerShell every minute).
             // A printer skipped as deleted keeps the watchdog watching (a spooler hiccup must never look like done).
-            if (Cfg.Current.Printers.Count > 0 && !Setup.SkippedMissing) Cfg.Update(c => c.RestoredAtExit = true);
+            if (!crash && Cfg.Current.Printers.Count > 0 && !Setup.SkippedMissing) Cfg.Update(c => c.RestoredAtExit = true);
         }
         catch (Exception ex) { Log.Error("restore at exit not confirmed (the watchdog will retry): " + ex.Message); }
         Server.StopAll();
@@ -338,9 +358,11 @@ sealed class Runtime : IDisposable
 
     void OnJob(ForwardedJob j)
     {
-        try { Samples.Save(j.Data, Amman.Now); }
-        catch (Exception ex) { Log.Warn("sample save: " + ex.Message); }
+        var at = Amman.Now;
+        // WO-116b: runs to its first await, so the instant slip is printed before the sample is written.
         _ = Agent.ProcessJobAsync(j.Data, j.ForwardMs, j.Seq, j.PrinterUnreachable, () => Server.Release(j.Seq, j.PrevSeq));
+        try { Samples.Save(j.Data, at); }
+        catch (Exception ex) { Log.Warn("sample save: " + ex.Message); }
     }
 
     /// <summary>Prints the QR slip on the receipt's own printer, only if no job reached that printer after it.</summary>

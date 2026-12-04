@@ -74,7 +74,7 @@ public static class ApiClientTests
 
 public static class QueueTests
 {
-    public static async Task TestFlushStopsAtTransientAndPersists()
+    public static async Task TestFlushStopsAtOfflineAndPersists()
     {
         var path = Path.Combine(Tmp.Dir(), "queue.json");
         var q = new OfflineQueue(path);
@@ -82,8 +82,9 @@ public static class QueueTests
         q.Enqueue("receipt", new { n = 2 });
         q.Enqueue("report", new { n = 3 });
         int calls = 0;
-        int sent = await q.FlushAsync(_ => Task.FromResult(++calls == 2 ? SendOutcome.Transient : SendOutcome.Sent));
+        int sent = await q.FlushAsync(_ => Task.FromResult(++calls == 2 ? SendOutcome.Offline : SendOutcome.Sent));
         Assert.Equal(1, sent, "sent");
+        Assert.Equal(2, calls, "offline stops the flush");
         Assert.Equal(2, q.Count, "left");
         var again = new OfflineQueue(path);
         Assert.Equal(2, again.Count, "persisted");
@@ -91,6 +92,39 @@ public static class QueueTests
         sent = await again.FlushAsync(i => Task.FromResult(i.Type == "receipt" ? SendOutcome.Rejected : SendOutcome.Sent));
         Assert.Equal(1, sent, "rejected item dropped, report sent");
         Assert.Equal(0, again.Count, "empty");
+    }
+
+    /// <summary>WO-116b: a report's 429/5xx waits at the end; the receipts behind it still go.</summary>
+    public static async Task TestTransientReportDoesNotHoldReceipts()
+    {
+        var path = Path.Combine(Tmp.Dir(), "queue.json");
+        var q = new OfflineQueue(path);
+        q.Enqueue("report", new { n = 1 });
+        q.Enqueue("report", new { n = 2 });
+        q.Enqueue("receipt", new { n = 3 });
+        q.Enqueue("receipt", new { n = 4 });
+        var tried = new List<string>();
+        int sent = await q.FlushAsync(i => { tried.Add(i.Payload); return Task.FromResult(i.Type == "report" ? SendOutcome.Transient : SendOutcome.Sent); });
+        Assert.Equal(2, sent, "both receipts sent");
+        Assert.Equal(3, tried.Count, "the second report not tried after the first failed");
+        var left = new OfflineQueue(path).Snapshot();
+        Assert.Equal(2, left.Count, "reports kept");
+        Assert.True(left[0].Payload.Contains("2") && left[1].Payload.Contains("1"), "the failed report moved to the end");
+    }
+
+    /// <summary>WO-116b: receipts up to MaxItems, reports at most MaxReports, and reports dropped first.</summary>
+    public static void TestQueueCapsKeepReceipts()
+    {
+        var path = Path.Combine(Tmp.Dir(), "queue.json");
+        var q = new OfflineQueue(path);
+        for (int i = 0; i < OfflineQueue.MaxReports + 5; i++) q.Enqueue("report", new { n = i });
+        Assert.Equal(OfflineQueue.MaxReports, q.Count, "reports capped");
+        Assert.True(q.Snapshot()[0].Payload.Contains("\"n\":5"), "oldest reports dropped");
+        for (int i = 0; i < OfflineQueue.MaxItems; i++) q.Enqueue("receipt", new { n = i });
+        var all = q.Snapshot();
+        Assert.Equal(OfflineQueue.MaxItems, all.Count, "total capped");
+        Assert.Equal(0, all.Count(x => x.Type == "report"), "reports dropped before any receipt");
+        Assert.True(all[0].Payload.Contains("\"n\":0"), "first receipt kept");
     }
 
     public static async Task TestOldItemsDropped()
@@ -107,9 +141,12 @@ public static class QueueTests
 
     public static void TestCorruptQueueStartsEmpty()
     {
-        var path = Path.Combine(Tmp.Dir(), "queue.json");
+        var dir = Tmp.Dir();
+        var path = Path.Combine(dir, "queue.json");
         File.WriteAllText(path, "{not json");
         Assert.Equal(0, new OfflineQueue(path).Count, "empty");
+        // WO-116b: the damaged file is kept aside for a look, not overwritten by the next save.
+        Assert.True(Directory.GetFiles(dir, "queue.json.bad-*").Length == 1 && !File.Exists(path), "moved aside");
     }
 }
 
@@ -177,6 +214,23 @@ public static class AgentTests
         Assert.Equal(0, rig.Queue.Count, "queue flushed");
         Assert.Equal(0, rig.Printed.Count, "late receipt gets no qr");
         Assert.Equal(3, rig.Cfg.Current.CodeValidityDays, "settings from heartbeat");
+    }
+
+    /// <summary>WO-116b: after a call that did not reach the server, /receipt is not called for 60 s; the heartbeat still is.</summary>
+    public static async Task TestOfflineHoldQueuesWithoutCalling()
+    {
+        var rig = new Rig();
+        rig.Http.Respond = (_, _) => FakeHandler.Offline();
+        await rig.Agent.ProcessJobAsync(Receipts.Cp1256(Receipts.Arabic), 5, 1);
+        int calls = rig.Http.Calls.Count;
+        await rig.Agent.ProcessJobAsync(Receipts.Cp1256(Receipts.Arabic.Select(l => l.Replace("10432", "10433")).ToArray()), 5, 1);
+        Assert.Equal(calls, rig.Http.Calls.Count, "no call while held");
+        Assert.Equal(2, rig.Queue.Snapshot().Count(i => i.Type == "receipt"), "both receipts queued");
+        rig.Http.Respond = (r, b) => r.RequestUri!.AbsolutePath.EndsWith("/heartbeat")
+            ? FakeHandler.Json(200, "{\"serverTime\":\"x\",\"qrEnabled\":true,\"codeValidityDays\":3}")
+            : ReceiptOk(r, b);
+        await rig.Agent.HeartbeatAsync();
+        Assert.Equal(0, rig.Queue.Count, "heartbeat cleared the hold and flushed");
     }
 
     public static async Task TestQrDisabledByOwner()

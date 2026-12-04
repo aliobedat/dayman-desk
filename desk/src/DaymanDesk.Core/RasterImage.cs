@@ -278,9 +278,12 @@ public static class OcrText
     {
         var a = await ReadPageAsync(ocr, image, invoice, total).ConfigureAwait(false);
         if (a == null) return (null, null);
+        var ea = ReceiptExtractor.Extract(a.Lines, invoice, total, ocr: true);
+        // WO-116b: no invoice number and no total: not a receipt (a kitchen ticket, a logo), and no 2x read could make it
+        // one (both reads must agree): the first read stands as the second, saving the slowest read on an old PC.
+        if (ea.InvoiceNo == null && ea.Total == null) return (a.Lines, a.Lines);
         var big = a.Image.Scale2x();
         var b = await ReadPageAsync(ocr, big, invoice, total).ConfigureAwait(false);
-        var ea = ReceiptExtractor.Extract(a.Lines, invoice, total, ocr: true);
         var eb = b == null ? null : ReceiptExtractor.Extract(b.Lines, invoice, total, ocr: true);
         if (eb != null && eb.InvoiceNo != null && eb.Total != null) return (a.Lines, b!.Lines);
         int ii = ea.InvoiceLine == null ? -1 : a.Lines.IndexOf(ea.InvoiceLine), ti = ea.TotalLine == null ? -1 : a.Lines.IndexOf(ea.TotalLine);

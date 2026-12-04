@@ -68,7 +68,7 @@ public sealed class PassThroughServer
     long _lastEndTicks;
     /// <summary>WO-96: connections being received or proxied right now (the update waits for none).</summary>
     public int OpenConnections => Volatile.Read(ref _open);
-    /// <summary>WO-96: when the last connection (a job) ended; null before the first.</summary>
+    /// <summary>WO-96: when the last counted job (16 bytes or more, WO-116b) was forwarded; null before the first.</summary>
     public DateTimeOffset? LastJobAt => Interlocked.Read(ref _lastEndTicks) is long t && t > 0 ? new DateTimeOffset(t, TimeSpan.Zero) : null;
     public bool IsRunning(string routeId) => _lanes.ContainsKey(routeId);
 
@@ -152,11 +152,7 @@ public sealed class PassThroughServer
             _ = Task.Run(async () =>
             {
                 try { await (lane.Route.Lan ? Proxy(lane, c, ct) : Receive(lane, c, ct)); }
-                finally
-                {
-                    Interlocked.Exchange(ref _lastEndTicks, DateTimeOffset.UtcNow.UtcTicks);
-                    Interlocked.Decrement(ref _open);
-                }
+                finally { Interlocked.Decrement(ref _open); }
             });
         }
     }
@@ -238,6 +234,8 @@ public sealed class PassThroughServer
         long ms = sw.ElapsedMilliseconds;
         if (ms > 300) _log.Warn($"forward took {ms} ms ({data.Length} B)");
         if (tiny) return;
+        // WO-116b: only a counted job is a job for the auto-update's idle check (never a status poll).
+        Interlocked.Exchange(ref _lastEndTicks, DateTimeOffset.UtcNow.UtcTicks);
         var handler = JobForwarded;
         if (handler != null) _ = Task.Run(() => handler(new ForwardedJob(route, data, ms, seq, unreachable, prev)));
     }
@@ -327,6 +325,7 @@ public sealed class PassThroughServer
                 await Task.WhenAny(back, Task.Delay(2000));
                 if (failed) { PrinterUnreachable?.Invoke(route, "dropped"); return; }
                 if (!counted) return;
+                Interlocked.Exchange(ref _lastEndTicks, DateTimeOffset.UtcNow.UtcTicks);
                 var handler = JobForwarded;
                 if (handler != null) _ = Task.Run(() => handler(new ForwardedJob(route, capture.ToArray(), maxMs, seq, false, prev)));
             }

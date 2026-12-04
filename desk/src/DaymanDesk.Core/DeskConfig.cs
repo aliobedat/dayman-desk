@@ -123,6 +123,12 @@ public sealed class DeskConfig
     /// </summary>
     public bool RestoredAtExit { get; set; }
 
+    /// <summary>
+    /// WO-116b: the owner chose «خروج»: the watchdog does not start the program again (it does after a crash, or when
+    /// Windows started without it). Cleared when the program points the printers at itself again.
+    /// </summary>
+    public bool OwnerExited { get; set; }
+
     // Update check (heartbeat latestVersion / downloadUrl); null when this build is current.
     public string? UpdateVersion { get; set; }
     public string? UpdateUrl { get; set; }
@@ -352,9 +358,9 @@ public sealed class ConfigStore
         var dir = System.IO.Path.GetDirectoryName(_path);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
         var tmp = _path + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(Current, new JsonSerializerOptions(DeskApiClient.Json) { WriteIndented = true }));
+        FileUtil.WriteAllTextDurable(tmp, JsonSerializer.Serialize(Current, new JsonSerializerOptions(DeskApiClient.Json) { WriteIndented = true }));
         // Keep the last good file: the watchdog falls back to it if config.json is ever unreadable.
-        if (TryRead(_path) != null) File.Copy(_path, BackupPath, true);
+        if (TryRead(_path) != null) FileUtil.WriteAllBytesDurable(BackupPath, File.ReadAllBytes(_path));
         FileUtil.MoveOverwrite(tmp, _path);
     }
 

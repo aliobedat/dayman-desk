@@ -23,6 +23,10 @@ static class AutoUpdate
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
+    static string? _blockedReported;
+    /// <summary>WO-116b: a downloaded and verified exe (version, path) that Apply found busy: applied at the next idle check.</summary>
+    static Tuple<string, string>? _waiting;
+
     public static async Task TryAsync(Runtime rt)
     {
         if (Interlocked.Exchange(ref _busy, 1) == 1) return;
@@ -31,10 +35,33 @@ static class AutoUpdate
         {
             var c = rt.Cfg.Current;
             var now = DateTimeOffset.Now;
+            if (Interlocked.Exchange(ref _waiting, null) is { } w)
+            {
+                if (w.Item1 == c.UpdateVersion && File.Exists(w.Item2))
+                {
+                    if (Updater.Idle(rt.Server.OpenConnections, rt.Server.LastJobAt, now)) rt.RaiseUpdateReady(w.Item1, w.Item2);
+                    else Interlocked.CompareExchange(ref _waiting, w, null);
+                    return;
+                }
+                Delete(w.Item2); // no longer announced (or gone): the normal path decides again
+            }
             // The data folder must be ours alone (SYSTEM + Administrators), as for the OCR natives.
-            if (c.UpdateVersion == null || c.UpdateUrl == null || !Installer.RunningInstalled || !rt.DataDirLocked) return;
-            // A link to a page, not to the exe: no auto-update, the banner stays the manual way.
-            if (!Uri.TryCreate(c.UpdateUrl, UriKind.Absolute, out var link) || !link.AbsolutePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return;
+            if (c.UpdateVersion == null || c.UpdateUrl == null || !SemVer.IsNewer(c.UpdateVersion, Runtime.Version)) return;
+            // WO-116: a version that can never install itself says why, once per version, on the admin panel.
+            string? blocked = !Installer.RunningInstalled ? "not running from the installed folder (run DaymanDeskSetup.exe)"
+                : !rt.DataDirLocked ? "data folder not locked to SYSTEM and Administrators"
+                : !Uri.TryCreate(c.UpdateUrl, UriKind.Absolute, out var link) || !link.AbsolutePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                    ? "download link is not an .exe" : null;
+            if (blocked != null)
+            {
+                if (_blockedReported != c.UpdateVersion)
+                {
+                    _blockedReported = c.UpdateVersion;
+                    rt.Log.Warn($"update {c.UpdateVersion} blocked: {blocked}");
+                    _ = rt.Agent.ReportAsync("warn", "other", $"update_blocked {c.UpdateVersion}: {blocked}", force: true);
+                }
+                return;
+            }
             if (c.UpdateBadVersion == c.UpdateVersion && c.UpdateBadUntil > now) return;
             if (c.UpdateLastAttempt is { } last && now - last < Updater.AttemptEvery && now >= last) return;
             if (!Updater.Idle(rt.Server.OpenConnections, rt.Server.LastJobAt, now)) return;
@@ -91,8 +118,9 @@ static class AutoUpdate
     {
         if (!Updater.Idle(rt.Server.OpenConnections, rt.Server.LastJobAt, DateTimeOffset.Now))
         {
-            rt.Log.Info("update: busy printing, retried in an hour");
-            Delete(newExe);
+            // WO-116b: the verified file is kept; the next heartbeat applies it once no job came for 3 minutes.
+            rt.Log.Info("update: busy printing, applied at the next idle moment");
+            Interlocked.Exchange(ref _waiting, Tuple.Create(v, newExe));
             return false;
         }
         string exe = Installer.InstalledExe;
@@ -116,7 +144,7 @@ static class AutoUpdate
                 Delete(newExe);
                 return true;
             }
-            throw new InvalidOperationException("the new version did not start within 20 s");
+            throw new InvalidOperationException($"the new version did not start within {Updater.StartTimeout.TotalSeconds:0} s");
         }
         catch (Exception ex)
         {

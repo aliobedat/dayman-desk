@@ -927,7 +927,7 @@ sealed class MainForm : Form
     void ExitApp()
     {
         _exiting = true;
-        _rt.ExitRestore();
+        _rt.ExitRestore(owner: true);
         _tray.Visible = false;
         Application.Exit();
     }

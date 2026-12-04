@@ -113,7 +113,7 @@ public static class PoolTests
         Assert.Equal(1, rig.Printed.Count, "no second slip");
         Assert.Equal(string.Join(",", new[] { B, C }), string.Join(",", rig.Cfg.Current.CodePool.Select(p => p.Code)), "refilled, invalid and duplicate codes dropped");
         using var refill = JsonDocument.Parse(rig.Bodies("/codes").Single());
-        Assert.Equal(DeskAgent.PoolRefillCount, refill.RootElement.GetProperty("count").GetInt32(), "asks for 50");
+        Assert.Equal(DeskAgent.PoolRefillCount, refill.RootElement.GetProperty("count").GetInt32(), "asks for 100");
     }
 
     public static async Task TestEmptyPoolWaitsForTheServerAsBefore()

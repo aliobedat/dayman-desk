@@ -118,6 +118,8 @@ public sealed class DeskAgent
     public const int MaxSampleBytes = 48 * 1024; // base64 stays under 64 KB
     public static readonly TimeSpan ReportInterval = TimeSpan.FromMinutes(10);
     public static readonly TimeSpan QrDeadline = TimeSpan.FromSeconds(15);
+    /// <summary>WO-116b: after a call that did not reach the server, /receipt and reports go straight to the queue this long.</summary>
+    public static readonly TimeSpan OfflineHold = TimeSpan.FromSeconds(60);
 
     readonly ConfigStore _cfg;
     readonly DeskApiClient _api;
@@ -139,6 +141,22 @@ public sealed class DeskAgent
     string? _appliedSampleId;
 
     string? AppliedSampleId { get { lock (_lock) return _appliedSampleId; } }
+
+    // WO-116b: UTC ticks until which the server is taken as unreachable (0: not held). Offline on .NET Framework each
+    // call holds a pool thread ~10 s; the heartbeat still tries and clears it on success.
+    long _offlineUntil;
+
+    /// <summary>/receipt and /report: not called while the offline hold lasts (a not-reached result, queued by the caller).</summary>
+    async Task<ApiResult<T>> CallAsync<T>(Func<Task<ApiResult<T>>> call)
+    {
+        if (_now().UtcTicks < Interlocked.Read(ref _offlineUntil)) return new ApiResult<T> { Status = 0, Error = "OFFLINE_HOLD" };
+        var r = await call().ConfigureAwait(false);
+        NoteReach(r.Status);
+        return r;
+    }
+
+    void NoteReach(int status) =>
+        Interlocked.Exchange(ref _offlineUntil, status == 0 ? (_now() + OfflineHold).UtcTicks : 0);
 
     /// <summary>WO-97: the program's status while the owner has not confirmed the fields on his dashboard.</summary>
     public const string AwaitingOwner = "بانتظار تأكيد صاحب المحل من لوحة التحكم";
@@ -249,15 +267,20 @@ public sealed class DeskAgent
 
         try
         {
-            _cfg.Update(c =>
-            {
-                c.LastPrintKind = KindWire(analysis.Kind);
-                if (analysis.Kind == ReceiptKind.Text && analysis.CodePage != null)
+            // WO-116b: written only when something changed (not on every job).
+            var kind = KindWire(analysis.Kind);
+            bool learnPage = analysis.Kind == ReceiptKind.Text && analysis.CodePage != null;
+            var cc = _cfg.Current;
+            if (cc.LastPrintKind != kind || (learnPage && (cc.CodePage != analysis.CodePage || (analysis.CodeTable != null && cc.CodeTable != analysis.CodeTable))))
+                _cfg.Update(c =>
                 {
-                    c.CodePage = analysis.CodePage;
-                    if (analysis.CodeTable != null) c.CodeTable = analysis.CodeTable;
-                }
-            });
+                    c.LastPrintKind = kind;
+                    if (learnPage)
+                    {
+                        c.CodePage = analysis.CodePage;
+                        if (analysis.CodeTable != null) c.CodeTable = analysis.CodeTable;
+                    }
+                });
             await HandleAsync(job, forwardMs, seqAfterForward, analysis, lines, image, ext, rec, printerUnreachable, ocrAgree, after, instant).ConfigureAwait(false);
             // WO-106: why an image receipt got no QR before the OCR, on its row (a kitchen ticket's is expected, not shown).
             if (instantSkipped != null && !rec.NonReceipt && !rec.QrPrinted) rec.Status += " (QR فوري: " + instantSkipped + ")";
@@ -516,7 +539,7 @@ public sealed class DeskAgent
             return;
         }
         var started = _now();
-        var res = await _api.ReceiptAsync(cfg.DeviceToken!, req).ConfigureAwait(false);
+        var res = await CallAsync(() => _api.ReceiptAsync(cfg.DeviceToken!, req)).ConfigureAwait(false);
         _log.Info($"receipt -> {res}");
 
         if (res.Ok && res.Value != null)
@@ -586,9 +609,13 @@ public sealed class DeskAgent
 
     // ---------- WO-90: the pool of pre-issued codes ----------
 
-    /// <summary>Refill when fewer codes than this are left; ask for this many.</summary>
-    public const int PoolRefillAt = 20;
-    public const int PoolRefillCount = 50;
+    /// <summary>
+    /// Refill when fewer codes than this are left; ask for this many per call, up to PoolTarget (WO-116: a busy shop
+    /// offline for an evening keeps printing instant QRs; the server allows 1000 unbound per device, 100 per call).
+    /// </summary>
+    public const int PoolRefillAt = 500;
+    public const int PoolRefillCount = 100;
+    public const int PoolTarget = 980;
     /// <summary>JOD; the server's DELIVERY_MIN_FILS (1000) and PURCHASE_MAX_FILS (10,000,000) bounds.</summary>
     public const decimal MinAmount = 1.000m, MaxAmount = 10000.000m;
     /// <summary>The server expires an unbound pool code 30 days after the refill; the program stops printing it at 25.</summary>
@@ -753,7 +780,7 @@ public sealed class DeskAgent
             else _log.Warn("pool qr skipped: another job was forwarded or the slip did not print");
         }
 
-        var res = await _api.ReceiptAsync(c.DeviceToken!, req).ConfigureAwait(false);
+        var res = await CallAsync(() => _api.ReceiptAsync(c.DeviceToken!, req)).ConfigureAwait(false);
         _log.Info($"receipt ({(signedToken != null ? "signed" : "pool")}) -> {res}");
         string printedText = rec.QrPrinted ? "QR مطبوع" : "QR لم يُطبع (طُبعت فاتورة بعدها)";
         if (res.Ok && res.Value != null)
@@ -808,7 +835,23 @@ public sealed class DeskAgent
         try
         {
             string token = cfg.DeviceToken!;
-            var res = await _api.CodesAsync(token, new CodesRequest(PoolRefillCount)).ConfigureAwait(false);
+            for (int round = 0; round < 10; round++)
+            {
+                int ready = _cfg.Current.CodePool.Count(p => p.Until > _now());
+                if (ready >= PoolTarget - 20) return;
+                if (!await RefillOnceAsync(token, Math.Min(PoolRefillCount, PoolTarget - ready)).ConfigureAwait(false)) return;
+            }
+        }
+        catch (Exception ex) { _poolFailedAt = _now(); _log.Warn("pool refill failed: " + ex.GetType().Name); }
+        finally { Interlocked.Exchange(ref _refilling, 0); }
+    }
+
+    /// <summary>One /codes call; false when it failed or gave nothing (no further round).</summary>
+    async Task<bool> RefillOnceAsync(string token, int count)
+    {
+        {
+            int added = 0;
+            var res = await _api.CodesAsync(token, new CodesRequest(count)).ConfigureAwait(false);
             if (res.Ok && res.Value != null && ValidClaimBase(res.Value.ClaimBase))
             {
                 var fresh = (res.Value.Codes ?? new()).Where(ValidCode).Distinct().ToList();
@@ -817,18 +860,19 @@ public sealed class DeskAgent
                     if (c.DeviceToken != token) return; // paired again meanwhile: these codes belong to the old device
                     c.ClaimBase = res.Value.ClaimBase;
                     var until = _now() + PoolLifetime;
-                    foreach (var code in fresh) if (!c.CodePool.Any(p => p.Code == code)) c.CodePool.Add(new PoolCode { Code = code, Until = until });
+                    foreach (var code in fresh)
+                        if (!c.CodePool.Any(p => p.Code == code)) { c.CodePool.Add(new PoolCode { Code = code, Until = until }); added++; }
                 });
                 if (fresh.Count == 0) _poolFailedAt = _now();
                 _log.Info($"pool: +{fresh.Count}, {_cfg.Current.CodePool.Count} ready");
-                return;
+                // A short answer (the server's 1000 cap) or nothing new: no further round.
+                return added >= count && _cfg.Current.DeviceToken == token;
             }
             _poolFailedAt = _now();
             if (res.Unauthorized) Unpair(res.Error);
             else _log.Warn($"pool refill: {res}"); // a 1.1 server has no /codes: receipts wait for /receipt as before
+            return false;
         }
-        catch (Exception ex) { _poolFailedAt = _now(); _log.Warn("pool refill failed: " + ex.GetType().Name); }
-        finally { Interlocked.Exchange(ref _refilling, 0); }
     }
 
     /// <summary>WO-89: an unknown print format is reported once per format per day, not per receipt.</summary>
@@ -1131,7 +1175,7 @@ public sealed class DeskAgent
         string? b64 = null;
         if (sample != null) b64 = Convert.ToBase64String(sample, 0, Math.Min(sample.Length, MaxSampleBytes));
         var req = new ReportRequest(level, kind, message, _version, b64);
-        var res = await _api.ReportAsync(cfg.DeviceToken!, req).ConfigureAwait(false);
+        var res = await CallAsync(() => _api.ReportAsync(cfg.DeviceToken!, req)).ConfigureAwait(false);
         if (res.Ok) return;
         if (res.Unauthorized) { Unpair(res.Error); return; }
         if (res.Transient) _queue.Enqueue("report", req with { Sample = null });
@@ -1146,6 +1190,7 @@ public sealed class DeskAgent
         if (problemText?.Length > 400) problemText = problemText[..400];
         var res = await _api.HeartbeatAsync(cfg.DeviceToken!, new HeartbeatRequest(_version, cfg.LastPrintKind, _queue.Count, LastForwardMs,
             string.IsNullOrEmpty(cfg.LastProblem) ? null : cfg.LastProblem, problemText, AppliedSampleId)).ConfigureAwait(false);
+        NoteReach(res.Status);
         if (res.Ok && res.Value != null)
         {
             var v = res.Value;
@@ -1180,7 +1225,7 @@ public sealed class DeskAgent
         int n = await _queue.FlushAsync(async item =>
         {
             var token = _cfg.Current.DeviceToken;
-            if (token == null) return SendOutcome.Transient;
+            if (token == null) return SendOutcome.Offline;
             int status; bool ok, transient, unauthorized;
             try
             {
@@ -1188,7 +1233,7 @@ public sealed class DeskAgent
                 {
                     var req = JsonSerializer.Deserialize<ReceiptRequest>(item.Payload, DeskApiClient.Json);
                     if (req == null) return SendOutcome.Rejected;
-                    var r = await _api.ReceiptAsync(token, req).ConfigureAwait(false);
+                    var r = await CallAsync(() => _api.ReceiptAsync(token, req)).ConfigureAwait(false);
                     (status, ok, transient, unauthorized) = (r.Status, r.Ok, r.Transient, r.Unauthorized);
                     // WO-90: another till registered this invoice first; the code printed here is void (accepted edge case).
                     if (r.Ok && req.Code != null && r.Value != null && r.Value.Code != req.Code)
@@ -1198,13 +1243,15 @@ public sealed class DeskAgent
                 {
                     var req = JsonSerializer.Deserialize<ReportRequest>(item.Payload, DeskApiClient.Json);
                     if (req == null) return SendOutcome.Rejected;
-                    var r = await _api.ReportAsync(token, req).ConfigureAwait(false);
+                    var r = await CallAsync(() => _api.ReportAsync(token, req)).ConfigureAwait(false);
                     (status, ok, transient, unauthorized) = (r.Status, r.Ok, r.Transient, r.Unauthorized);
                 }
             }
             catch (JsonException) { return SendOutcome.Rejected; } // a damaged item must not block the queue
             if (ok) return SendOutcome.Sent;
-            if (unauthorized) { Unpair("queue"); return SendOutcome.Transient; }
+            if (unauthorized) { Unpair("queue"); return SendOutcome.Offline; }
+            // WO-116b: not reached: the flush stops; a 429/5xx: this item waits, the others still go.
+            if (status == 0) return SendOutcome.Offline;
             if (transient) return SendOutcome.Transient;
             _log.Warn($"queued {item.Type} refused: {status}");
             return SendOutcome.Rejected;
