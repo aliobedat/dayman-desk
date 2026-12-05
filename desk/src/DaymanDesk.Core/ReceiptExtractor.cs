@@ -492,6 +492,13 @@ public static class ReceiptExtractor
         return m.Success ? (m.Index, m.Length) : (-1, 0);
     }
 
+    /// <summary>WO-123: the line carries a total label (المجموع, total…), read either way round.</summary>
+    public static bool HasTotalLabel(string raw)
+    {
+        var line = new Line(raw);
+        return TotalLabels.Any(l => Find(line.Fwd, l).idx >= 0 || Find(line.Rev, l).idx >= 0);
+    }
+
     static bool ContainsAny(string s, string[] words) => words.Any(w => s.Contains(w, StringComparison.Ordinal));
 
     static (string? value, double conf, string? line) FindInvoice(List<Line> lines)

@@ -193,6 +193,19 @@ public static class AnyPosTests
         Assert.Equal(2, ocr.Seen.Count, "two page reads");
     }
 
+    /// <summary>WO-123: a boxed total (short box sides) loses its box; a letter of the same height stays.</summary>
+    public static void TestBoxedTotalSidesRemoved()
+    {
+        var m = new MonoBitmap(576, 120);
+        void Px(int x, int y) => m.Pixels[y * 576 + x] = 1;
+        for (int x = 40; x < 540; x++) for (int w = 0; w < 4; w++) { Px(x, 40 + w); Px(x, 76 + w); }   // top and bottom of the box
+        for (int y = 44; y < 76; y++) for (int w = 0; w < 4; w++) { Px(40 + w, y); Px(536 + w, y); }   // its sides, 32 dots
+        for (int y = 46; y < 74; y++) Px(300, y);                                                     // a letter inside, 28 dots
+        var bare = m.WithoutRules();
+        Assert.True(!bare[41, 60] && !bare[537, 60] && !bare[200, 41], "box removed");
+        Assert.True(bare[300, 60], "letter kept");
+    }
+
     /// <summary>WO-111: the 2x page loses the total; the two lines read again at 2x confirm it, or refuse a different value.</summary>
     public static async Task TestTwoxPageLossCheckedOnItsLines()
     {
