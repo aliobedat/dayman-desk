@@ -206,6 +206,23 @@ public static class AnyPosTests
         Assert.True(bare[300, 60], "letter kept");
     }
 
+    /// <summary>WO-125: a boxed total is found as a box, and its inside cropped on a white margin.</summary>
+    public static void TestBoxFoundAndCropped()
+    {
+        var m = new MonoBitmap(576, 140);
+        void Px(int x, int y) => m.Pixels[y * 576 + x] = 1;
+        for (int x = 40; x < 540; x++) for (int w = 0; w < 3; w++) { Px(x, 40 + w); Px(x, 100 + w); }
+        for (int y = 40; y < 103; y++) for (int w = 0; w < 3; w++) { Px(40 + w, y); Px(537 + w, y); }
+        for (int x = 100; x < 140; x++) Px(x, 70);
+        var boxes = m.Boxes();
+        Assert.Equal(1, boxes.Count, "one box");
+        var (l, t, r, b) = boxes[0];
+        Assert.True(l > 42 && r < 537 && t > 42 && b < 100, "inside the lines");
+        var crop = m.Crop(l, t, r, b, 24);
+        Assert.Equal(r - l + 1 + 48, crop.Width, "margin");
+        Assert.True(crop[100 - l + 24, 70 - t + 24], "content kept");
+    }
+
     /// <summary>WO-111: the 2x page loses the total; the two lines read again at 2x confirm it, or refuse a different value.</summary>
     public static async Task TestTwoxPageLossCheckedOnItsLines()
     {

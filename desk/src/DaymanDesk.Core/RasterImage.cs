@@ -103,6 +103,67 @@ public sealed class MonoBitmap
         return o;
     }
 
+    /// <summary>
+    /// WO-125: the insides of the boxes on the page (a boxed total): two long rules (at least half the width) a box
+    /// height apart, joined by sides at both ends. Interior rectangles, a few dots inside the lines.
+    /// </summary>
+    public IReadOnlyList<(int Left, int Top, int Right, int Bottom)> Boxes()
+    {
+        // Each row's longest black run of at least half the width.
+        var bands = new List<(int Top, int Bottom, int Left, int Right)>();
+        for (int y = 0; y < Height; y++)
+        {
+            int bestL = -1, bestR = -1;
+            for (int x = 0; x < Width;)
+            {
+                if (Pixels[y * Width + x] == 0) { x++; continue; }
+                int s = x;
+                while (x < Width && Pixels[y * Width + x] != 0) x++;
+                if (x - s > bestR - bestL) { bestL = s; bestR = x - 1; }
+            }
+            if (bestL < 0 || (bestR - bestL + 1) * 2 < Width) continue;
+            if (bands.Count > 0 && bands[^1].Bottom == y - 1)
+            {
+                var b = bands[^1];
+                bands[^1] = (b.Top, y, Math.Min(b.Left, bestL), Math.Max(b.Right, bestR));
+            }
+            else bands.Add((y, y, bestL, bestR));
+        }
+        var boxes = new List<(int, int, int, int)>();
+        for (int i = 0; i + 1 < bands.Count; i++)
+        {
+            var a = bands[i]; var b = bands[i + 1];
+            int gap = b.Top - a.Bottom - 1;
+            if (gap < 16 || gap > 160) continue;
+            int left = Math.Max(a.Left, b.Left), right = Math.Min(a.Right, b.Right);
+            if (right - left < Width / 2) continue;
+            bool Side(int x0, int x1)
+            {
+                for (int x = Math.Max(0, x0); x <= Math.Min(Width - 1, x1); x++)
+                {
+                    int black = 0;
+                    for (int y = a.Bottom + 1; y < b.Top; y++) if (Pixels[y * Width + x] != 0) black++;
+                    if (black * 10 >= gap * 8) return true;
+                }
+                return false;
+            }
+            if (!Side(left - 2, left + 6) || !Side(right - 6, right + 2)) continue;
+            int inL = left + 8, inR = right - 8, inT = a.Bottom + 3, inB = b.Top - 3;
+            if (inR - inL > 40 && inB - inT > 10) boxes.Add((inL, inT, inR, inB));
+        }
+        return boxes;
+    }
+
+    /// <summary>WO-125: a rectangle of the page on a white margin (OCR reads a lone line best with room around it).</summary>
+    public MonoBitmap Crop(int left, int top, int right, int bottom, int margin)
+    {
+        int w = right - left + 1, h = bottom - top + 1;
+        var o = new MonoBitmap(w + 2 * margin, h + 2 * margin);
+        for (int y = 0; y < h; y++)
+            Array.Copy(Pixels, (top + y) * Width + left, o.Pixels, (margin + y) * o.Width + margin, w);
+        return o;
+    }
+
     public MonoBitmap Rows(int y0, int height)
     {
         var px = new byte[Width * height];
@@ -290,6 +351,29 @@ public static class OcrText
         // read again without the lines and boxes, and keep that read when it finds a labelled total line.
         var bare = await ReadOnceAsync(ocr, image.WithoutRules(), invoice, total).ConfigureAwait(false);
         if (bare == null) return read;
+        // WO-125: a boxed total (Al-Hunaini) is read on its own, inside its box, and replaces what the page made of it.
+        bool boxed = false;
+        var pairs = bare.Kept.Select((k, i) => (Line: k, Text: bare.Lines[i])).ToList();
+        foreach (var (l, t, r, b) in image.Boxes())
+        {
+            var inside = await ocr.ReadAsync(image.Crop(l, t, r, b, 24)).ConfigureAwait(false);
+            if (inside == null) continue;
+            string text = CleanLine(string.Join(" ", inside.Where(x => !string.IsNullOrWhiteSpace(x.Text)).Select(x => x.Text)));
+            if (text.Length == 0 || ReceiptExtractor.AmountOf(text) == null) continue;
+            bool In((OcrLine Line, string Text) p) { int c = (p.Line.Top + p.Line.Bottom) / 2; return c >= t && c <= b; }
+            int at = pairs.FindIndex(p => In(p));
+            pairs.RemoveAll(p => In(p));
+            if (at < 0) at = pairs.FindIndex(p => p.Line.Top > b);
+            if (at < 0) at = pairs.Count;
+            pairs.Insert(at, (new OcrLine(text, t, b), text));
+            boxed = true;
+        }
+        if (boxed)
+        {
+            bare.Kept.Clear(); bare.Kept.AddRange(pairs.Select(p => p.Line));
+            bare.Lines.Clear(); bare.Lines.AddRange(pairs.Select(p => p.Text));
+            return bare;
+        }
         if (bare.Lines.Any(l => ReceiptExtractor.HasTotalLabel(l) && ReceiptExtractor.AmountOf(l) != null)) return bare;
         return ReceiptExtractor.Extract(read.Lines, invoice, total, ocr: true).Total == null
             && ReceiptExtractor.Extract(bare.Lines, invoice, total, ocr: true).Total != null ? bare : read;
