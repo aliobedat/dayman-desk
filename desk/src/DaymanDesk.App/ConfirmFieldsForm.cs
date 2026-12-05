@@ -73,6 +73,10 @@ sealed class ConfirmFieldsForm : Form
         values.Controls.Add(_totalValue);
 
         var later = Ui.Secondary("لاحقاً");
+        // WO-124: the receipt as the program decoded it, so an installer can photograph what it really reads.
+        var picture = Ui.Secondary("صورة الفاتورة");
+        picture.Visible = p.Picture != null;
+        picture.Click += (_, _) => ShowPicture(p.Picture!);
         later.DialogResult = DialogResult.Cancel;
         _ok.Click += (_, _) => Confirm();
 
@@ -85,7 +89,7 @@ sealed class ConfirmFieldsForm : Form
         valuesCard.Add(values);
         bottom.Controls.Add(valuesCard);
         bottom.Controls.Add(Ui.Text("لا تُسجَّل الفواتير ولا يُطبع QR حتى تضغط «تأكيد وحفظ».", Ui.Body, Ui.Muted, 680));
-        bottom.Controls.Add(Ui.Row(_ok, later));
+        bottom.Controls.Add(Ui.Row(_ok, later, picture));
 
         Controls.Add(listHost);
         Controls.Add(bottom);
@@ -162,4 +166,26 @@ sealed class ConfirmFieldsForm : Form
     }
 
     void Msg(string text, MessageBoxIcon icon) => Ui.Msg(this, text, "تأكيد الحقول", icon);
+
+    /// <summary>WO-124: the decoded receipt picture in a scrollable window (black dots on white, 1:1).</summary>
+    static void ShowPicture(MonoBitmap m)
+    {
+        var bmp = new System.Drawing.Bitmap(m.Width, m.Height);
+        for (int y = 0; y < m.Height; y++)
+            for (int x = 0; x < m.Width; x++)
+                bmp.SetPixel(x, y, m.Pixels[y * m.Width + x] != 0 ? System.Drawing.Color.Black : System.Drawing.Color.White);
+        var form = new Form
+        {
+            Text = "صورة الفاتورة كما قرأها البرنامج",
+            RightToLeft = RightToLeft.Yes,
+            RightToLeftLayout = true,
+            AutoScroll = true,
+            StartPosition = FormStartPosition.CenterScreen,
+            ClientSize = new System.Drawing.Size(Math.Min(m.Width + 40, 900), Math.Min(m.Height + 20, 700)),
+            BackColor = System.Drawing.Color.White,
+        };
+        form.Controls.Add(new PictureBox { Image = bmp, SizeMode = PictureBoxSizeMode.AutoSize, Location = new System.Drawing.Point(10, 10) });
+        form.FormClosed += (_, _) => bmp.Dispose();
+        form.Show();
+    }
 }

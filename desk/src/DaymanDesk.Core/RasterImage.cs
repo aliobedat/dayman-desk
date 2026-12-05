@@ -92,6 +92,14 @@ public sealed class MonoBitmap
                 bool boxSide = y - s >= side && NearRule(x, s - 1) && NearRule(x, y);
                 if (y - s >= down || boxSide) for (int i = s; i < y; i++) o.Pixels[i * Width + x] = 0;
             }
+        // WO-124: a solid black bar (white text on black: a shop name or an order number) is blanked whole: the
+        // rows where more than 60% of the width is black. Its white text is lost either way; the page around it reads.
+        for (int y = 0; y < Height; y++)
+        {
+            int black = 0;
+            for (int x = 0; x < Width; x++) if (Pixels[y * Width + x] != 0) black++;
+            if (black * 10 > Width * 6) for (int x = 0; x < Width; x++) o.Pixels[y * Width + x] = 0;
+        }
         return o;
     }
 
@@ -275,12 +283,14 @@ public static class OcrText
     static async Task<PageRead?> ReadPageAsync(IOcr ocr, MonoBitmap image, LearnedField? invoice, LearnedField? total)
     {
         var read = await ReadOnceAsync(ocr, image, invoice, total).ConfigureAwait(false);
-        if (read == null || read.Lines.Any(ReceiptExtractor.HasTotalLabel)) return read;
+        // A table header («السلعة السعر الكمية المجموع») carries the label but no amount: only a labelled line WITH
+        // an amount counts as a read total (WO-124).
+        if (read == null || read.Lines.Any(l => ReceiptExtractor.HasTotalLabel(l) && ReceiptExtractor.AmountOf(l) != null)) return read;
         // WO-110/123: no total line read (no المجموع/total label anywhere): a boxed table or a boxed total hides it;
         // read again without the lines and boxes, and keep that read when it finds a labelled total line.
         var bare = await ReadOnceAsync(ocr, image.WithoutRules(), invoice, total).ConfigureAwait(false);
         if (bare == null) return read;
-        if (bare.Lines.Any(ReceiptExtractor.HasTotalLabel)) return bare;
+        if (bare.Lines.Any(l => ReceiptExtractor.HasTotalLabel(l) && ReceiptExtractor.AmountOf(l) != null)) return bare;
         return ReceiptExtractor.Extract(read.Lines, invoice, total, ocr: true).Total == null
             && ReceiptExtractor.Extract(bare.Lines, invoice, total, ocr: true).Total != null ? bare : read;
     }

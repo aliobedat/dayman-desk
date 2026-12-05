@@ -35,6 +35,8 @@ public sealed class FieldConfirmation
     public bool FromImage { get; init; }
     /// <summary>The OCR language that read it (FromImage only).</summary>
     public string? OcrLanguage { get; init; }
+    /// <summary>WO-124: the receipt picture as the program decoded it (FromImage only, in memory, never sent).</summary>
+    public MonoBitmap? Picture { get; init; }
     /// <summary>WO-97: names this receipt on the server, so the owner's choice applies only to the lines he saw.</summary>
     public string SampleId { get; init; } = Guid.NewGuid().ToString();
 }
@@ -216,6 +218,7 @@ public sealed class DeskAgent
         IReadOnlyList<string> lines;
         var image = ImageRead.NotImage;
         int height = 0;
+        MonoBitmap? picture = null;
         bool nonReceipt = false, ocrAgree = true;
         IReadOnlyList<string> second = Array.Empty<string>();
         Instant? instant = null;
@@ -227,6 +230,7 @@ public sealed class DeskAgent
             if (analysis.Kind == ReceiptKind.Image)
             {
                 var bmp = _ocr == null ? null : RasterDecoder.Decode(job);
+                picture = bmp;
                 // WO-105: a pool QR right after the receipt, before the OCR (the next job, a kitchen ticket, comes ~1 s later).
                 // WO-118: a second copy of the same picture (the POS printed two) prints no instant QR: the first copy's
                 // slip stands (a fresh pool code here would be voided by the server as the invoice already has one).
@@ -303,7 +307,7 @@ public sealed class DeskAgent
                         if (analysis.CodeTable != null) c.CodeTable = analysis.CodeTable;
                     }
                 });
-            await HandleAsync(job, forwardMs, seqAfterForward, analysis, lines, image, ext, rec, printerUnreachable, ocrAgree, after, instant).ConfigureAwait(false);
+            await HandleAsync(job, forwardMs, seqAfterForward, analysis, lines, image, ext, rec, printerUnreachable, ocrAgree, after, instant, picture).ConfigureAwait(false);
             // WO-106: why an image receipt got no QR before the OCR, on its row (a kitchen ticket's is expected, not shown).
             if (instantSkipped != null && !rec.NonReceipt && !rec.QrPrinted) rec.Status += " (QR فوري: " + instantSkipped + ")";
             if (instant != null && !instant.Used)
@@ -491,7 +495,8 @@ public sealed class DeskAgent
     }
 
     async Task HandleAsync(byte[] job, long forwardMs, long seq, AnalysisResult analysis, IReadOnlyList<string> lines, ImageRead image,
-        ExtractResult? ext, ReceiptRecord rec, bool printerUnreachable, bool ocrAgree, List<Func<Task>> after, Instant? instant = null)
+        ExtractResult? ext, ReceiptRecord rec, bool printerUnreachable, bool ocrAgree, List<Func<Task>> after, Instant? instant = null,
+        MonoBitmap? picture = null)
     {
         var cfg = _cfg.Current;
         if (forwardMs > 300)
@@ -560,7 +565,7 @@ public sealed class DeskAgent
             // applies to the lines he saw). The window stays for an installer, on a button.
             FieldConfirmation? raise = null;
             bool send = false;
-            var fresh = BuildConfirmation(lines, ext, fromImage, fromImage ? _ocr?.LanguageTag : null);
+            var fresh = BuildConfirmation(lines, ext, fromImage, fromImage ? _ocr?.LanguageTag : null, picture);
             lock (_lock)
             {
                 if (_pending == null) raise = fresh;
@@ -981,7 +986,7 @@ public sealed class DeskAgent
         await ReportAsync("warn", "unknown_format", $"format {format}: {reason}, first bytes {head}", job, force: true).ConfigureAwait(false);
     }
 
-    static FieldConfirmation BuildConfirmation(IReadOnlyList<string> lines, ExtractResult? ext, bool fromImage, string? ocrLanguage)
+    static FieldConfirmation BuildConfirmation(IReadOnlyList<string> lines, ExtractResult? ext, bool fromImage, string? ocrLanguage, MonoBitmap? picture = null)
     {
         int inv = -1, tot = -1;
         if (ext?.InvoiceNo != null)
@@ -1009,6 +1014,7 @@ public sealed class DeskAgent
             At = Amman.Now,
             FromImage = fromImage,
             OcrLanguage = ocrLanguage,
+            Picture = fromImage ? picture : null,
         };
     }
 
@@ -1130,7 +1136,7 @@ public sealed class DeskAgent
             var again = new FieldConfirmation
             {
                 Lines = p.Lines, InvoiceLine = p.InvoiceLine, TotalLine = p.TotalLine, InvoiceNo = p.InvoiceNo, Total = p.Total,
-                At = p.At, FromImage = p.FromImage, OcrLanguage = p.OcrLanguage,
+                At = p.At, FromImage = p.FromImage, OcrLanguage = p.OcrLanguage, Picture = p.Picture,
             };
             lock (_lock)
             {
