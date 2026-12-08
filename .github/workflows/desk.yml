@@ -297,6 +297,7 @@ jobs:
           name: DaymanDesk-screenshots
           path: desk/shots
           if-no-files-found: warn
+          retention-days: 1
 
       - uses: actions/upload-artifact@v4
         with:
@@ -308,6 +309,7 @@ jobs:
             desk/publish/DaymanDesk.exe.sig
             desk/publish/REPORT.md
           if-no-files-found: error
+          retention-days: 1
 
       - name: Latest build (desk-latest prerelease, every green master build)
         if: github.ref == 'refs/heads/master'
