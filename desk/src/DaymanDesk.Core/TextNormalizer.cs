@@ -20,13 +20,21 @@ public static class TextNormalizer
             catch (ArgumentException) { k = clean.ToString(); }
         }
         var sb = new StringBuilder(k.Length);
-        foreach (char ch in k)
+        for (int i = 0; i < k.Length; i++)
         {
-            char c = ch;
+            char c = k[i];
             if (c >= '٠' && c <= '٩') c = (char)('0' + (c - '٠'));
             else if (c >= '۰' && c <= '۹') c = (char)('0' + (c - '۰'));
             else if (c == '٫') c = '.';          // Arabic decimal separator
-            else if (c == '٬' || c == '،') c = ','; // Arabic thousands separator, Arabic comma
+            // WO-129: the Arabic thousands separator between digits is dropped when a decimal separator in the same number
+            // proves it («١٬٢٥٠٫٥٠٠» is 1250.500). Alone («٢٬٧٥٠»: 2750, or 2.750 on a printer that uses it as the decimal
+            // mark) it is kept as '٬', and ReceiptExtractor reads no amount from the line.
+            else if (c == '٬' && i > 0 && i + 1 < k.Length && IsAnyDigit(k[i - 1]) && IsAnyDigit(k[i + 1]))
+            {
+                if (HasDecimalMark(k, i)) continue;
+            }
+            else if (c == '٬' || c == '،') c = ','; // Arabic thousands separator elsewhere, Arabic comma
+            else if (c == ' ' || c == ' ') c = ' '; // WO-129: thin and narrow no-break spaces
             else if (c == '٪') c = '%';
             else if (c == 'أ' || c == 'إ' || c == 'آ' || c == 'ٱ') c = 'ا'; // alef forms
             else if (c == 'ى') c = 'ي';      // alef maqsura -> yeh
@@ -39,6 +47,19 @@ public static class TextNormalizer
         }
         return sb.ToString();
     }
+
+    /// <summary>WO-129: the number around position i (digits and separators) holds a decimal mark ('٫' or '.').</summary>
+    static bool HasDecimalMark(string k, int i)
+    {
+        static bool Part(char c) => IsAnyDigit(c) || c == '٬' || c == '٫' || c == '.' || c == ',';
+        int a = i, b = i;
+        while (a > 0 && Part(k[a - 1])) a--;
+        while (b + 1 < k.Length && Part(k[b + 1])) b++;
+        for (int j = a; j <= b; j++) if (k[j] == '٫' || k[j] == '.') return true;
+        return false;
+    }
+
+    static bool IsAnyDigit(char c) => (c >= '0' && c <= '9') || (c >= '٠' && c <= '٩') || (c >= '۰' && c <= '۹');
 
     /// <summary>Reverses a string by UTF-16 unit (enough for Arabic and Latin; no surrogates expected on receipts).</summary>
     public static string Reverse(string s)

@@ -19,6 +19,10 @@ public sealed class AnalysisResult
     public ReceiptKind Kind { get; init; }
     public bool HasRaster { get; init; }
     public bool HasCut { get; init; }
+    /// <summary>WO-127: a paper cut follows the last image command and the last printed text (the job is a whole receipt).</summary>
+    public bool CutAtEnd { get; init; }
+    /// <summary>WO-127: the decoded picture's width in dots (0: no image).</summary>
+    public int ImageWidth { get; init; }
     /// <summary>The chosen code page (864, 720, 1256 or 65001); null when the text has no Arabic.</summary>
     public int? CodePage { get; init; }
     public string EncodingName { get; init; } = "";
@@ -140,6 +144,9 @@ public static class ReceiptAnalyzer
             Kind = kind,
             HasRaster = job.RasterCommands > 0,
             HasCut = job.HasCut,
+            CutAtEnd = job.HasCut && job.LastCutOffset > job.LastTextOffset
+                && (job.RasterPieces.Count == 0 || job.LastCutOffset > job.RasterPieces[job.RasterPieces.Count - 1].Offset),
+            ImageWidth = RasterDecoder.WidthOf(job),
             CodePage = kind == ReceiptKind.Text && hasArabic ? best.CodePage : null,
             EncodingName = kind == ReceiptKind.Text ? (hasArabic ? Label(best.CodePage) : "Latin") : "",
             CodeTable = job.CodeTable,

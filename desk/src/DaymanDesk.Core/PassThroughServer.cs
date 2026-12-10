@@ -26,7 +26,7 @@ public sealed record ForwardedJob(PrinterRoute Route, byte[] Data, long ForwardM
 public sealed class PassThroughServer
 {
     public static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(3);
-    const int MaxCapture = 8 << 20;
+    public const int MaxCapture = 8 << 20;
     /// <summary>Bytes before a LAN connection counts as a print job (status queries such as DLE EOT are shorter).</summary>
     const int JobThreshold = 16;
 
@@ -37,6 +37,23 @@ public sealed class PassThroughServer
         public CancellationTokenSource Cts = null!;
         public readonly object Lock = new();
         public long LastSeq = -1;
+        /// <summary>WO-127: the route's jobs reach JobForwarded one after another, in seq order.</summary>
+        public Task Tail = Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// WO-127: hands the job to JobForwarded after the route's previous job (call under lane.Lock, where seq was taken):
+    /// a body is never analysed before its header. The handler returns at its first await; other routes run in parallel.
+    /// </summary>
+    void Dispatch(Lane lane, ForwardedJob job)
+    {
+        var handler = JobForwarded;
+        if (handler == null) return;
+        lane.Tail = lane.Tail.ContinueWith(_ =>
+        {
+            try { handler(job); }
+            catch (Exception ex) { _log.Error("job handler: " + ex.Message); }
+        }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
     }
 
     readonly IRawQueue _raw;
@@ -46,7 +63,10 @@ public sealed class PassThroughServer
     readonly ConcurrentDictionary<string, Lane> _lanes = new();
     long _seq;
 
-    public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromSeconds(10);
+    /// <summary>WO-127: 30 s (was 10): a pause inside a job must not cut it; the port monitor closes at job end.</summary>
+    public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromSeconds(30);
+    /// <summary>WO-127: network mode stays at 10 s (it pipes the bytes live, nothing is held back).</summary>
+    public TimeSpan ProxyIdleTimeout { get; init; } = TimeSpan.FromSeconds(10);
 
     public event Action<ForwardedJob>? JobForwarded;
     /// <summary>Network mode: the printer did not answer, so the POS connection was refused as it would be without us.</summary>
@@ -119,7 +139,7 @@ public sealed class PassThroughServer
             {
                 if (lane.LastSeq != seq) continue;
                 var r = lane.Route;
-                if (r.DirectHost != null) SendDirect(r.DirectHost, r.DirectPort, slip);
+                if (r.DirectHost != null) SendDirect(r.DirectHost, r.DirectPort, slip, _log);
                 else _raw.Write(r.RawQueueName ?? throw new InvalidOperationException("no raw queue"), slip, "Dayman QR");
                 return true;
             }
@@ -213,7 +233,7 @@ public sealed class PassThroughServer
                 }
                 if (route.DirectHost != null)
                 {
-                    try { SendDirect(route.DirectHost, route.DirectPort, data); }
+                    try { SendDirect(route.DirectHost, route.DirectPort, data, _log); }
                     catch (Exception ex) when (ex is SocketException or IOException or OperationCanceledException)
                     {
                         // The spooler queue on the same TCP/IP port keeps it and retries, as the POS queue would.
@@ -223,6 +243,12 @@ public sealed class PassThroughServer
                 }
                 if (route.DirectHost == null || unreachable)
                     _raw.Write(route.RawQueueName ?? throw new InvalidOperationException("no raw queue configured"), data, "Dayman Desk");
+                if (!tiny)
+                {
+                    // WO-116b: only a counted job is a job for the auto-update's idle check (never a status poll).
+                    Interlocked.Exchange(ref _lastEndTicks, DateTimeOffset.UtcNow.UtcTicks);
+                    Dispatch(lane, new ForwardedJob(route, data, sw.ElapsedMilliseconds, seq, unreachable, prev));
+                }
             }
         }
         catch (Exception ex)
@@ -233,11 +259,6 @@ public sealed class PassThroughServer
         }
         long ms = sw.ElapsedMilliseconds;
         if (ms > 300) _log.Warn($"forward took {ms} ms ({data.Length} B)");
-        if (tiny) return;
-        // WO-116b: only a counted job is a job for the auto-update's idle check (never a status poll).
-        Interlocked.Exchange(ref _lastEndTicks, DateTimeOffset.UtcNow.UtcTicks);
-        var handler = JobForwarded;
-        if (handler != null) _ = Task.Run(() => handler(new ForwardedJob(route, data, ms, seq, unreachable, prev)));
     }
 
     /// <summary>
@@ -290,7 +311,7 @@ public sealed class PassThroughServer
                     try
                     {
                         using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                        idle.CancelAfter(IdleTimeout);
+                        idle.CancelAfter(ProxyIdleTimeout);
                         n = await cs.ReadAsync(chunk, idle.Token);
                     }
                     catch (Exception ex) when (ex is OperationCanceledException or IOException or SocketException) { break; }
@@ -326,8 +347,7 @@ public sealed class PassThroughServer
                 if (failed) { PrinterUnreachable?.Invoke(route, "dropped"); return; }
                 if (!counted) return;
                 Interlocked.Exchange(ref _lastEndTicks, DateTimeOffset.UtcNow.UtcTicks);
-                var handler = JobForwarded;
-                if (handler != null) _ = Task.Run(() => handler(new ForwardedJob(route, capture.ToArray(), maxMs, seq, false, prev)));
+                lock (lane.Lock) Dispatch(lane, new ForwardedJob(route, capture.ToArray(), maxMs, seq, false, prev));
             }
         }
     }
@@ -343,14 +363,24 @@ public sealed class PassThroughServer
     }
 
     /// <summary>Sends a whole job to a RAW TCP printer (Standard TCP/IP port 9100), as the Windows port monitor does.</summary>
-    public static void SendDirect(string host, int port, byte[] data)
+    public static void SendDirect(string host, int port, byte[] data, RollingLog? log = null)
     {
-        using var c = new TcpClient { NoDelay = true, SendTimeout = 10_000 };
-        using (var cts = new CancellationTokenSource(ConnectTimeout))
-            c.ConnectAsync(host, port, cts.Token).AsTask().GetAwaiter().GetResult();
-        c.GetStream().Write(data, 0, data.Length);
-        c.LingerState = new LingerOption(true, 5); // close waits until the printer has the bytes
-        c.Client.Shutdown(SocketShutdown.Send);
+        var c = new TcpClient { NoDelay = true, SendTimeout = 10_000 };
+        try
+        {
+            using (var cts = new CancellationTokenSource(ConnectTimeout))
+                c.ConnectAsync(host, port, cts.Token).AsTask().GetAwaiter().GetResult();
+            c.GetStream().Write(data, 0, data.Length);
+            // WO-127: 30 s (was 5): a long dense image on a slow printer must not be reset mid-print.
+            c.LingerState = new LingerOption(true, 30); // close waits until the printer has the bytes
+            c.Client.Shutdown(SocketShutdown.Send);
+        }
+        finally
+        {
+            var sw = Stopwatch.StartNew();
+            c.Dispose();
+            if (sw.ElapsedMilliseconds > 4000) log?.Warn($"printer {host}:{port} took {sw.ElapsedMilliseconds} ms to take {data.Length} B");
+        }
     }
 
     /// <summary>This PC's IPv4 addresses on the LAN (shown for «وضع الشبكة»).</summary>

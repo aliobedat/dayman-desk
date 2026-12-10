@@ -204,12 +204,151 @@ public sealed class DeskAgent
     /// <summary>What happened to an image receipt before the extractor (WO-89).</summary>
     enum ImageRead { NotImage, NoOcr, Undecodable, NoEngine, Read }
 
+    /// <summary>WO-127: an image or text job with no cut at its end waits this long for its continuation on the same printer.</summary>
+    public static readonly TimeSpan PartWindow = TimeSpan.FromSeconds(3);
+
+    /// <summary>WO-127: a receipt whose parts are still arriving (one per printer).</summary>
+    sealed class HeldReceipt
+    {
+        public byte[] Job = Array.Empty<byte>();
+        public readonly List<byte[]> Parts = new();
+        public long ForwardMs, Seq;
+        public bool Unreachable, Closed;
+        public ReceiptKind Kind;
+        public int Width;
+        public int? CodePage, CodeTable;
+        public TaskCompletionSource<bool> Wake = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource<ReceiptRecord> Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    readonly Dictionary<string, HeldReceipt> _held = new();
+
+    /// <summary>WO-91: a drawer kick, an init or a status query sent as a print job: a few control bytes, no picture.</summary>
+    static bool IsPrinterCommand(AnalysisResult a) => a.Kind == ReceiptKind.Unknown && a.Format is "escpos-other" or "empty" && a.TextChars < 20;
+
+    /// <summary>
+    /// WO-127: the next part of the held (uncut) receipt: same kind, under 8 MB together, same picture width (an image
+    /// part may start with ESC @: Windows drivers start every job with it) or same code page and no ESC @ (text).
+    /// </summary>
+    static bool Continues(HeldReceipt h, AnalysisResult a, byte[] job, long seq)
+    {
+        if (a.Kind != h.Kind || seq <= h.Seq || h.Job.Length + job.Length > PassThroughServer.MaxCapture) return false;
+        if (a.Kind == ReceiptKind.Image) return a.ImageWidth == h.Width;
+        if (job.Length >= 2 && job[0] == 0x1B && job[1] == 0x40) return false;
+        // Text: no Arabic (null) decodes the same on any page; ESC t is compared only when both set it.
+        return (a.CodePage == null || h.CodePage == null || a.CodePage == h.CodePage)
+            && (a.CodeTable == null || h.CodeTable == null || a.CodeTable == h.CodeTable);
+    }
+
+    /// <summary>WO-127: the extractor (with the learned fields) reads a confident total in these text lines.</summary>
+    bool HasTotal(IReadOnlyList<string> lines)
+    {
+        var c = _cfg.Current;
+        var e = ReceiptExtractor.Extract(lines, c.FieldsConfirmed ? c.LearnedInvoice : null, c.FieldsConfirmed ? c.LearnedTotal : null);
+        return e.Total != null && e.TotalConfidence >= MinConfidence;
+    }
+
     /// <param name="printerUnreachable">The TCP/IP printer did not answer and the job went to the spooler queue: no QR.</param>
     /// <param name="printedNothing">WO-91: called when the job is a printer command, not paper (it releases its sequence).</param>
     /// <param name="printer">WO-118: the route the job came through (a second copy is compared per printer).</param>
     public async Task<ReceiptRecord> ProcessJobAsync(byte[] job, long forwardMs, long seqAfterForward, bool printerUnreachable = false,
         Action? printedNothing = null, string? printer = null)
     {
+        AnalysisResult? pre = null;
+        try { pre = ReceiptAnalyzer.Analyze(job); }
+        catch (Exception) { } // ProcessOneAsync analyses it again and reports the failure
+        // WO-127: an image or text job without a cut at its end is held for its continuation (a POS that sends the
+        // header and the body as two jobs); a whole receipt (cut at the end) goes at once, as before. A printer command
+        // (drawer kick, status query) neither breaks a hold nor counts as a part.
+        bool part = pre != null && pre.Kind is ReceiptKind.Image or ReceiptKind.Text;
+        if (pre != null && IsPrinterCommand(pre))
+            return await ProcessOneAsync(job, forwardMs, seqAfterForward, printerUnreachable, printedNothing, printer, pre).ConfigureAwait(false);
+        // WO-127: a text job whose total the extractor already finds is complete without a cut (no hold, QR at once).
+        bool complete = pre != null && (pre.CutAtEnd || (pre.Kind == ReceiptKind.Text && HasTotal(pre.Lines)));
+        string key = printer ?? "";
+        HeldReceipt? joined = null, mine = null;
+        lock (_lock)
+        {
+            if (_held.TryGetValue(key, out var h))
+            {
+                bool cont = part && Continues(h, pre!, job, seqAfterForward);
+                if (cont)
+                {
+                    var merged = new byte[h.Job.Length + job.Length];
+                    Buffer.BlockCopy(h.Job, 0, merged, 0, h.Job.Length);
+                    Buffer.BlockCopy(job, 0, merged, h.Job.Length, job.Length);
+                    h.Job = merged;
+                    h.Parts.Add(job);
+                    h.Seq = seqAfterForward;
+                    h.ForwardMs = Math.Max(h.ForwardMs, forwardMs);
+                    h.Unreachable |= printerUnreachable;
+                    h.CodePage ??= pre!.CodePage;
+                    h.CodeTable ??= pre!.CodeTable;
+                    joined = h;
+                }
+                if (!cont || complete) { h.Closed = true; _held.Remove(key); }
+                h.Wake.TrySetResult(true);
+            }
+            if (joined == null && pre != null && part && !complete)
+            {
+                mine = new HeldReceipt
+                {
+                    Job = job, ForwardMs = forwardMs, Seq = seqAfterForward, Unreachable = printerUnreachable,
+                    Kind = pre.Kind, Width = pre.ImageWidth, CodePage = pre.CodePage, CodeTable = pre.CodeTable,
+                };
+                mine.Parts.Add(job);
+                _held[key] = mine;
+            }
+        }
+        if (joined != null)
+        {
+            _log.Info($"{pre!.Kind} job: continuation of the held receipt ({job.Length} B)");
+            return await joined.Done.Task.ConfigureAwait(false);
+        }
+        if (mine == null) return await ProcessOneAsync(job, forwardMs, seqAfterForward, printerUnreachable, printedNothing, printer, pre).ConfigureAwait(false);
+        // WO-127: wait for the next part; each part without a cut restarts the window.
+        while (true)
+        {
+            Task wake;
+            lock (_lock) wake = mine.Wake.Task;
+            await Task.WhenAny(wake, Task.Delay(PartWindow)).ConfigureAwait(false);
+            lock (_lock)
+            {
+                if (mine.Closed) break;
+                if (!mine.Wake.Task.IsCompleted)
+                {
+                    mine.Closed = true;
+                    if (_held.TryGetValue(key, out var cur) && cur == mine) _held.Remove(key);
+                    _log.Info("job without a cut: no continuation, processed alone");
+                    break;
+                }
+                mine.Wake = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+        }
+        byte[] whole; long fwd, seq; bool unreachable; List<byte[]> parts;
+        lock (_lock) { whole = mine.Job; fwd = mine.ForwardMs; seq = mine.Seq; unreachable = mine.Unreachable; parts = mine.Parts.ToList(); }
+        bool single = ReferenceEquals(whole, job);
+        if (!single) _log.Info($"receipt in parts: merged to {whole.Length} B");
+        try
+        {
+            var rec = await ProcessOneAsync(whole, fwd, seq, unreachable, single ? printedNothing : null, printer, single ? pre : null,
+                single ? null : parts).ConfigureAwait(false);
+            mine.Done.TrySetResult(rec);
+            return rec;
+        }
+        catch (Exception ex)
+        {
+            mine.Done.TrySetException(ex);
+            throw;
+        }
+    }
+
+    /// <param name="parts">WO-127: the jobs a merged receipt was joined from (null: one job).</param>
+    async Task<ReceiptRecord> ProcessOneAsync(byte[] job, long forwardMs, long seqAfterForward, bool printerUnreachable,
+        Action? printedNothing, string? printer, AnalysisResult? pre, IReadOnlyList<byte[]>? parts = null)
+    {
+        IReadOnlyList<int> rows = Array.Empty<int>();
+        bool twoReceipts = false;
         var at = _now();
         LastForwardMs = forwardMs;
         ReceiptRecord rec;
@@ -225,7 +364,7 @@ public sealed class DeskAgent
         string? instantSkipped = null;
         try
         {
-            analysis = ReceiptAnalyzer.Analyze(job);
+            analysis = pre ?? ReceiptAnalyzer.Analyze(job);
             lines = analysis.Lines;
             if (analysis.Kind == ReceiptKind.Image)
             {
@@ -239,7 +378,7 @@ public sealed class DeskAgent
                     if (SameAsLastImage(printer, bmp, at)) _log.Info("image job: same picture as the previous one on this printer: no instant qr");
                     else (instant, instantSkipped) = PrintInstant(bmp.Height, seqAfterForward);
                 }
-                image = await ReadImageAsync(bmp, (a, b) => { lines = a; second = b; }).ConfigureAwait(false);
+                image = await ReadImageAsync(bmp, (a, b) => { lines = a; second = b; }, parts == null ? null : r => rows = r).ConfigureAwait(false);
                 if (image == ImageRead.Read && bmp != null) height = bmp.Height;
             }
             if (image == ImageRead.Read) CheckOcrLanguage();
@@ -247,7 +386,7 @@ public sealed class DeskAgent
             if (analysis.Kind == ReceiptKind.Text || image == ImageRead.Read)
             {
                 ext = ReceiptExtractor.Extract(lines, c0.FieldsConfirmed ? c0.LearnedInvoice : null, c0.FieldsConfirmed ? c0.LearnedTotal : null,
-                    ocr: image == ImageRead.Read);
+                    ocr: image == ImageRead.Read, recentInvoices: _cfg.Read(c => c.RecentInvoices.ToArray()));
                 nonReceipt = ReceiptExtractor.IsNonReceipt(lines, ext);
                 if (image == ImageRead.Read)
                 {
@@ -259,13 +398,15 @@ public sealed class DeskAgent
                     {
                         InvoiceNo = ReceiptExtractor.CleanInvoice(ext.InvoiceNo!), Total = ext.Total, InvoiceConfidence = ext.InvoiceConfidence,
                         TotalConfidence = ext.TotalConfidence, InvoiceLine = ext.InvoiceLine, TotalLine = ext.TotalLine,
+                        InvoiceFar = ext.InvoiceFar,
                     };
                     LearnHeight(height, receipt: !nonReceipt && ocrAgree && ext.Confidence >= MinConfidence,
                         other: nonReceipt && ReceiptExtractor.IsNonReceipt(second, ext2));
                 }
+                if (parts != null && !nonReceipt) twoReceipts = PartsDisagree(parts, lines, rows, image == ImageRead.Read);
             }
             // WO-91: a drawer kick, an init or a status query sent as a print job: a few control bytes, no picture.
-            else if (analysis.Kind == ReceiptKind.Unknown && analysis.Format is "escpos-other" or "empty" && analysis.TextChars < 20)
+            else if (IsPrinterCommand(analysis))
             {
                 nonReceipt = true;
                 // It printed no receipt: the previous receipt's pending QR may still print (PassThroughServer.Release).
@@ -307,7 +448,13 @@ public sealed class DeskAgent
                         if (analysis.CodeTable != null) c.CodeTable = analysis.CodeTable;
                     }
                 });
-            await HandleAsync(job, forwardMs, seqAfterForward, analysis, lines, image, ext, rec, printerUnreachable, ocrAgree, after, instant, picture).ConfigureAwait(false);
+            if (twoReceipts)
+            {
+                // WO-127: two different receipts were joined: never register (its printed instant code is voided below).
+                rec.Status = StatusTwoReceipts;
+                _log.Warn("merged parts carry different invoice numbers or totals: not registered");
+            }
+            else await HandleAsync(job, forwardMs, seqAfterForward, analysis, lines, image, ext, rec, printerUnreachable, ocrAgree, after, instant, picture).ConfigureAwait(false);
             // WO-106: why an image receipt got no QR before the OCR, on its row (a kitchen ticket's is expected, not shown).
             if (instantSkipped != null && !rec.NonReceipt && !rec.QrPrinted) rec.Status += " (QR فوري: " + instantSkipped + ")";
             if (instant != null && !instant.Used)
@@ -347,13 +494,43 @@ public sealed class DeskAgent
     }
 
     const string StatusCashier = "سجّلها الكاشير يدوياً: بلا QR";
+    const string StatusTwoReceipts = "وصلت فاتورتان معاً: سجّلها الكاشير يدوياً";
+
+    /// <summary>
+    /// WO-127: a merged receipt's parts each read alone (image: the first read's lines by their middle row; text: each
+    /// part's own lines). True when two parts carry different invoice numbers or different totals (two receipts, not
+    /// a header and a body; equal values, a customer and a merchant copy, are one receipt).
+    /// </summary>
+    bool PartsDisagree(IReadOnlyList<byte[]> parts, IReadOnlyList<string> lines, IReadOnlyList<int> rows, bool fromImage)
+    {
+        var perPart = new List<IReadOnlyList<string>>();
+        if (fromImage)
+        {
+            if (rows.Count != lines.Count) return false;
+            int top = 0;
+            foreach (var p in parts)
+            {
+                int bottom = top + (RasterDecoder.Decode(p)?.Height ?? 0);
+                perPart.Add(lines.Where((_, i) => rows[i] >= top && rows[i] < bottom).ToList());
+                top = bottom;
+            }
+        }
+        else perPart.AddRange(parts.Select(p => ReceiptAnalyzer.Analyze(p).Lines));
+        var c = _cfg.Current;
+        var reads = perPart.Select(l => ReceiptExtractor.Extract(l, c.FieldsConfirmed ? c.LearnedInvoice : null,
+            c.FieldsConfirmed ? c.LearnedTotal : null, ocr: fromImage)).ToList();
+        int invoices = reads.Where(e => e.InvoiceNo != null && e.InvoiceConfidence >= MinConfidence).Select(e => ReceiptExtractor.CleanInvoice(e.InvoiceNo!)).Distinct().Count();
+        int totals = reads.Where(e => e.Total != null && e.TotalConfidence >= MinConfidence).Select(e => Math.Round(e.Total!.Value, 3)).Distinct().Count();
+        return invoices > 1 || totals > 1;
+    }
     const string StatusVoided = "ألغى صاحب المحل كودها: بلا QR";
 
     /// <summary>
     /// Decodes the raster to a bitmap and reads it twice with the OCR: as printed and upscaled 2x (two independent
     /// reads; a receipt registers only when both give the same invoice number and total). Never throws.
     /// </summary>
-    async Task<ImageRead> ReadImageAsync(MonoBitmap? bmp, Action<IReadOnlyList<string>, IReadOnlyList<string>> setLines)
+    async Task<ImageRead> ReadImageAsync(MonoBitmap? bmp, Action<IReadOnlyList<string>, IReadOnlyList<string>> setLines,
+        Action<IReadOnlyList<int>>? firstRows = null)
     {
         if (_ocr == null) return ImageRead.NoOcr;
         if (bmp == null) return ImageRead.Undecodable;
@@ -364,7 +541,7 @@ public sealed class DeskAgent
         var tot = c.FieldsConfirmed ? c.LearnedTotal : null;
         try
         {
-            (first, second) = await OcrText.ReadTwiceAsync(_ocr, bmp, inv, tot).ConfigureAwait(false);
+            (first, second) = await OcrText.ReadTwiceAsync(_ocr, bmp, inv, tot, firstRows, _log.Info).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -412,7 +589,7 @@ public sealed class DeskAgent
         if (taken == null) return Skip("pool empty", "لا أكواد جاهزة");
         c = _cfg.Current;
         bool printed = false;
-        try { printed = _printIfCurrent(seq, QrReceipt.Build(c.ClaimBase + taken.Code, c.CodePage, c.CodeTable, stampMode: c.StampMode)); }
+        try { printed = _printIfCurrent(seq, QrReceipt.Build(c.ClaimBase + taken.Code, c.CodePage, c.CodeTable)); }
         catch (ArgumentException) { _log.Error("pool slip not printable"); }
         finally
         {
@@ -581,9 +758,11 @@ public sealed class DeskAgent
             if (send) await SendFieldsAsync().ConfigureAwait(false);
             return;
         }
+        if (ext != null && ocrAgree) RememberInvoice(ext);
         if (ext == null || ext.InvoiceNo == null || ext.Total == null
             || ext.InvoiceConfidence < MinConfidence || ext.TotalConfidence < MinConfidence || !ocrAgree)
         {
+            if (ext?.InvoiceFar == true) _log.Warn("invoice number far from this device's recent ones: no qr");
             if (!ocrAgree) _log.Warn("ocr: the two reads disagree on the invoice number or the total: no qr");
             rec.Status = fromImage ? "لم تُقرأ صورة الفاتورة: بلا QR" : "لم تُقرأ الفاتورة: بلا QR";
             SetProblem(fromImage ? Problems.ImageUnreadable : Problems.ParseFailed);
@@ -637,7 +816,7 @@ public sealed class DeskAgent
             if (!_cfg.Current.QrEnabled) { rec.Status = "مسجّلة (أوقف صاحب المحل QR)"; return; }
             var c = _cfg.Current;
             byte[] slip;
-            try { slip = QrReceipt.Build(res.Value.ClaimUrl, c.CodePage, c.CodeTable, req.Amount, c.StampMode); }
+            try { slip = QrReceipt.Build(res.Value.ClaimUrl, c.CodePage, c.CodeTable); }
             catch (ArgumentException)
             {
                 rec.Status = "مسجّلة: رابط QR غير صالح";
@@ -859,7 +1038,7 @@ public sealed class DeskAgent
         {
             byte[]? slip = null;
             string url = signedToken != null ? DeskSigner.Url(c.ClaimBase!, signedToken) : c.ClaimBase + req.Code;
-            try { slip = QrReceipt.Build(url, c.CodePage, c.CodeTable, req.Amount, c.StampMode); }
+            try { slip = QrReceipt.Build(url, c.CodePage, c.CodeTable); }
             catch (ArgumentException) { _log.Error("pool slip not printable"); }
             rec.QrPrinted = slip != null && _printIfCurrent(seq, slip);
             if (rec.QrPrinted) ClearProblem(Problems.QrPrintFailed);
@@ -1072,9 +1251,26 @@ public sealed class DeskAgent
     /// <summary>«إعادة تأكيد الحقول»: forget the learned fields; the next text receipt asks again.</summary>
     public void RequestReconfirm()
     {
-        _cfg.Update(c => { c.FieldsConfirmed = false; c.LearnedInvoice = null; c.LearnedTotal = null; c.FieldsOcrLanguage = null; });
+        _cfg.Update(c => { c.FieldsConfirmed = false; c.LearnedInvoice = null; c.LearnedTotal = null; c.FieldsOcrLanguage = null; c.RecentInvoices.Clear(); });
         lock (_lock) { _pending = null; _remote = null; _remoteProblem = null; }
         _log.Info("fields confirmation reset by owner");
+    }
+
+    /// <summary>
+    /// WO-129: keeps a confidently read invoice number (with a confident total) for the plausibility check. One refused
+    /// only for being far from the recent ones is kept too: after a real jump (a new year, a new POS) the next receipt passes.
+    /// </summary>
+    void RememberInvoice(ExtractResult ext)
+    {
+        if (ext.InvoiceNo == null || ext.Total == null || ext.TotalConfidence < MinConfidence) return;
+        if (ext.InvoiceConfidence < MinConfidence && !ext.InvoiceFar) return;
+        string inv = ReceiptExtractor.CleanInvoice(ext.InvoiceNo);
+        _cfg.Update(c =>
+        {
+            c.RecentInvoices.Remove(inv);
+            c.RecentInvoices.Add(inv);
+            while (c.RecentInvoices.Count > ReceiptExtractor.RecentInvoiceCount) c.RecentInvoices.RemoveAt(0);
+        });
     }
 
     // A Jordanian mobile (07x, 7x, (+|00)?9627x, spaces or dashes allowed), never part of a longer digit run.
@@ -1294,7 +1490,6 @@ public sealed class DeskAgent
             {
                 if (offsetMs != null) c.ClockOffsetMs = offsetMs.Value;
                 c.QrEnabled = v.QrEnabled; c.CodeValidityDays = v.CodeValidityDays;
-                if (v.StampMode is "spend" or "visit") c.StampMode = v.StampMode; // WO-107: an older server omits it
                 c.UpdateVersion = newer ? v.LatestVersion!.Trim() : null;
                 c.UpdateUrl = newer ? v.DownloadUrl : null;
             });
@@ -1380,7 +1575,7 @@ public sealed class DeskAgent
             var v = res.Value;
             _cfg.Update(c =>
             {
-                c.DeviceToken = v.Token; c.ShopName = v.ShopName; c.StampMode = v.StampMode;
+                c.DeviceToken = v.Token; c.ShopName = v.ShopName;
                 c.CodeValidityDays = v.CodeValidityDays; c.QrEnabled = v.QrEnabled; c.DeviceName = deviceName;
                 c.SamplesSent = 0;
                 // WO-90: the old pool belongs to the old device (the server refuses it for this one).
@@ -1388,7 +1583,7 @@ public sealed class DeskAgent
                 c.SignKeyProtected = key?.Sealed; c.DeviceNumber = v.DeviceNumber;
                 c.KeyRegistered = key != null && v.DeviceNumber != null; // an older server ignored the key: /key later
                 // A new pairing asks again on the first receipt (it may be another shop or another POS).
-                c.FieldsConfirmed = false; c.LearnedInvoice = null; c.LearnedTotal = null;
+                c.FieldsConfirmed = false; c.LearnedInvoice = null; c.LearnedTotal = null; c.RecentInvoices.Clear();
                 if (c.LastProblem is Problems.Revoked or Problems.TokenUnreadable) { c.LastProblem = null; c.LastProblemDetail = null; c.LastProblemAt = null; }
             });
             lock (_lock) { _pending = null; _remote = null; _remoteProblem = null; }

@@ -149,6 +149,7 @@ static class Program
         TaskScheduler.UnobservedTaskException += (_, e) => { rt.Log.Error("task error " + e.Exception.Message); e.SetObserved(); };
 
         QrReceipt.RasterText = CaptionPicture;
+        QrReceipt.Log = rt.Log.Warn;
         rt.Start(updatedFrom);
         Application.Run(new MainForm(rt, startHidden: args.Contains("--tray")));
         return 0;

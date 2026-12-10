@@ -223,6 +223,108 @@ public static class AnyPosTests
         Assert.True(crop[100 - l + 24, 70 - t + 24], "content kept");
     }
 
+    /// <summary>WO-128: a bar with white text is found and inverted; bars without text are blanked as before.</summary>
+    public static void TestDarkBandsFoundAndInverted()
+    {
+        var m = new MonoBitmap(576, 130);
+        void Px(int x, int y) => m.Pixels[y * 576 + x] = 1;
+        for (int y = 20; y < 60; y++) for (int x = 10; x < 566; x++) Px(x, y);            // a bar 40 rows tall
+        for (int y = 30; y < 50; y++) for (int x = 200; x < 380; x++) m.Pixels[y * 576 + x] = 0;   // its white text
+        for (int y = 80; y < 86; y++) for (int x = 10; x < 566; x++) Px(x, y);            // a thick rule, 6 rows
+        for (int y = 100; y < 120; y++) for (int x = 10; x < 566; x++) Px(x, y);          // a solid bar, no text
+        var bands = m.DarkBands();
+        Assert.Equal(3, bands.Count, "three bars");
+        Assert.True(bands[0].HasText && !bands[1].HasText && !bands[2].HasText, "only the first holds text");
+        Assert.True(bands[0].Left == 10 && bands[0].Right == 565 && bands[0].Top == 20 && bands[0].Bottom == 59, "bar rectangle");
+        var crop = m.InvertedCrop(10, 20, 565, 59, 16);
+        Assert.True(crop[200 - 10 + 16, 30 - 20 + 16] && !crop[20 - 10 + 16, 22 - 20 + 16] && !crop[2, 2], "text black, bar and margin white");
+        var bare = m.WithoutRules();
+        Assert.True(bare[250, 40] && !bare[20, 25], "text bar inverted in place");
+        Assert.True(!bare[300, 82] && !bare[300, 110], "bars without text blanked");
+        var inv = m.WithTextBarsInverted();
+        Assert.True(inv[250, 40] && !inv[20, 25] && inv[300, 110], "only the text bar inverted");
+    }
+
+    /// <summary>WO-128: a bar's white text is read on its own, inverted, and its lines take its place in the page.</summary>
+    public static async Task TestDarkBandReadInsertedInOrder()
+    {
+        var m = new MonoBitmap(576, 100);
+        for (int y = 20; y < 60; y++) for (int x = 10; x < 566; x++) m.Pixels[y * 576 + x] = 1;
+        for (int y = 30; y < 50; y++) for (int x = 200; x < 380; x++) m.Pixels[y * 576 + x] = 0;
+        var ocr = new FakeOcr
+        {
+            // The page: one line per 10 rows (FakeOcr), rows 20 to 59 being the bar's garbage.
+            Read = b => b.Width == 576 + 32 - 20 ? new[] { "فاتورة رقم 835" }
+                : new[] { "مطعم الحنيني", "التاريخ", "~~~", "###", "@@@", "%%%", "المجموع 5.000" },
+        };
+        var lines = await OcrText.ReadReceiptAsync(ocr, m, null, null);
+        Assert.Equal("مطعم الحنيني|التاريخ|فاتورة رقم 835|المجموع 5.000", string.Join("|", lines!), "bar line in order");
+        var crop = ocr.Seen.Single(b => b.Width == 576 + 32 - 20);
+        Assert.True(crop[250 - 10 + 16, 40 - 20 + 16], "read inverted");
+    }
+
+    /// <summary>WO-128: small print (short text lines) is read at 2x then 3x; normal print at 1x then 2x.</summary>
+    public static async Task TestSmallPrintReadAt2xThen3x()
+    {
+        foreach (var (rows, want) in new[] { (10, "1152,1728"), (24, "576,1152") })
+        {
+            var m = new MonoBitmap(576, 200);
+            for (int top = 5; top + rows < 200; top += rows + 8)
+                for (int y = top; y < top + rows; y++) for (int x = 100; x < 400; x += 3) m.Pixels[y * 576 + x] = 1;
+            Assert.Equal(rows, m.TextLineHeight(), "line height");
+            var ocr = new FakeOcr { Read = _ => new[] { "رقم الفاتورة 64", "المجموع الكلي 3.50" } };
+            await OcrText.ReadTwiceAsync(ocr, m, null, null);
+            Assert.Equal(want, string.Join(",", ocr.Seen.Select(b => b.Width).Distinct()), "page read widths");
+        }
+    }
+
+    /// <summary>WO-128: small print whose 3x page would pass the memory cap is read at 1x then 2x, and logged.</summary>
+    public static async Task TestSmallPrintOverCapReadAt2x()
+    {
+        int height = (int)(OcrText.MaxScaledPixels / (576 * 9)) + 10;
+        var m = new MonoBitmap(576, height);
+        for (int top = 5; top + 10 < height; top += 18)
+            for (int y = top; y < top + 10; y++) for (int x = 100; x < 400; x += 3) m.Pixels[y * 576 + x] = 1;
+        var ocr = new FakeOcr { Read = _ => new[] { "رقم الفاتورة 64", "المجموع الكلي 3.50" } };
+        var logged = new List<string>();
+        await OcrText.ReadTwiceAsync(ocr, m, null, null, log: logged.Add);
+        Assert.Equal("576,1152", string.Join(",", ocr.Seen.Select(b => b.Width).Distinct()), "page read widths");
+        Assert.Equal(1, logged.Count, "logged once");
+    }
+
+    /// <summary>WO-128: clean small Arabic print (strokes with 1-dot letter dots, a 1-dot decimal point) is not despeckled.</summary>
+    public static void TestDespeckleKeepsCleanSmallPrint()
+    {
+        var m = new MonoBitmap(576, 400);
+        for (int line = 0; line < 20; line++)
+        {
+            int y = 10 + line * 19;
+            for (int r = 0; r < 3; r++) for (int x = 100; x < 300; x++) m.Pixels[(y + r) * 576 + x] = 1;   // letter bodies
+            for (int x = 104; x < 300; x += 18) m.Pixels[(y - 3) * 576 + x] = 1;                            // 11 letter dots
+            m.Pixels[(y + 2) * 576 + 320] = 1;                                                              // a decimal point
+        }
+        var d = m.Despeckled();
+        Assert.True(ReferenceEquals(m, d), "clean page unchanged (220 dots, about 2% of its black)");
+        Assert.True(d[320, 12] && d[104, 7], "decimal point and letter dot kept");
+    }
+
+    /// <summary>WO-128: a dithered page loses its lone dots and dot pairs; a clean page keeps every dot.</summary>
+    public static void TestDespeckleDitheredOnly()
+    {
+        var m = new MonoBitmap(576, 120);
+        for (int y = 2; y < 60; y += 4) for (int x = 2; x < 576; x += 4) m.Pixels[y * 576 + x] = 1;   // dither specks
+        m.Pixels[80 * 576 + 100] = m.Pixels[80 * 576 + 101] = 1;                                       // a dot pair
+        for (int y = 90; y < 93; y++) for (int x = 200; x < 203; x++) m.Pixels[y * 576 + x] = 1;       // a 3x3 dot
+        for (int x = 300; x < 400; x++) m.Pixels[100 * 576 + x] = 1;                                   // a stroke
+        var d = m.Despeckled();
+        Assert.True(!d[2, 2] && !d[100, 80] && !d[101, 80], "specks and pair removed");
+        Assert.True(d[201, 91] && d[350, 100], "dot and stroke kept");
+        var clean = new MonoBitmap(576, 120);
+        clean.Pixels[50 * 576 + 50] = 1;
+        for (int x = 300; x < 400; x++) clean.Pixels[100 * 576 + x] = 1;
+        Assert.True(ReferenceEquals(clean, clean.Despeckled()), "clean page unchanged");
+    }
+
     /// <summary>WO-111: the 2x page loses the total; the two lines read again at 2x confirm it, or refuse a different value.</summary>
     public static async Task TestTwoxPageLossCheckedOnItsLines()
     {
@@ -868,6 +970,347 @@ public static class AnyPosTests
         rig.PrintIfCurrent = (_, _) => false; // the kitchen ticket came first: the late slip does not print
         var late = await rig.Agent.ProcessJobAsync(Receipts.Raster(), 5, 4);
         Assert.True(late.Status.Contains("لا أكواد جاهزة"), late.Status);
+    }
+
+    // ---------- WO-127: an image receipt sent in two jobs ----------
+
+    /// <summary>One GS v 0 picture of noise, xBytes wide and y rows; optionally ESC @ before it and a cut after it.</summary>
+    static byte[] RasterPart(int y, bool init, bool cut, int xBytes = 72, int seed = 7)
+    {
+        var o = new List<byte>();
+        if (init) o.AddRange(new byte[] { 0x1B, 0x40 });
+        o.AddRange(new byte[] { 0x1D, 0x76, 0x30, 0x00, (byte)xBytes, 0, (byte)(y & 0xFF), (byte)(y >> 8) });
+        var rnd = new Random(seed);
+        for (int i = 0; i < xBytes * y; i++) o.Add((byte)(rnd.Next(4) == 0 ? rnd.Next(256) : 0));
+        if (cut) o.AddRange(new byte[] { 0x1D, 0x56, 0x42, 0x00 });
+        return o.ToArray();
+    }
+
+    /// <summary>A rig whose printer prints a slip only for the last job forwarded (as PassThroughServer.PrintIfCurrent).</summary>
+    static (Rig rig, Action<long> forward) LaneRig(params string[] pool)
+    {
+        var rig = PoolRig(400, pool);
+        long lastSeq = 0;
+        rig.PrintIfCurrent = (seq, b) => { lock (rig.Printed) { if (seq != Interlocked.Read(ref lastSeq)) return false; rig.Printed.Add(b); return true; } };
+        return (rig, s => Interlocked.Exchange(ref lastSeq, s));
+    }
+
+    /// <summary>
+    /// Al-Hunaini (2.5.16): the header (ESC @, no cut) and 800 ms later the body (cut at the end): one receipt, one QR
+    /// after the body, one OCR of the merged picture (header rows then body rows), one record and one binding.
+    /// </summary>
+    public static async Task TestImageReceiptInTwoJobsIsOneReceipt()
+    {
+        var (rig, forward) = LaneRig("K7Q2M9XP0A", "K7Q2M9XP0B");
+        var header = RasterPart(200, init: true, cut: false, seed: 1);
+        var body = RasterPart(250, init: false, cut: true, seed: 2);
+        // The OCR finds the invoice and the total only on the whole picture (the header alone has no total).
+        rig.Ocr.Read = b => b.Height == 450 || b.Height == 900 ? OcrReceipt : new[] { "مطعم جمرة", "رقم الفاتورة: ١٠٤٣٢" };
+        forward(1);
+        var first = rig.Agent.ProcessJobAsync(header, 5, 1, printer: "POS-80");
+        await Task.Delay(800);
+        Assert.Equal(0, rig.Printed.Count, "no slip between the header and the body");
+        Assert.Equal(0, rig.Ocr.Seen.Count, "the header alone is not read");
+        forward(2);
+        var second = rig.Agent.ProcessJobAsync(body, 5, 2, printer: "POS-80");
+        var recs = await Within(Task.WhenAll(first, second));
+        Assert.True(ReferenceEquals(recs[0], recs[1]), "one record");
+        Assert.True(recs[0].QrPrinted && recs[0].Registered, recs[0].Status);
+        Assert.Equal(1, rig.Printed.Count, "one slip");
+        Assert.True(HasUrl(rig.Printed[0], PoolBase + "K7Q2M9XP0A"), "the pool slip");
+        Assert.Equal(2, rig.Ocr.Seen.Count, "one OCR (two reads) of the whole picture");
+        var pic = rig.Ocr.Seen[0];
+        Assert.Equal(450, pic.Height, "header rows + body rows");
+        var h = RasterDecoder.Decode(header)!;
+        var b = RasterDecoder.Decode(body)!;
+        // WO-128: the random dots read as dithered print, so the OCR sees the joined picture despeckled.
+        var joined = new MonoBitmap(h.Width, h.Height + b.Height, h.Pixels.Concat(b.Pixels).ToArray()).Despeckled();
+        Assert.True(pic.Pixels.SequenceEqual(joined.Pixels), "header on top, body below");
+        using var doc = JsonDocument.Parse(rig.Calls("/receipt").Single());
+        Assert.Equal("K7Q2M9XP0A", doc.RootElement.GetProperty("code").GetString(), "binds the printed code");
+        Assert.Equal("10432", doc.RootElement.GetProperty("invoiceNo").GetString(), "invoice");
+        Assert.Equal("6.670", doc.RootElement.GetProperty("amount").GetString(), "total");
+        Assert.Equal(1, rig.Cfg.Current.TodayReceipts, "counted once");
+        Assert.Equal(0, rig.Cfg.Current.VoidCodes.Count, "nothing to void");
+    }
+
+    /// <summary>WO-127: a job with a cut after its picture is whole: its slip prints at once, before the OCR.</summary>
+    public static async Task TestImageReceiptWithCutPrintsQrAtOnce()
+    {
+        var (rig, forward) = LaneRig("K7Q2M9XP0A");
+        int printedAtOcr = -1;
+        rig.Ocr.Read = b => { if (printedAtOcr < 0) printedAtOcr = rig.Printed.Count; return OcrReceipt; };
+        forward(1);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var rec = await rig.Agent.ProcessJobAsync(Receipts.Raster(), 5, 1, printer: "POS-80");
+        Assert.True(sw.ElapsedMilliseconds < 2000, "not held: " + sw.ElapsedMilliseconds + " ms");
+        Assert.Equal(1, printedAtOcr, "slip printed before the OCR");
+        Assert.True(rec.QrPrinted && rec.Registered, rec.Status);
+    }
+
+    /// <summary>WO-127: an image job without a cut and nothing after it: processed alone once the window passes.</summary>
+    public static async Task TestImageReceiptWithoutCutAloneAfterWindow()
+    {
+        var (rig, forward) = LaneRig("K7Q2M9XP0A");
+        rig.Ocr.Read = _ => OcrReceipt;
+        forward(1);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var job = rig.Agent.ProcessJobAsync(RasterPart(400, init: true, cut: false), 5, 1, printer: "POS-80");
+        await Task.Delay(1500);
+        Assert.Equal(0, rig.Printed.Count, "held inside the window");
+        var rec = await Within(job);
+        Assert.True(sw.ElapsedMilliseconds >= DeskAgent.PartWindow.TotalMilliseconds - 100, "after the window: " + sw.ElapsedMilliseconds + " ms");
+        Assert.True(rec.QrPrinted && rec.Registered, rec.Status);
+        Assert.Equal(1, rig.Printed.Count, "one slip");
+        Assert.Equal(400, rig.Ocr.Seen[0].Height, "its own picture");
+    }
+
+    /// <summary>
+    /// WO-127: a next job of another width, or one starting with ESC @, is not a continuation: the held receipt is
+    /// processed alone (its slip no longer prints, a newer job reached the printer), then the new job as usual.
+    /// </summary>
+    public static async Task TestOtherJobInsideWindowIsNotMerged()
+    {
+        foreach (var next in new[] { RasterPart(150, init: false, cut: true, xBytes: 64, seed: 2), Receipts.Ascii(new[] { "KITCHEN ORDER 17", "Table 4", "2 x Burger" }) })
+        {
+            var (rig, forward) = LaneRig("K7Q2M9XP0A", "K7Q2M9XP0B");
+            rig.Ocr.Read = b => b.Height == 150 || b.Height == 300 ? KitchenOcr : OcrReceipt;
+            forward(1);
+            var first = rig.Agent.ProcessJobAsync(RasterPart(400, init: true, cut: false, seed: 1), 5, 1, printer: "POS-80");
+            await Task.Delay(300);
+            forward(2);
+            var second = rig.Agent.ProcessJobAsync(next, 5, 2, printer: "POS-80");
+            var recs = await Within(Task.WhenAll(first, second));
+            Assert.True(!ReferenceEquals(recs[0], recs[1]), "two records");
+            Assert.True(rig.Ocr.Seen.All(p => p.Height is 400 or 800 or 150 or 300), "never merged");
+            Assert.True(!recs[0].QrPrinted, "the held receipt's slip does not print after a newer job: " + recs[0].Status);
+            Assert.True(recs[1].NonReceipt, "the next job (a kitchen ticket) handled on its own");
+            Assert.Equal(0, rig.Printed.Count, "no slip");
+        }
+    }
+
+    /// <summary>WO-127: a receipt with a cut, then its kitchen ticket (with or without ESC @) 300 ms later: never merged.</summary>
+    public static async Task TestKitchenTicketAfterCutReceiptUnchanged()
+    {
+        foreach (var init in new[] { false, true }) await KitchenAfterCut(init);
+    }
+
+    static async Task KitchenAfterCut(bool init)
+    {
+        var (rig, forward) = LaneRig("K7Q2M9XP0A", "K7Q2M9XP0B");
+        forward(1);
+        var receipt = rig.Agent.ProcessJobAsync(RasterPart(400, init: true, cut: true, seed: 1), 5, 1, printer: "POS-80");
+        await Task.Delay(300);
+        Assert.Equal(1, rig.Printed.Count, "the receipt's slip printed before the kitchen ticket");
+        forward(2);
+        var kitchen = rig.Agent.ProcessJobAsync(RasterPart(150, init: init, cut: true, seed: 2), 5, 2, printer: "POS-80");
+        var recs = await Within(Task.WhenAll(receipt, kitchen));
+        Assert.True(recs[0].QrPrinted && recs[0].Registered, recs[0].Status);
+        Assert.True(recs[1].NonReceipt, "kitchen ticket on its own");
+        Assert.True(rig.Ocr.Seen.All(p => p.Height is 400 or 800 or 150 or 300), "never merged");
+        Assert.Equal(1, rig.Printed.Count, "one slip");
+    }
+
+    /// <summary>WO-127: ESC i and ESC m (Epson partial cuts) end a receipt like GS V.</summary>
+    public static void TestEscPartialCutsAreCuts()
+    {
+        foreach (byte c in new byte[] { (byte)'i', (byte)'m' })
+        {
+            var job = RasterPart(200, init: true, cut: false).Concat(new byte[] { 0x0A, 0x1B, c }).ToArray();
+            Assert.True(ReceiptAnalyzer.Analyze(job).CutAtEnd, "ESC " + (char)c);
+        }
+        Assert.True(!ReceiptAnalyzer.Analyze(RasterPart(200, init: true, cut: false)).CutAtEnd, "no cut");
+    }
+
+    /// <summary>WO-127: Windows drivers start every job with ESC @: an image body that does is still merged after an uncut header.</summary>
+    public static async Task TestImageBodyStartingWithInitIsMerged()
+    {
+        var (rig, forward) = LaneRig("K7Q2M9XP0A", "K7Q2M9XP0B");
+        rig.Ocr.Read = b => b.Height == 450 || b.Height == 900 ? OcrReceipt : new[] { "مطعم جمرة" };
+        forward(1);
+        var first = rig.Agent.ProcessJobAsync(RasterPart(200, init: true, cut: false, seed: 1), 5, 1, printer: "POS-80");
+        await Task.Delay(800);
+        forward(2);
+        var second = rig.Agent.ProcessJobAsync(RasterPart(250, init: true, cut: true, seed: 2), 5, 2, printer: "POS-80");
+        var recs = await Within(Task.WhenAll(first, second));
+        Assert.True(ReferenceEquals(recs[0], recs[1]), "one record");
+        Assert.True(recs[0].QrPrinted && recs[0].Registered, recs[0].Status);
+        Assert.Equal(450, rig.Ocr.Seen[0].Height, "header and body merged");
+        Assert.Equal(1, rig.Printed.Count, "one slip");
+    }
+
+    /// <summary>WO-127: a route's jobs reach the handler in seq order even when the first one's handler is slow.</summary>
+    public static async Task TestRouteJobsHandledInSeqOrder()
+    {
+        var q = new FakeQueue();
+        var server = new PassThroughServer(q, new RollingLog(Tmp.Dir()), (_, _) => throw new AssertException("no fallback"));
+        var order = new ConcurrentQueue<long>();
+        int calls = 0;
+        server.JobForwarded += j =>
+        {
+            if (j.Route.PrinterName == "POS-80" && Interlocked.Increment(ref calls) == 1) Thread.Sleep(500); // a busy thread pool
+            order.Enqueue(j.Seq);
+        };
+        var a = Win("POS-80", FreePort());
+        var b = Win("Bar", FreePort());
+        Assert.True(server.Start(a) && server.Start(b), "both listen");
+        try
+        {
+            Send(a.ListenPort, RasterPart(200, init: true, cut: false, seed: 1));
+            await Task.Delay(100);
+            Send(a.ListenPort, RasterPart(250, init: true, cut: true, seed: 2));
+            await Task.Delay(100);
+            Send(b.ListenPort, Encoding.ASCII.GetBytes("receipt B ........"));
+            await Until(() => order.Count == 3, "three jobs");
+            var seqs = order.ToArray();
+            Assert.True(seqs[0] == 3, "another route is not held up: " + string.Join(",", seqs));
+            Assert.True(seqs[1] < seqs[2], "header before body: " + string.Join(",", seqs));
+        }
+        finally { server.StopAll(); }
+    }
+
+    /// <summary>WO-127: merged-picture OCR lines: the fake puts line i at rows i*10..i*10+8, so lines 20+ fall in a 200-row header's body.</summary>
+    static string[] TwoPartLines(string[] header, string[] body) =>
+        header.Concat(Enumerable.Repeat("", 20 - header.Length)).Concat(body).ToArray();
+
+    static async Task<(Rig rig, ReceiptRecord rec)> MergedReceipt(string[] header, string[] body)
+    {
+        var (rig, forward) = LaneRig("K7Q2M9XP0A", "K7Q2M9XP0B");
+        var merged = TwoPartLines(header, body);
+        rig.Ocr.Read = b => b.Height == 450 || b.Height == 900 ? merged : new[] { "مطعم جمرة" };
+        forward(1);
+        var first = rig.Agent.ProcessJobAsync(RasterPart(200, init: true, cut: false, seed: 1), 5, 1, printer: "POS-80");
+        await Task.Delay(500);
+        forward(2);
+        var second = rig.Agent.ProcessJobAsync(RasterPart(250, init: true, cut: true, seed: 2), 5, 2, printer: "POS-80");
+        var recs = await Within(Task.WhenAll(first, second));
+        Assert.True(ReferenceEquals(recs[0], recs[1]), "one record");
+        return (rig, recs[0]);
+    }
+
+    /// <summary>WO-127: two different uncut receipts joined into one: never registered, the printed instant code is voided.</summary>
+    public static async Task TestMergedPartsWithDifferentValuesNotRegistered()
+    {
+        var (rig, rec) = await MergedReceipt(
+            new[] { "مطعم جمرة", "رقم الفاتورة: 10432", "شاورما عربي 2 5.000", "الإجمالي: 6.670 د.أ" },
+            new[] { "مطعم جمرة", "رقم الفاتورة: 10433", "برجر 1 9.500", "الإجمالي: 9.500 د.أ" });
+        Assert.True(!rec.Registered && rec.Status.Contains("وصلت فاتورتان معاً: سجّلها الكاشير يدوياً"), rec.Status);
+        Assert.Equal(1, rig.Printed.Count, "the instant slip had printed");
+        Assert.Equal(0, rig.Calls("/receipt").Count, "nothing bound");
+        Assert.True(rig.Cfg.Current.VoidCodes.Contains("K7Q2M9XP0A"), "printed code voided");
+    }
+
+    /// <summary>WO-127: a customer copy and a merchant copy of one receipt joined: same values, registered once.</summary>
+    public static async Task TestMergedPartsWithEqualValuesRegister()
+    {
+        var copy = new[] { "مطعم جمرة", "رقم الفاتورة: 10432", "شاورما عربي 2 5.000", "الإجمالي: 6.670 د.أ" };
+        var (rig, rec) = await MergedReceipt(copy, copy);
+        Assert.True(rec.Registered && rec.QrPrinted, rec.Status);
+        using var doc = JsonDocument.Parse(rig.Calls("/receipt").Single());
+        Assert.Equal("10432", doc.RootElement.GetProperty("invoiceNo").GetString(), "invoice");
+        Assert.Equal(0, rig.Cfg.Current.VoidCodes.Count, "nothing to void");
+    }
+
+    /// <summary>WO-128 review: a weak fallback total (0.4, a currency line) in the header part is no second receipt.</summary>
+    public static async Task TestMergedPartsWeakHeaderTotalStillRegisters()
+    {
+        var (rig, rec) = await MergedReceipt(
+            new[] { "مطعم جمرة", "رقم الفاتورة: 10432", "رسوم التوصيل 1.000 د.أ" },
+            new[] { "شاورما عربي 2 5.000", "الإجمالي: 6.670 د.أ" });
+        Assert.True(rec.Registered && rec.QrPrinted, rec.Status);
+        using var doc = JsonDocument.Parse(rig.Calls("/receipt").Single());
+        Assert.Equal("6.670", doc.RootElement.GetProperty("amount").GetString(), "total");
+        Assert.Equal(0, rig.Cfg.Current.VoidCodes.Count, "nothing to void");
+    }
+
+    /// <summary>WO-127: a drawer kick (a printer command over 16 bytes) between the header and the body does not break the hold.</summary>
+    public static async Task TestDrawerKickBetweenPartsStillMerged()
+    {
+        var (rig, forward) = LaneRig("K7Q2M9XP0A", "K7Q2M9XP0B");
+        rig.Ocr.Read = b => b.Height == 450 || b.Height == 900 ? OcrReceipt : new[] { "مطعم جمرة" };
+        forward(1);
+        var first = rig.Agent.ProcessJobAsync(RasterPart(200, init: true, cut: false, seed: 1), 5, 1, printer: "POS-80");
+        await Task.Delay(300);
+        var kickBytes = Enumerable.Range(0, 4).SelectMany(_ => new byte[] { 0x1B, 0x70, 0x00, 0x19, 0xFA }).ToArray();
+        forward(2);
+        var kick = await Within(rig.Agent.ProcessJobAsync(kickBytes, 5, 2, printedNothing: () => forward(1), printer: "POS-80"));
+        Assert.True(kick.NonReceipt, kick.Status);
+        await Task.Delay(300);
+        forward(3);
+        var second = rig.Agent.ProcessJobAsync(RasterPart(250, init: false, cut: true, seed: 2), 5, 3, printer: "POS-80");
+        var recs = await Within(Task.WhenAll(first, second));
+        Assert.True(ReferenceEquals(recs[0], recs[1]), "one record");
+        Assert.True(recs[0].QrPrinted && recs[0].Registered, recs[0].Status);
+        Assert.Equal(450, rig.Ocr.Seen[0].Height, "header and body merged");
+        Assert.Equal(1, rig.Printed.Count, "one slip");
+    }
+
+    /// <summary>WO-127 + WO-118: the POS prints the two-part receipt twice: the copy's merged picture matches, no fresh code.</summary>
+    public static async Task TestTwoCopiesOfMergedReceiptOneQr()
+    {
+        var (rig, forward) = LaneRig("K7Q2M9XP0A", "K7Q2M9XP0B");
+        rig.Ocr.Read = b => b.Height == 450 || b.Height == 900 ? OcrReceipt : new[] { "مطعم جمرة" };
+        long seq = 0;
+        async Task<ReceiptRecord> Copy()
+        {
+            forward(++seq);
+            var h = rig.Agent.ProcessJobAsync(RasterPart(200, init: true, cut: false, seed: 1), 5, seq, printer: "POS-80");
+            await Task.Delay(500);
+            forward(++seq);
+            var b = rig.Agent.ProcessJobAsync(RasterPart(250, init: false, cut: true, seed: 2), 5, seq, printer: "POS-80");
+            return (await Within(Task.WhenAll(h, b)))[0];
+        }
+        var one = await Copy();
+        rig.Now += TimeSpan.FromSeconds(5);
+        var two = await Copy();
+        Assert.True(one.QrPrinted && one.Registered, one.Status);
+        Assert.True(rig.Printed.All(b => !HasUrl(b, PoolBase + "K7Q2M9XP0B")), "no fresh code for the copy");
+        Assert.Equal("K7Q2M9XP0B", rig.Cfg.Current.CodePool.Single().Code, "the second code stays in the pool");
+        Assert.True(rig.Calls("/receipt").All(b => b.Contains("K7Q2M9XP0A")), "both bind the first copy's code");
+        Assert.True(!two.Status.Contains("لا يعمل"), two.Status);
+        Assert.Equal(0, rig.Cfg.Current.VoidCodes.Count, "nothing to void");
+    }
+
+    /// <summary>WO-127: a text receipt in two jobs (header without a cut, body with it): one receipt, invoice and total from both.</summary>
+    public static async Task TestTextReceiptInTwoJobsIsOneReceipt()
+    {
+        var rig = new Rig();
+        var header = new List<byte> { 0x1B, 0x40 };
+        header.AddRange(Encoding.ASCII.GetBytes("JAMRA RESTAURANT\nInvoice No: 10432\nCashier: Ali\n"));
+        var body = new List<byte>(Encoding.ASCII.GetBytes("Burger 2 5.000\nCola 1.670\nGrand Total 6.670\nThank you\n"));
+        body.AddRange(new byte[] { 0x1D, 0x56, 0x42, 0x00 });
+        var first = rig.Agent.ProcessJobAsync(header.ToArray(), 5, 1, printer: "POS-80");
+        await Task.Delay(500);
+        Assert.Equal(0, rig.Calls("/receipt").Count, "the header alone is held");
+        var second = rig.Agent.ProcessJobAsync(body.ToArray(), 5, 2, printer: "POS-80");
+        var recs = await Within(Task.WhenAll(first, second));
+        Assert.True(ReferenceEquals(recs[0], recs[1]), "one record");
+        Assert.True(recs[0].QrPrinted, recs[0].Status);
+        using var doc = JsonDocument.Parse(rig.Calls("/receipt").Single());
+        Assert.Equal("10432", doc.RootElement.GetProperty("invoiceNo").GetString(), "invoice from the header");
+        Assert.Equal("6.670", doc.RootElement.GetProperty("amount").GetString(), "total from the body");
+    }
+
+    /// <summary>WO-127: an uncut text receipt whose total is read is complete: QR at once; an ESC @ kitchen ticket after it changes nothing.</summary>
+    public static async Task TestUncutTextReceiptWithTotalNotHeld()
+    {
+        var (rig, forward) = LaneRig("K7Q2M9XP0A", "K7Q2M9XP0B");
+        var receipt = new List<byte> { 0x1B, 0x40 };
+        receipt.AddRange(Encoding.ASCII.GetBytes("JAMRA RESTAURANT\nInvoice No: 10432\nBurger 2 5.000\nCola 1.670\nGrand Total 6.670\n"));
+        forward(1);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var rec = await Within(rig.Agent.ProcessJobAsync(receipt.ToArray(), 5, 1, printer: "POS-80"));
+        Assert.True(sw.ElapsedMilliseconds < 2000, "not held: " + sw.ElapsedMilliseconds + " ms");
+        Assert.True(rec.QrPrinted, rec.Status);
+        Assert.Equal(1, rig.Printed.Count, "slip printed at once");
+        var kitchen = new List<byte> { 0x1B, 0x40 };
+        kitchen.AddRange(Encoding.ASCII.GetBytes("KITCHEN ORDER 17\nTable 4\n2 x Burger\n"));
+        forward(2);
+        var k = await Within(rig.Agent.ProcessJobAsync(kitchen.ToArray(), 5, 2, printer: "POS-80"));
+        Assert.True(rec.QrPrinted && !k.QrPrinted, k.Status);
+        Assert.Equal(1, rig.Printed.Count, "still one slip");
+        using var doc = JsonDocument.Parse(rig.Calls("/receipt").Single());
+        Assert.Equal("10432", doc.RootElement.GetProperty("invoiceNo").GetString(), "the receipt alone");
     }
 
     /// <summary>WO-105: two OCR reads agree on normalized values; an OCR label one letter off still matches.</summary>

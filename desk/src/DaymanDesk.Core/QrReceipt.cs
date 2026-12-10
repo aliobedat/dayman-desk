@@ -11,14 +11,14 @@ public static class QrReceipt
     /// <summary>WO-113 (Ali): one fixed caption on every slip, whatever the shop's mode or the receipt's amount.</summary>
     public const string FixedCaption = "امسح لتجميع النقاط والحصول على مكافآت";
 
-    /// <summary>The bold caption over the QR (WO-113: fixed; the parameters are kept for the call sites).</summary>
-    public static string Caption(string? stampMode, string? amount) => FixedCaption;
-
     /// <summary>
     /// WO-115: draws one centred Arabic line as an ESC/POS raster image (GS v 0), set by the App (Windows fonts shape
     /// Arabic). Used for the caption when the shop's code page is unknown (image receipts, Talla). Null in tests.
     /// </summary>
     public static Func<string, byte[]?>? RasterText { get; set; }
+
+    /// <summary>WO-131: where a RasterText failure is logged (set by the App); the slip then prints without the caption.</summary>
+    public static Action<string>? Log { get; set; }
 
     /// <summary>The small footer: the brand without its tanween (no code page the printers use has the mark).</summary>
     public const string Footer = "دايما";
@@ -27,10 +27,7 @@ public static class QrReceipt
 
     /// <param name="codePage">The shop's decoding (864, 720, 1256, 65001); null prints no Arabic caption.</param>
     /// <param name="codeTable">The ESC t value seen in the shop's own receipts, re-sent so the caption uses the same table.</param>
-    /// <param name="amount">The receipt's amount in JOD as sent to /receipt; null when not known yet.</param>
-    /// <param name="stampMode">The shop's mode ("spend" or "visit"); unknown counts as spend.</param>
-    public static byte[] Build(string url, int? codePage, int? codeTable, string? amount = null,
-        string? stampMode = null, int size = 6)
+    public static byte[] Build(string url, int? codePage, int? codeTable, int size = 6)
     {
         var data = Encoding.ASCII.GetBytes(url);
         if (data.Length == 0 || data.Length > 700) throw new ArgumentException("url length", nameof(url));
@@ -46,14 +43,15 @@ public static class QrReceipt
         if (codePage != null)
         {
             o.AddRange(new byte[] { 0x1B, 0x21, 0x08 });                                 // bold
-            o.AddRange(ArabicPrintEncoder.Encode(Caption(stampMode, amount), codePage.Value));
+            o.AddRange(ArabicPrintEncoder.Encode(FixedCaption, codePage.Value));
             o.AddRange(new byte[] { 0x1B, 0x21, 0x00 });
             o.Add(0x0A);
         }
         else
         {
             byte[]? picture = null;
-            try { picture = RasterText?.Invoke(Caption(stampMode, amount)); } catch { picture = null; }
+            try { picture = RasterText?.Invoke(FixedCaption); }
+            catch (Exception ex) { picture = null; Log?.Invoke("qr caption picture failed: " + ex.GetType().Name); }
             if (picture != null) o.AddRange(picture);
         }
         o.AddRange(new byte[] { 0x1D, 0x28, 0x6B, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00 });  // model 2

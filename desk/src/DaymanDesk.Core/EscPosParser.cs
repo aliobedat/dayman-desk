@@ -23,6 +23,10 @@ public sealed class ParsedJob
     /// <summary>The last ESC t n seen (character code table), if any.</summary>
     public int? CodeTable { get; set; }
     public bool HasCut { get; set; }
+    /// <summary>WO-127: where the last GS V cut starts (-1: none).</summary>
+    public int LastCutOffset { get; set; } = -1;
+    /// <summary>WO-127: where the last printable text byte is (-1: none).</summary>
+    public int LastTextOffset { get; set; } = -1;
     /// <summary>The stream starts like PCL, PostScript, PDF or a ZIP/XPS package, not ESC/POS.</summary>
     public bool ForeignFormat { get; set; }
     public int TotalBytes { get; set; }
@@ -71,6 +75,7 @@ public static class EscPosParser
             {
                 line.Add(b);
                 job.TextBytes++;
+                job.LastTextOffset = i;
                 i++;
                 continue;
             }
@@ -91,7 +96,7 @@ public static class EscPosParser
                     i++;
                     break;
                 case ESC:
-                    i = Esc(d, i, job, line, EndLine);
+                    i = Esc(d, i, job, EndLine);
                     break;
                 case GS:
                     i = Gs(d, i, job);
@@ -129,14 +134,18 @@ public static class EscPosParser
 
     static int Skip(ReadOnlySpan<byte> d, int i, int n) => Math.Min(d.Length, i + n);
 
-    static int Esc(ReadOnlySpan<byte> d, int i, ParsedJob job, List<byte> line, Action endLine)
+    static int Esc(ReadOnlySpan<byte> d, int i, ParsedJob job, Action endLine)
     {
         if (i + 1 >= d.Length) return d.Length;
         byte c = d[i + 1];
         int p = i + 2; // first parameter
         switch ((char)c)
         {
-            case '@': case '2': case 'i': case 'm': case 'L': case 'S': case '<':
+            case 'i': case 'm': // WO-127: Epson partial cut, a cut like GS V
+                job.HasCut = true;
+                job.LastCutOffset = i;
+                return p;
+            case '@': case '2': case 'L': case 'S': case '<':
                 return p;
             case 'd': // print and feed n lines
             case 'J': // print and feed n dots
@@ -201,6 +210,7 @@ public static class EscPosParser
             case 'V': // cut: m [n]
             {
                 job.HasCut = true;
+                job.LastCutOffset = i;
                 if (p >= d.Length) return d.Length;
                 int m = d[p];
                 return Skip(d, p, (m == 0 || m == 1 || m == 48 || m == 49) ? 1 : 2);

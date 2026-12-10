@@ -26,19 +26,127 @@ public sealed class MonoBitmap
         return true;
     }
 
-    public int BlackPixels => Pixels.Count(p => p != 0);
-
-    /// <summary>Each dot becomes 2x2 (the second, independent OCR read of an image receipt).</summary>
-    public MonoBitmap Scale2x()
+    /// <summary>Each dot becomes k x k (the second, independent OCR read of an image receipt; WO-128: 3x for small print).</summary>
+    public MonoBitmap Scale(int k)
     {
-        var o = new MonoBitmap(Width * 2, Height * 2);
+        var o = new MonoBitmap(Width * k, Height * k);
         for (int y = 0; y < Height; y++)
         for (int x = 0; x < Width; x++)
         {
             if (Pixels[y * Width + x] == 0) continue;
-            int i = 2 * y * o.Width + 2 * x;
-            o.Pixels[i] = o.Pixels[i + 1] = o.Pixels[i + o.Width] = o.Pixels[i + o.Width + 1] = 1;
+            for (int sy = 0; sy < k; sy++)
+                for (int sx = 0; sx < k; sx++) o.Pixels[(k * y + sy) * o.Width + k * x + sx] = 1;
         }
+        return o;
+    }
+
+    /// <summary>
+    /// WO-128: the solid dark bars of the page (white text on black: a shop name, an order number). A bar is a run of
+    /// rows more than 60% black, runs joined across rows at least 30% black (the rows through its white text). It holds
+    /// text when it is at least 8 rows tall and at least 2% of its rectangle is white.
+    /// </summary>
+    public IReadOnlyList<(int Left, int Top, int Right, int Bottom, bool HasText)> DarkBands()
+    {
+        var count = new int[Height];
+        for (int y = 0; y < Height; y++)
+        {
+            int o = y * Width, n = 0;
+            for (int x = 0; x < Width; x++) if (Pixels[o + x] != 0) n++;
+            count[y] = n;
+        }
+        bool Dark(int y) => count[y] * 10 > Width * 6;
+        var bands = new List<(int, int, int, int, bool)>();
+        for (int y = 0; y < Height;)
+        {
+            if (!Dark(y)) { y++; continue; }
+            int top = y, bottom = y;
+            for (int z = y + 1; z < Height && count[z] * 10 >= Width * 3; z++) if (Dark(z)) bottom = z;
+            y = bottom + 1;
+            int left = Width, right = -1;
+            for (int r = top; r <= bottom; r++)
+            {
+                if (!Dark(r)) continue;
+                int o = r * Width, a = 0, b = Width - 1;
+                while (Pixels[o + a] == 0) a++;
+                while (Pixels[o + b] == 0) b--;
+                left = Math.Min(left, a); right = Math.Max(right, b);
+            }
+            int white = 0;
+            for (int r = top; r <= bottom; r++)
+                for (int x = left; x <= right; x++) if (Pixels[r * Width + x] == 0) white++;
+            bool text = bottom - top + 1 >= 8 && white * 50 >= (bottom - top + 1) * (right - left + 1);
+            bands.Add((left, top, right, bottom, text));
+        }
+        return bands;
+    }
+
+    /// <summary>WO-128: a copy with each dark bar that holds text inverted in place (black text on white).</summary>
+    public MonoBitmap WithTextBarsInverted()
+    {
+        var o = new MonoBitmap(Width, Height, (byte[])Pixels.Clone());
+        foreach (var (l, t, r, b, text) in DarkBands())
+            if (text) for (int y = t; y <= b; y++) for (int x = l; x <= r; x++) o.Pixels[y * Width + x] ^= 1;
+        return o;
+    }
+
+    /// <summary>WO-128: a rectangle of the page inverted (white text on black becomes black on white), on a white margin.</summary>
+    public MonoBitmap InvertedCrop(int left, int top, int right, int bottom, int margin)
+    {
+        var o = Crop(left, top, right, bottom, margin);
+        for (int y = margin; y < o.Height - margin; y++)
+            for (int x = margin; x < o.Width - margin; x++) o.Pixels[y * o.Width + x] ^= 1;
+        return o;
+    }
+
+    /// <summary>WO-128: the typical height of a text line: the median run of inked rows 3 to 80 rows tall (0: none).</summary>
+    public int TextLineHeight()
+    {
+        var runs = new List<int>();
+        for (int y = 0; y < Height;)
+        {
+            if (BlankRow(y)) { y++; continue; }
+            int s = y;
+            while (y < Height && !BlankRow(y)) y++;
+            if (y - s >= 3 && y - s <= 80) runs.Add(y - s);
+        }
+        if (runs.Count == 0) return 0;
+        runs.Sort();
+        return runs[runs.Count / 2];
+    }
+
+    /// <summary>
+    /// WO-128: without isolated specks (a lone dot, or two touching dots with no other black around them), when the
+    /// page is dithered (light or grey print): at least 200 specks and at least 10% of its black (measured: clean
+    /// Arabic print 9 to 16 px 1.7-2.7%, dithered shading or a dithered logo 56-86%). Else this same image, so a clean
+    /// page keeps every dot (a small decimal point, an Arabic letter's dots).
+    /// </summary>
+    public MonoBitmap Despeckled()
+    {
+        int Around(int x, int y, out int nx, out int ny)
+        {
+            int n = 0; nx = ny = -1;
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    int xx = x + dx, yy = y + dy;
+                    if ((dx | dy) == 0 || xx < 0 || yy < 0 || xx >= Width || yy >= Height || Pixels[yy * Width + xx] == 0) continue;
+                    n++; nx = xx; ny = yy;
+                }
+            return n;
+        }
+        var specks = new List<int>();
+        int black = 0;
+        for (int y = 0; y < Height; y++)
+            for (int x = 0; x < Width; x++)
+            {
+                if (Pixels[y * Width + x] == 0) continue;
+                black++;
+                int n = Around(x, y, out int nx, out int ny);
+                if (n == 0 || (n == 1 && Around(nx, ny, out _, out _) == 1)) specks.Add(y * Width + x);
+            }
+        if (specks.Count < 200 || specks.Count * 10 < black) return this;
+        var o = new MonoBitmap(Width, Height, (byte[])Pixels.Clone());
+        foreach (int i in specks) o.Pixels[i] = 0;
         return o;
     }
 
@@ -92,14 +200,12 @@ public sealed class MonoBitmap
                 bool boxSide = y - s >= side && NearRule(x, s - 1) && NearRule(x, y);
                 if (y - s >= down || boxSide) for (int i = s; i < y; i++) o.Pixels[i * Width + x] = 0;
             }
-        // WO-124: a solid black bar (white text on black: a shop name or an order number) is blanked whole: the
-        // rows where more than 60% of the width is black. Its white text is lost either way; the page around it reads.
-        for (int y = 0; y < Height; y++)
-        {
-            int black = 0;
-            for (int x = 0; x < Width; x++) if (Pixels[y * Width + x] != 0) black++;
-            if (black * 10 > Width * 6) for (int x = 0; x < Width; x++) o.Pixels[y * Width + x] = 0;
-        }
+        // WO-124: a solid black bar is blanked whole (the page around it reads). WO-128: a bar holding white text (a
+        // shop name, an order number) is inverted in place instead, so its text reads as black on white.
+        foreach (var (l, t, r, b, text) in DarkBands())
+            for (int y = t; y <= b; y++)
+                for (int x = 0; x < Width; x++)
+                    o.Pixels[y * Width + x] = text && x >= l && x <= r ? (byte)(Pixels[y * Width + x] ^ 1) : (byte)0;
         return o;
     }
 
@@ -251,6 +357,10 @@ public static class RasterDecoder
         return o;
     }
 
+    /// <summary>WO-127: the width Decode gives the job's picture (0: no image).</summary>
+    public static int WidthOf(ParsedJob parsed) =>
+        parsed.RasterPieces.Select(p => (p.Format == RasterFormat.GsV0 ? p.Width * 8 : p.Width) * p.ScaleX).DefaultIfEmpty(0).Max();
+
     static MonoBitmap? Piece(byte[] d, RasterPiece p)
     {
         int w, h;
@@ -330,7 +440,7 @@ public static class OcrText
     /// (ReceiptExtractor.MergeLineRead: only a value the page lost is taken from it). Null when no OCR engine is available.
     /// </summary>
     public static async Task<IReadOnlyList<string>?> ReadReceiptAsync(IOcr ocr, MonoBitmap image, LearnedField? invoice, LearnedField? total) =>
-        (await ReadPageAsync(ocr, image, invoice, total).ConfigureAwait(false))?.Lines;
+        (await ReadPageAsync(ocr, image.Despeckled(), invoice, total).ConfigureAwait(false))?.Lines;
 
     /// <summary>One page read: its cleaned lines, the OCR lines they came from, and the image they were read on.</summary>
     sealed class PageRead
@@ -339,6 +449,8 @@ public static class OcrText
         public List<string> Lines { get; }
         public List<OcrLine> Kept { get; }
         public MonoBitmap Image { get; }
+        /// <summary>WO-128: read without the table's lines and boxes (WithoutRules).</summary>
+        public bool Bare { get; set; }
     }
 
     static async Task<PageRead?> ReadPageAsync(IOcr ocr, MonoBitmap image, LearnedField? invoice, LearnedField? total)
@@ -351,6 +463,7 @@ public static class OcrText
         // read again without the lines and boxes, and keep that read when it finds a labelled total line.
         var bare = await ReadOnceAsync(ocr, image.WithoutRules(), invoice, total).ConfigureAwait(false);
         if (bare == null) return read;
+        bare.Bare = true;
         // WO-125: a boxed total (Al-Hunaini) is read on its own, inside its box, and replaces what the page made of it.
         bool boxed = false;
         var pairs = bare.Kept.Select((k, i) => (Line: k, Text: bare.Lines[i])).ToList();
@@ -386,22 +499,41 @@ public static class OcrText
     /// one line); when both give the same values the first read stands as the second, else the 2x page read does.
     /// First is null when no OCR engine is available.
     /// </summary>
-    public static async Task<(IReadOnlyList<string>? First, IReadOnlyList<string>? Second)> ReadTwiceAsync(IOcr ocr, MonoBitmap image, LearnedField? invoice, LearnedField? total)
+    /// <param name="firstRows">WO-127: gets the middle row of each line of the first read (to map lines to a merged receipt's parts).</param>
+    public static async Task<(IReadOnlyList<string>? First, IReadOnlyList<string>? Second)> ReadTwiceAsync(IOcr ocr, MonoBitmap image, LearnedField? invoice, LearnedField? total,
+        Action<IReadOnlyList<int>>? firstRows = null, Action<string>? log = null)
     {
-        var a = await ReadPageAsync(ocr, image, invoice, total).ConfigureAwait(false);
+        // WO-128: dithered (light or grey) print loses its specks, once at 1x, so both reads get the same picture.
+        image = image.Despeckled();
+        // WO-128: small or thin print (text lines under SmallLine rows) is read at 2x, then again at 3x instead of 2x,
+        // its two lines too; the two reads must still agree.
+        int h = image.TextLineHeight();
+        bool small = h > 0 && h < SmallLine;
+        // WO-128: memory cap on old PCs: a 3x page over MaxScaledPixels is read as normal print (1x, then 2x).
+        if (small && (long)image.Width * 3 * image.Height * 3 > MaxScaledPixels)
+        {
+            small = false;
+            log?.Invoke($"ocr: small print but 3x is {image.Width * 3}x{image.Height * 3}: read at 1x and 2x");
+        }
+        var a = await ReadPageAsync(ocr, small ? image.Scale(2) : image, invoice, total).ConfigureAwait(false);
         if (a == null) return (null, null);
+        firstRows?.Invoke(a.Kept.Select(k => (k.Top + k.Bottom) / 2 / (small ? 2 : 1)).ToList()); // WO-128: rows of the picture, not of the 2x page
         var ea = ReceiptExtractor.Extract(a.Lines, invoice, total, ocr: true);
         // WO-116b: no invoice number and no total: not a receipt (a kitchen ticket, a logo), and no 2x read could make it
         // one (both reads must agree): the first read stands as the second, saving the slowest read on an old PC.
         if (ea.InvoiceNo == null && ea.Total == null) return (a.Lines, a.Lines);
-        var big = a.Image.Scale2x();
+        // The second read is of the image the first read used (its lines removed when it needed that), now at 2x or 3x.
+        var big = !small ? a.Image.Scale(2) : (a.Bare ? image.WithoutRules() : image).Scale(3);
+        int num = small ? 3 : 2, den = small ? 2 : 1;
         var b = await ReadPageAsync(ocr, big, invoice, total).ConfigureAwait(false);
         var eb = b == null ? null : ReceiptExtractor.Extract(b.Lines, invoice, total, ocr: true);
         if (eb != null && eb.InvoiceNo != null && eb.Total != null) return (a.Lines, b!.Lines);
         int ii = ea.InvoiceLine == null ? -1 : a.Lines.IndexOf(ea.InvoiceLine), ti = ea.TotalLine == null ? -1 : a.Lines.IndexOf(ea.TotalLine);
         if (ea.InvoiceNo == null || ea.Total == null || ii < 0 || ti < 0) return (a.Lines, b?.Lines);
-        var ri = await ReadLineAt2xAsync(ocr, big, a.Kept[ii], InvoiceChars).ConfigureAwait(false);
-        var rt = await ReadLineAt2xAsync(ocr, big, a.Kept[ti], TotalChars).ConfigureAwait(false);
+        // The lines are cropped from the page the second read used (its text bars inverted).
+        var lines = b?.Image ?? big.WithTextBarsInverted();
+        var ri = await ReadLineAtAsync(ocr, lines, num, den, a.Kept[ii], InvoiceChars).ConfigureAwait(false);
+        var rt = await ReadLineAtAsync(ocr, lines, num, den, a.Kept[ti], TotalChars).ConfigureAwait(false);
         string want = ReceiptExtractor.CleanInvoice(ea.InvoiceNo);
         bool same = ri != null && rt != null
             && ReceiptExtractor.InvoiceTokens(ri).Any(t => ReceiptExtractor.CleanInvoice(t) == want)
@@ -409,18 +541,45 @@ public static class OcrText
         return (a.Lines, same ? a.Lines : b?.Lines);
     }
 
-    static async Task<string?> ReadLineAt2xAsync(IOcr ocr, MonoBitmap big, OcrLine line, string chars)
+    /// <summary>WO-128: text lines shorter than this many rows are small print (read at 2x, then at 3x).</summary>
+    public const int SmallLine = 18;
+
+    /// <summary>WO-128: the largest 3x page read (pixels); a bigger one falls back to the 2x read.</summary>
+    public const long MaxScaledPixels = 40_000_000;
+
+    /// <summary>One line of the first read, read again on the bigger image (num/den times the first read's size).</summary>
+    static async Task<string?> ReadLineAtAsync(IOcr ocr, MonoBitmap big, int num, int den, OcrLine line, string chars)
     {
         if (line.Bottom <= line.Top) return null;
-        var scaled = new OcrLine(line.Text, line.Top * 2, line.Bottom * 2, line.WordsWithoutDigits.Select(w => (w.Left * 2, w.Right * 2 + 1)).ToList());
+        int S(int v) => v * num / den;
+        var scaled = new OcrLine(line.Text, S(line.Top), S(line.Bottom), line.WordsWithoutDigits.Select(w => (S(w.Left), S(w.Right + 1) - 1)).ToList());
         var read = await ocr.ReadLineAsync(big.LineCrop(scaled), chars).ConfigureAwait(false);
         return string.IsNullOrWhiteSpace(read) ? null : CleanLine(read!);
     }
 
     static async Task<PageRead?> ReadOnceAsync(IOcr ocr, MonoBitmap image, LearnedField? invoice, LearnedField? total)
     {
-        var page = await ocr.ReadAsync(image).ConfigureAwait(false);
-        if (page == null) return null;
+        var raw = await ocr.ReadAsync(image).ConfigureAwait(false);
+        if (raw == null) return null;
+        var page = raw.ToList();
+        // WO-128: each dark bar holding white text is read on its own, inverted, and its lines replace what the page
+        // made of it. The rest of this read (line re-reads, the 2x/3x read) uses the page with those bars inverted.
+        var bands = image.DarkBands().Where(x => x.HasText).ToList();
+        foreach (var (l, t, r, b, _) in bands)
+        {
+            const int margin = 16;
+            var inside = await ocr.ReadAsync(image.InvertedCrop(l, t, r, b, margin)).ConfigureAwait(false);
+            var got = inside?.Where(x => !string.IsNullOrWhiteSpace(x.Text) && CleanLine(x.Text).Length > 0).ToList();
+            if (got == null || got.Count == 0) continue;
+            bool In(OcrLine x) { int c = (x.Top + x.Bottom) / 2; return c >= t && c <= b; }
+            int at = page.FindIndex(In);
+            page.RemoveAll(In);
+            if (at < 0) at = page.FindIndex(x => x.Top > b);
+            if (at < 0) at = page.Count;
+            page.InsertRange(at, got.Select(x => new OcrLine(x.Text, Math.Max(t, x.Top - margin + t), Math.Min(b, x.Bottom - margin + t),
+                x.WordsWithoutDigits.Select(w => (w.Left - margin + l, w.Right - margin + l)).ToList())));
+        }
+        if (bands.Count > 0) image = image.WithTextBarsInverted();
         var kept = page.Where(l => !string.IsNullOrWhiteSpace(l.Text) && CleanLine(l.Text).Length > 0).ToList();
         var lines = kept.Select(l => CleanLine(l.Text)).ToList();
         var (invLines, totLines) = ReceiptExtractor.FieldLines(lines, invoice, total);

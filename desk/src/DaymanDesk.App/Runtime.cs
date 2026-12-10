@@ -67,6 +67,7 @@ sealed class Runtime : IDisposable
     public static ConfigStore OpenConfig(RollingLog log)
     {
         var store = new ConfigStore(Path.Combine(DataDir, "config.json"), new DpapiProtector(), migrateNow: false);
+        if (store.LoadProblem != null) log.Error("config unreadable: " + store.LoadProblem);
         if (store.LoadedFromBackup) log.Warn("config.json unreadable: loaded config.json.bak");
         if (store.TokenUnreadable) log.Error("device token could not be opened (DPAPI): pair again");
         return store;

@@ -164,8 +164,10 @@ public static class ExtractionTests
 
     public static void TestOrderNumberIsNotInvoice()
     {
-        var e = X("رقم الطلب 17", "Order no 17", "Bill 17", "Total 5.000");
-        Assert.Equal<string?>(null, e.InvoiceNo, "daily order number is never the invoice");
+        // WO-129: an order number is a label now, but every invoice label comes first; a bare «Bill» is no label.
+        var e = X("رقم الطلب 17", "Order no 17", "Bill 17", "رقم الفاتورة 1001", "Total 5.000");
+        Assert.Equal<string?>("1001", e.InvoiceNo, "the invoice label beats the order number");
+        Assert.Equal<string?>(null, X("Bill 17", "Total 5.000").InvoiceNo, "bare bill is no label");
     }
 
     public static void TestNothingFound()
@@ -201,7 +203,7 @@ public static class QrTests
         Assert.True(hex.Contains("1B7416"), "code table re-sent");
         Assert.True(hex.EndsWith("1D564200"), "cut at the end");
         // WO-101 layout: centre, code table, line, bold caption, QR, small footer, back to normal text.
-        var caption = Convert.ToHexString(ArabicPrintEncoder.Encode(QrReceipt.Caption(null, null), 864));
+        var caption = Convert.ToHexString(ArabicPrintEncoder.Encode(QrReceipt.FixedCaption, 864));
         var line = Convert.ToHexString(System.Text.Encoding.ASCII.GetBytes(QrReceipt.Separator));
         Assert.True(hex.StartsWith("1B61011B7416" + line + "0A" + "1B2108" + caption + "1B21000A1D286B"), "line and bold caption over the QR");
         var footer = Convert.ToHexString(ArabicPrintEncoder.Encode(QrReceipt.Footer, 864));
@@ -214,15 +216,12 @@ public static class QrTests
         foreach (int cp in new[] { 864, 720, 1256 })
         {
             Assert.True(!ArabicPrintEncoder.Encode(QrReceipt.Footer, cp).Contains((byte)'?'), "footer encodable in " + cp);
-            foreach (var (mode, amount) in new[] { ("spend", (string?)null), ("spend", "1.000"), ("spend", "2.5"), ("visit", "7.000") })
-            {
-                var caption = QrReceipt.Caption(mode, amount);
-                var bytes = ArabicPrintEncoder.Encode(caption, cp);
-                Assert.True(!bytes.Contains((byte)'?'), "unencodable glyph in " + cp + ": " + caption);
-                var back = ReceiptAnalyzer.GetDecoder(cp).GetString(bytes);
-                var logical = TextNormalizer.Normalize(TextNormalizer.Reverse(back));
-                Assert.Equal(TextNormalizer.Normalize(caption), logical, "caption " + cp);
-            }
+            const string caption = QrReceipt.FixedCaption;
+            var bytes = ArabicPrintEncoder.Encode(caption, cp);
+            Assert.True(!bytes.Contains((byte)'?'), "unencodable glyph in " + cp + ": " + caption);
+            var back = ReceiptAnalyzer.GetDecoder(cp).GetString(bytes);
+            var logical = TextNormalizer.Normalize(TextNormalizer.Reverse(back));
+            Assert.Equal(TextNormalizer.Normalize(caption), logical, "caption " + cp);
         }
     }
 
@@ -230,10 +229,7 @@ public static class QrTests
     public static void TestCaptionFixed()
     {
         const string c = QrReceipt.FixedCaption;
-        Assert.Equal(c, QrReceipt.Caption("spend", "12.500"), "spend");
-        Assert.Equal(c, QrReceipt.Caption("visit", null), "visit");
-        Assert.Equal(c, QrReceipt.Caption(null, null), "instant");
-        var slip = Convert.ToHexString(QrReceipt.Build("https://daymanjo.com/c/abc/s/K7Q2M9XP", 864, 22, "12.500", "spend"));
+        var slip = Convert.ToHexString(QrReceipt.Build("https://daymanjo.com/c/abc/s/K7Q2M9XP", 864, 22));
         Assert.True(slip.Contains("1B2108" + Convert.ToHexString(ArabicPrintEncoder.Encode(c, 864)) + "1B2100"), "fixed caption on the slip");
     }
 
@@ -252,8 +248,15 @@ public static class QrTests
             drawn = null;
             QrReceipt.Build("https://daymanjo.com/c/abc/s/K7Q2M9XP", 864, 22);
             Assert.True(drawn == null, "text caption when the code page is known");
+            // WO-131: a failing picture is logged (type only) and the slip still prints, without the caption.
+            string? logged = null;
+            QrReceipt.Log = m => logged = m;
+            QrReceipt.RasterText = _ => throw new InvalidOperationException("gdi");
+            var bare = Convert.ToHexString(QrReceipt.Build("https://daymanjo.com/c/abc/s/K7Q2M9XP", null, null));
+            Assert.Equal("qr caption picture failed: InvalidOperationException", logged, "failure logged");
+            Assert.True(bare.Contains("1D286B0300315130"), "slip still has the QR");
         }
-        finally { QrReceipt.RasterText = null; }
+        finally { QrReceipt.RasterText = null; QrReceipt.Log = null; }
     }
 
     // WO-107: no invoice or amount line in any code page, nor in ASCII; the footer follows the QR.
@@ -262,10 +265,10 @@ public static class QrTests
         const string url = "https://daymanjo.com/c/abc/s/K7Q2M9XP";
         foreach (int cp in new[] { 864, 720, 1256, 65001 })
         {
-            var slip = Convert.ToHexString(QrReceipt.Build(url, cp, 22, "12.500", "spend"));
+            var slip = Convert.ToHexString(QrReceipt.Build(url, cp, 22));
             Assert.True(slip.Contains("1D286B03003151300A1B2101"), "footer right under the QR in " + cp);
         }
-        var plain = System.Text.Encoding.ASCII.GetString(QrReceipt.Build(url, null, null, "12.500", "spend"));
+        var plain = System.Text.Encoding.ASCII.GetString(QrReceipt.Build(url, null, null));
         Assert.True(!plain.Contains("12.500") && !plain.Contains("JOD"), "no ascii amount line");
         Assert.True(plain.Contains("Dayman") && !plain.Contains("\u001B!\u0008"), "ascii footer, no Arabic caption");
     }

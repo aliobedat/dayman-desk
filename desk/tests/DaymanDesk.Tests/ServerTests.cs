@@ -516,6 +516,12 @@ public static class StorageTests
         Assert.True(again.LoadedFromBackup, "backup used");
         Assert.Equal("POS-80", again.Current.Printers[0].PrinterName, "printer from backup");
         Assert.Equal("POS-80", again.Current.PrinterName, "v1.0 mirror for an old watchdog");
+        Assert.Equal("config.json: JsonException", again.LoadProblem, "main failure noted, type only");
+        Assert.True(store.LoadProblem == null, "no problem on a clean start");
+        File.WriteAllText(path + ".bak", "{broken");
+        var none = new ConfigStore(path);
+        Assert.True(!none.LoadedFromBackup && !none.Current.Paired, "both unreadable: starts empty");
+        Assert.Equal("config.json: JsonException; config.json.bak: JsonException", none.LoadProblem, "both failures noted");
     }
 
     public static void TestServerUrl()

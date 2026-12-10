@@ -48,7 +48,6 @@ public sealed class PoolCode
 
 public sealed class DeskConfig
 {
-    public const string TcpPortName = "DAYMAN_9100";
     public const int ListenPort = 9100;
     public static string PortNameFor(int port) => "DAYMAN_" + port;
     public static bool IsDaymanPort(string? port) => port != null && port.StartsWith("DAYMAN_", StringComparison.Ordinal);
@@ -78,7 +77,6 @@ public sealed class DeskConfig
     public string? TokenProtected { get; set; }
     public string? DeviceName { get; set; }
     public string? ShopName { get; set; }
-    public string? StampMode { get; set; }
     public bool QrEnabled { get; set; } = true;
     public int CodeValidityDays { get; set; } = 2;
 
@@ -125,6 +123,12 @@ public sealed class DeskConfig
     public LearnedField? LearnedTotal { get; set; }
     /// <summary>WO-91: the OCR language of an image receipt the fields were confirmed on; another language asks again.</summary>
     public string? FieldsOcrLanguage { get; set; }
+
+    /// <summary>
+    /// WO-129: the last ReceiptExtractor.RecentInvoiceCount invoice numbers read confidently on this device, newest last.
+    /// A numeric invoice number far from all of them is refused (a misread); cleared with the learned fields.
+    /// </summary>
+    public List<string> RecentInvoices { get; set; } = new();
 
     /// <summary>
     /// WO-91: «خروج» put every printer back on its own port (confirmed). The watchdog then has nothing to restore and
@@ -175,6 +179,7 @@ public sealed class DeskConfig
         CodePool ??= new();
         PrintedCodes ??= new();
         VoidCodes ??= new();
+        RecentInvoices ??= new();
         if (Printers.Count == 0 && !string.IsNullOrEmpty(PrinterName))
             Printers.Add(new PrinterRoute
             {
@@ -284,11 +289,19 @@ public sealed class ConfigStore
     /// <summary>True when config.json was missing or unreadable and config.json.bak was used.</summary>
     public bool LoadedFromBackup { get; private set; }
 
+    /// <summary>
+    /// WO-131: which file failed to load and the exception type (never its contents), e.g. "config.json: JsonException";
+    /// null when config.json loaded or neither file exists. The App logs it.
+    /// </summary>
+    public string? LoadProblem { get; private set; }
+
     DeskConfig Load()
     {
-        var main = TryRead(_path);
+        var problems = new List<string>();
+        var main = TryRead(_path, problems);
         if (main != null) return main;
-        var bak = TryRead(BackupPath);
+        var bak = TryRead(BackupPath, problems);
+        if (problems.Count > 0) LoadProblem = string.Join("; ", problems);
         if (bak != null)
         {
             LoadedFromBackup = true;
@@ -306,7 +319,7 @@ public sealed class ConfigStore
     /// <summary>WO-118: config.json.bak is rewritten at most this often (and whenever the stored token changes).</summary>
     public static readonly TimeSpan BackupEvery = TimeSpan.FromMinutes(1);
 
-    static DeskConfig? TryRead(string path)
+    static DeskConfig? TryRead(string path, List<string> problems)
     {
         try
         {
@@ -317,7 +330,7 @@ public sealed class ConfigStore
                 return c;
             }
         }
-        catch (Exception) { }
+        catch (Exception ex) { problems.Add(System.IO.Path.GetFileName(path) + ": " + ex.GetType().Name); }
         return null;
     }
 
@@ -346,13 +359,10 @@ public sealed class ConfigStore
         }
     }
 
-    /// <summary>
-    /// WO-118: a change in memory only, for the print path (a pool code is taken before its slip prints); the next
-    /// Update writes it, which the caller does right after printing.
-    /// </summary>
-    public void UpdateInMemory(Action<DeskConfig> change)
+    /// <summary>WO-129: reads (copies) part of the config under the same lock as Update, never a list mid-change.</summary>
+    public T Read<T>(Func<DeskConfig, T> read)
     {
-        lock (_lock) change(Current);
+        lock (_lock) return read(Current);
     }
 
     // WO-118: the change and its serialization happen under _lock; the disk write under _writeLock, so a slow flush
