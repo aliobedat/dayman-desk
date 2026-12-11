@@ -160,7 +160,15 @@ sealed class Runtime : IDisposable
         var cfg = Cfg.Current;
         foreach (var r in cfg.Printers.ToList())
         {
-            if (Server.Start(r)) continue;
+            // WO-135: another program on the port: the next free one of 10 (the printer moves there in AssignPrinters).
+            int before = r.ListenPort;
+            var taken = cfg.Printers.Where(x => x != r).Select(x => x.ListenPort).ToList();
+            if (cfg.Network.Enabled) taken.Add(cfg.Network.ListenPort);
+            if (Setup.Listen(r, taken, Server.Start))
+            {
+                if (r.ListenPort != before) { Cfg.Update(_ => { }); _fallbackRoutes.Add(r); }
+                continue;
+            }
             Agent.SetProblem(Problems.ListenerBusy, r.ListenPort.ToString(CultureInfo.InvariantCulture));
             try { Setup.Restore(r); }
             catch (Exception ex) { Log.Error("restore: " + ex.Message); Agent.SetProblem(Problems.RestoreFailed); }
@@ -171,9 +179,22 @@ sealed class Runtime : IDisposable
     {
         // WO-91: before any printer points at us again, so the watchdog watches it.
         Cfg.Update(c => { c.RestoredAtExit = false; c.OwnerExited = false; });
-        try { Setup.Assign(Cfg.Current, r => Server.IsRunning(r.Id)); }
-        catch (Exception ex) { Log.Error("assign at start: " + ex.Message); }
+        // WO-135: a printer left on the DAYMAN port another program now holds goes back to its own port.
+        if (!KeepPorts(atStart: true))
+            foreach (var r in _fallbackRoutes)
+                try { Setup.Restore(r); } catch (Exception ex) { Log.Error("restore after a failed assign: " + ex.Message); }
+        _fallbackRoutes.Clear();
     }
+
+    /// <summary>WO-135: routes whose listener moved to another port at this start (their printer still points at the old one).</summary>
+    readonly List<PrinterRoute> _fallbackRoutes = new();
+
+    /// <summary>
+    /// WO-135: one printer port change at a time: the heartbeat's Assign never moves a printer that «إيقاف», «خروج» or a
+    /// failed forward just restored.
+    /// </summary>
+    readonly object _ports = new();
+    bool _exited;
 
     void StartNetwork()
     {
@@ -186,6 +207,8 @@ sealed class Runtime : IDisposable
     {
         try
         {
+            CheckAddress();
+            if (Cfg.Current.Active && !Cfg.Current.OwnerExited) KeepPorts();
             var res = await Agent.HeartbeatAsync();
             StateChanged?.Invoke();
             if (res?.Ok == true)
@@ -195,6 +218,49 @@ sealed class Runtime : IDisposable
             }
         }
         catch (Exception ex) { Log.Error("heartbeat: " + ex.Message); }
+    }
+
+    /// <summary>
+    /// Each POS printer on its DAYMAN port. WO-135: a printer that moved to another real port (USB re-plugged, a driver
+    /// reinstall) keeps it as its original, saved and reported; at the heartbeat any change is reported (at start
+    /// assigning is the normal case).
+    /// </summary>
+    /// <returns>False when the assign failed.</returns>
+    bool KeepPorts(bool atStart = false)
+    {
+        var changes = new List<string>();
+        try
+        {
+            bool moved;
+            lock (_ports)
+            {
+                if (_exited || !Cfg.Current.Active || Cfg.Current.OwnerExited) return true;
+                moved = Setup.Assign(Cfg.Current, r => Server.IsRunning(r.Id), (r, change) => changes.Add($"«{r.PrinterName}» {change}"));
+                if (changes.Count > 0) Cfg.Update(_ => { }); // the routes were changed in place
+            }
+            if (changes.Count == 0 && (!moved || atStart)) return true;
+            string what = changes.Count > 0 ? "port_changed: " + string.Join(", ", changes) : "port_changed: a printer was moved off its dayman port, assigned again";
+            Log.Warn(what);
+            _ = Agent.ReportAsync("warn", "other", what, force: true);
+            StateChanged?.Invoke();
+            return true;
+        }
+        catch (Exception ex) { Log.Error((atStart ? "assign at start: " : "assign at heartbeat: ") + ex.Message); return false; }
+    }
+
+    string? _addressReported;
+
+    /// <summary>WO-135: «وضع الشبكة» is on and this PC's address changed: the cashier devices print to the old one.</summary>
+    void CheckAddress()
+    {
+        var moved = Cfg.Current.Network.AddressMoved(PassThroughServer.LocalIPv4());
+        if (moved == null) { _addressReported = null; Agent.ClearProblem(Problems.AddressChanged); return; }
+        Agent.SetProblem(Problems.AddressChanged, moved);
+        if (_addressReported == moved) return; // reported once per change
+        _addressReported = moved;
+        Log.Warn("network mode: this PC's address changed " + moved.Replace("|", " -> "));
+        _ = Agent.ReportAsync("warn", "other", "address_changed: " + moved.Replace("|", " -> "), force: true);
+        StateChanged?.Invoke();
     }
 
     public void RaiseUpdateReady(string version, string path)
@@ -228,6 +294,9 @@ sealed class Runtime : IDisposable
         Agent.ClearProblem(Problems.UpdateInstallFailed);
         try { if (EventWaitHandle.TryOpenExisting(AutoUpdate.UpEvent, out var up)) using (up) up.Set(); }
         catch (Exception ex) { Log.Warn("update: signal failed: " + ex.Message); }
+        // WO-135: an installed PC gets this version's task XML (the watchdog's restore without the exe). Best effort.
+        try { ScheduledTasks.Register(Shell, Installer.InstalledExe, $"{Environment.UserDomainName}\\{Environment.UserName}"); Log.Info("update: scheduled tasks registered again"); }
+        catch (Exception ex) { Log.Warn("update: scheduled tasks not registered again: " + ex.Message); }
         StateChanged?.Invoke();
     }
 
@@ -238,7 +307,7 @@ sealed class Runtime : IDisposable
         // A stopped earlier set may still listen on old ports: start clean (a running set keeps its ports).
         if (!Cfg.Current.Active) foreach (var r in Cfg.Current.Printers) Server.Stop(r.Id);
         Cfg.Update(c => { c.RestoredAtExit = false; c.OwnerExited = false; });
-        Setup.Install(Cfg, printers, r => Server.Start(r));
+        lock (_ports) Setup.Install(Cfg, printers, r => Server.Start(r));
         Agent.ClearProblem(Problems.ForwardFailed, Problems.ListenerBusy, Problems.RestoreFailed, Problems.UpdateInstallFailed);
         StateChanged?.Invoke();
     }
@@ -276,10 +345,14 @@ sealed class Runtime : IDisposable
             {
                 c.Network.Enabled = true; c.Network.PrinterHost = host!.Trim();
                 c.Network.ListenPort = listenPort; c.Network.PrinterPort = printerPort;
+                c.Network.PcAddress = PassThroughServer.LocalIPv4().FirstOrDefault(); // WO-135
             });
             if (!Server.Start(Cfg.Current.Network.Route()!))
                 throw new SetupException($"المنفذ {listenPort} على هذا الجهاز مستخدم من برنامج آخر. اختر منفذاً آخر.");
-            Agent.ClearProblem(Problems.ListenerBusy);
+            Agent.ClearProblem(Problems.ListenerBusy, Problems.AddressChanged);
+            // WO-135: the cashier devices print through this PC: no sleep or hibernation on mains power. Best effort.
+            var pw = Shell.Run("& powercfg.exe /change standby-timeout-ac 0; & powercfg.exe /change hibernate-timeout-ac 0");
+            if (!pw.Ok) Log.Warn("powercfg failed: " + pw.Stderr);
         }
         catch (Exception) when (enabled)
         {
@@ -326,7 +399,7 @@ sealed class Runtime : IDisposable
     {
         try
         {
-            Setup.Uninstall(Cfg);
+            lock (_ports) Setup.Uninstall(Cfg);
             // «وضع الشبكة» goes too: listener, firewall rule, setting.
             Server.StopAll();
             Shell.Run(Firewall.RemoveScript);
@@ -346,11 +419,15 @@ sealed class Runtime : IDisposable
         if (owner) try { Cfg.Update(c => c.OwnerExited = true); } catch (Exception ex) { Log.Error("exit flag: " + ex.Message); }
         try
         {
-            Setup.SkippedMissing = false;
-            Setup.Restore(Cfg.Current);
-            // WO-91: confirmed: the watchdog has nothing to restore until the next start (no PowerShell every minute).
-            // A printer skipped as deleted keeps the watchdog watching (a spooler hiccup must never look like done).
-            if (!crash && Cfg.Current.Printers.Count > 0 && !Setup.SkippedMissing) Cfg.Update(c => c.RestoredAtExit = true);
+            lock (_ports)
+            {
+                _exited = true;
+                Setup.SkippedMissing = false;
+                Setup.Restore(Cfg.Current);
+                // WO-91: confirmed: the watchdog has nothing to restore until the next start (no PowerShell every minute).
+                // A printer skipped as deleted keeps the watchdog watching (a spooler hiccup must never look like done).
+                if (!crash && Cfg.Current.Printers.Count > 0 && !Setup.SkippedMissing) Cfg.Update(c => c.RestoredAtExit = true);
+            }
         }
         catch (Exception ex) { Log.Error("restore at exit not confirmed (the watchdog will retry): " + ex.Message); }
         Server.StopAll();
@@ -394,15 +471,19 @@ sealed class Runtime : IDisposable
     {
         var cfg = Cfg.Current;
         bool restored = true;
-        foreach (var r in cfg.Printers.ToList())
+        lock (_ports) // WO-135: off before the lock is released, so the heartbeat's Assign never moves them back
         {
-            try { Setup.Restore(r); }
-            catch (Exception ex)
+            foreach (var r in cfg.Printers.ToList())
             {
-                if (r.Id == failed.Id) restored = false;
-                Log.Error($"fallback restore of {r.PrinterName} not confirmed, stopping its listener for the watchdog: " + ex.Message);
-                Server.Stop(r.Id);
+                try { Setup.Restore(r); }
+                catch (Exception ex)
+                {
+                    if (r.Id == failed.Id) restored = false;
+                    Log.Error($"fallback restore of {r.PrinterName} not confirmed, stopping its listener for the watchdog: " + ex.Message);
+                    Server.Stop(r.Id);
+                }
             }
+            Cfg.Update(c => c.Active = false);
         }
         if (restored && failed.PrinterName != null)
         {
@@ -413,7 +494,6 @@ sealed class Runtime : IDisposable
             }
             catch (Exception ex) { Log.Error("fallback print failed: " + ex.Message); }
         }
-        Cfg.Update(c => c.Active = false);
         Agent.SetProblem(restored ? Problems.ForwardFailed : Problems.RestoreFailed);
         _ = Agent.ReportAsync("error", "other", restored ? "forward failed: printers restored, job printed directly" : "forward failed: restore not confirmed, listener stopped");
         StateChanged?.Invoke();

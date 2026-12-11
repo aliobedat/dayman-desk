@@ -65,9 +65,16 @@ public static class ReceiptExtractor
         new("inv no", 0.9, false), new("inv #", 0.9, false), new("bill no", 0.9, false), new("bill #", 0.9, false),
         new("bill number", 0.9, false), new("receipt no", 0.85, false), new("receipt #", 0.85, false),
         new("فاتوره", 0.8, true), new("invoice", 0.8, false), new("inv", 0.8, false),
+        // WO-134: «رقم البون» (Egyptian/Levantine POS), «Transaction #», «Ticket» (Odoo), only where no invoice label is
+        // printed: a receipt's «فاتورة: 26515» outranks its «Transaction # 99887766» or «Trans Ref 77123».
+        new("رقم البون", 0.95, false), new("بون رقم", 0.9, false), new("البون", 0.8, false),
+        new("transaction #", 0.9, false), new("transaction no", 0.9, false), new("trans #", 0.85, false), new("trans no", 0.85, false),
+        new("ticket no", 0.9, false), new("ticket #", 0.9, false), new("ticket", 0.85, false), new("transaction", 0.8, false),
         // WO-129: an order number only where no invoice label is found (every invoice label is tried first).
         new("رقم الطلب", 0.8, false), new("رقم طلب", 0.8, false), new("طلب رقم", 0.8, true), new("طلب #", 0.8, true),
         new("order no", 0.8, false), new("order number", 0.8, false), new("order #", 0.8, false),
+        // WO-134: a bare «الرقم» only as the whole label of its line («الرقم: 26515»), never «الرقم الضريبي».
+        new("الرقم", 0.8, false, LineStart: true),
         new("#", 0.7, false, LineStart: true), // below MinConfidence: «#2 Burger» is an item
         // Still no bare «رقم», «bill» or «order»: they also label table, cashier and queue numbers.
     };
@@ -76,7 +83,10 @@ public static class ReceiptExtractor
     // payable amount (grand, net, due) above a plain total.
     static readonly Label[] TotalLabels =
     {
-        new("grand total", 1.0, false), new("total due", 0.95, false), new("amount due", 0.95, false),
+        new("grand total", 1.0, false),
+        // WO-134: the final total after a delivery fee or service, ranked above the plain «الإجمالي» printed before it.
+        new("اجمالي العام", 1.0, true), new("اجمالي النهائي", 1.0, true), new("مجموع النهائي", 1.0, true),
+        new("total due", 0.95, false), new("amount due", 0.95, false),
         new("balance due", 0.95, false), new("net total", 0.95, false),
         new("مطلوب", 0.95, true), new("مستحق", 0.95, true), new("صافي", 0.95, true),
         new("مجموع الكلي", 0.9, true), new("اجمالي", 0.9, true), new("مجموع", 0.85, true),
@@ -91,7 +101,7 @@ public static class ReceiptExtractor
         "user", "مستخدم", "shift", "ورديه", "موظف",
     };
 
-    static readonly string[] SubtotalWords = { "subtotal", "sub total", "sub-total", "فرعي", "قبل", "before" };
+    static readonly string[] SubtotalWords = { "subtotal", "sub total", "sub-total", "s.total", "s. total", "s/total", "فرعي", "قبل", "before" };
     static readonly string[] DiscountWords = { "خصم", "discount", "حسم" };
 
     static readonly string[] TotalExclude = SubtotalWords.Concat(DiscountWords).Concat(new[]
@@ -127,6 +137,7 @@ public static class ReceiptExtractor
     /// </summary>
     public const double UnmatchedLearnedCap = DeskAgent.MinConfidence - 0.05;
 
+    /// <param name="fuzzy">WO-134, OCR: labels one letter off count (off: the labels exactly as before WO-134).</param>
     /// <param name="ocr">
     /// The lines come from OCR of an image receipt (WO-89): a total must have decimals (JOD prints 3; an OCR that
     /// dropped the point would read 6.670 as 6670), and an amount right after another digit group («1 250.000»:
@@ -137,28 +148,39 @@ public static class ReceiptExtractor
     /// InvoiceDrift away from every numeric one of them is refused (below MinConfidence; ExtractResult.InvoiceFar).
     /// </param>
     public static ExtractResult Extract(IReadOnlyList<string> rawLines, LearnedField? learnedInvoice = null, LearnedField? learnedTotal = null, bool ocr = false,
-        IReadOnlyCollection<string>? recentInvoices = null)
+        IReadOnlyCollection<string>? recentInvoices = null, bool fuzzy = true)
     {
         var lines = rawLines.Select(l => new Line(l)).ToList();
         var inv = learnedInvoice != null ? ApplyInvoice(lines, learnedInvoice, ocr) : (null, 0, null);
         if (inv.value == null)
         {
             inv = FindInvoice(lines);
+            // WO-134, OCR: a label one letter off («رقم الغاتورة») only when no label was found as printed.
+            if (inv.value == null && ocr && fuzzy) inv = FindInvoice(lines, fuzzy: true);
             if (learnedInvoice != null) inv.conf = Math.Min(inv.conf, UnmatchedLearnedCap);
         }
         var tot = learnedTotal != null ? ApplyTotal(lines, learnedTotal, ocr) : (null, 0, null, -1);
         bool totUnmatched = false;
         if (tot.value == null)
         {
-            tot = FindTotal(lines, ocr);
+            tot = FindTotal(lines, ocr, fuzzy);
             totUnmatched = learnedTotal != null;
         }
+        // WO-133: a negative total (a refund) is never read as a positive one, and a receipt printed with its digits
+        // reversed (the whole line reversed by the POS) gives no total rather than a wrong one.
+        if (tot.value != null && (NegativeTotal(lines, tot.idx, tot.value.Value) || (!ocr && DigitsReversed(lines))))
+            tot = (null, 0, null, -1);
         // WO-129: the item lines confirm or contradict the total; they never choose it.
         if (tot.value != null && tot.idx >= 0)
         {
             int sum = CheckSum(lines, tot.idx, tot.value.Value);
             if (sum > 0) tot.conf = Math.Min(1.0, tot.conf + SumBonus);
             else if (sum < 0) tot.conf = Math.Min(tot.conf, UnmatchedLearnedCap);
+            // WO-133, OCR only: a subtotal and its charges that do not add up to the total (a misread digit) refuse it.
+            // A payment that equals the total (card, cash minus change) confirms it: then a component line was misread.
+            // Refused only when another amount of the page is one digit off the total («1,725.08» beside «1,725.68»).
+            if (ocr && Reconcile(lines, tot.idx, tot.value.Value) < 0 && !PaidAmount(lines, tot.value.Value) && OneDigitOff(lines, tot.idx, tot.value.Value))
+                tot.conf = Math.Min(tot.conf, UnmatchedLearnedCap);
         }
         // After the bonus: a heuristic total where the owner's confirmed line is missing stays below MinConfidence.
         if (totUnmatched) tot.conf = Math.Min(tot.conf, UnmatchedLearnedCap);
@@ -368,8 +390,63 @@ public static class ReceiptExtractor
             int max = Math.Max(1, label.Length / 7);
             for (int i = 0; i < lines.Count; i++) if (Edits(lines[i].Key, label, max) <= max) hits.Add(i);
         }
+        // WO-134, OCR only: the label's words without the currency and the short OCR noise around the amount
+        // («الإجمالي: 13.750 i.>» learned, «الإجمالي: 12.750 La» read: both «الاجمالي»). A total never matches a line
+        // with a subtotal, tax, quantity or payment word the learned label lacks («Sub Total», «Total VAT»). Only trailing
+        // noise is dropped: a short word in front is part of the label («S.Total» is not «Total»).
+        if (hits.Count == 0 && ocr)
+        {
+            var core = CoreKey(label);
+            bool Excluded(string key) => fromBottom && TotalExclude.Concat(TaxWords).Any(w => key.Contains(w) && !label.Contains(w));
+            if (core.Count(char.IsLetter) >= 4)
+                for (int i = 0; i < lines.Count; i++)
+                    if (CoreKey(lines[i].Key) == core && (lines[i].Key + " ").StartsWith(core + " ", StringComparison.Ordinal) && !Excluded(lines[i].Key)) hits.Add(i);
+        }
         return hits.OrderBy(i => Math.Abs((fromBottom ? lines.Count - 1 - i : i) - f.Position));
     }
+
+
+    /// <summary>WO-134: an Arabic letter's skeleton (its shape without dots), where OCR confuses ف/ق/غ, ب/ت/ن/ي, ج/ح/خ.</summary>
+    static char Skeleton(char c) => c switch
+    {
+        'ت' or 'ث' or 'ن' or 'ي' or 'ئ' => 'ب', 'ج' or 'خ' => 'ح', 'ذ' => 'د', 'ز' => 'ر', 'ش' => 'س', 'ض' => 'ص',
+        'ظ' => 'ط', 'غ' => 'ع', 'ق' => 'ف', 'ة' => 'ه', _ => c,
+    };
+
+    static string Skeleton(string s) => new string(s.Where(c => c != ' ').Select(Skeleton).ToArray());
+
+    /// <summary>
+    /// WO-134, OCR only: an Arabic label of at least 6 letters found one letter off (on the letter skeleton): «رقم الغاتورة»,
+    /// «الاحمالى». Its words in a row of the line, the article ال optional where the label allows it. Never Latin
+    /// labels, never amounts.
+    /// </summary>
+    static (int idx, int len) FuzzyFind(string s, Label label)
+    {
+        string text = label.Text;
+        // «بون» labels never: «رقم الزبون» is one letter off «رقم البون».
+        if (text.Any(c => c < '\u0621' || c > '\u064A' ? c != ' ' : false) || text.Count(c => c != ' ') < 6 || text.Contains("بون")) return (-1, 0);
+        string target = Skeleton(text);
+        int k = text.Split(' ').Length;
+        var ws = WordRx.Matches(s).Cast<Match>().ToList();
+        for (int i = 0; i + k <= ws.Count; i++)
+        {
+            string cand = string.Concat(ws.Skip(i).Take(k).Select(m => m.Value));
+            if (cand.Any(c => c < '\u0621' || c > '\u064A')) continue;
+            // The article is never the misread letter: «المالي» is not «اجمالي».
+            bool al = label.AllowAl && cand.StartsWith("ال", StringComparison.Ordinal) && !text.StartsWith("ال", StringComparison.Ordinal);
+            bool hit = Edits(Skeleton(al ? cand.Substring(2) : cand), target, 1) <= 1;
+            if (hit) return (ws[i].Index, ws[i + k - 1].Index + ws[i + k - 1].Length - ws[i].Index);
+        }
+        return (-1, 0);
+    }
+
+    /// <summary>
+    /// WO-134: a label key without its words of 1 or 2 letters (OCR noise, «د.ا») and its currency words, read one letter
+    /// off too («دءا» for «د.أ»). «Sub», «VAT», «Qty» stay: «Sub Total» is not «Total».
+    /// </summary>
+    static string CoreKey(string key) =>
+        string.Join(" ", key.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)
+            .Where(w => w.Count(char.IsLetter) > 2 && !CurrencyWords.Any(c => Edits(w, c, 1) <= 1)));
 
     /// <summary>Levenshtein distance, or more than max as soon as it is certain.</summary>
     static int Edits(string a, string b, int max)
@@ -417,10 +494,10 @@ public static class ReceiptExtractor
             var line = lines[i];
             string both = line.Fwd + " | " + line.Rev;
             if (!ContainsAny(line.Fwd, InvoiceExclude) && !ContainsAny(line.Rev, InvoiceExclude)
-                && InvoiceLabels.Any(l => Find(line.Fwd, l).idx >= 0 || Find(line.Rev, l).idx >= 0)) Labelled(inv, i);
+                && InvoiceLabels.Any(l => Find(line.Fwd, l).idx >= 0 || FindRev(line, l).idx >= 0)) Labelled(inv, i);
             string excl = ForExclude(both);
             if (!ContainsAny(excl, TotalExclude) && (ContainsAny(both, InclusiveWords) || !ContainsAny(excl, TaxWords))
-                && TotalLabels.Any(l => Find(line.Fwd, l).idx >= 0 || Find(line.Rev, l).idx >= 0)) Labelled(tot, i);
+                && TotalLabels.Any(l => Find(line.Fwd, l).idx >= 0 || FindRev(line, l).idx >= 0)) Labelled(tot, i);
         }
         return (inv, tot);
     }
@@ -542,7 +619,8 @@ public static class ReceiptExtractor
             // Latin label glued to a value is part of the value («INV-2291» has no label «inv»).
             string pre = l.LineStart ? @"^\s*" : @"(?<![\p{L}])" + (l.AllowAl ? @"(?:ال\s?)?" : "");
             string body = string.Join(@"[\s.]*", l.Text.Split(' ').Select(Regex.Escape));
-            string post = l.Text.Length <= 3 && l.Text.All(c => c >= 'a' && c <= 'z') ? @"(?![\p{L}\d\-/_])" : @"(?![\p{L}])";
+            // WO-134: a label ending in «#» may be glued to a value with letters («Order #F-397335438»).
+            string post = l.Text.EndsWith("#", StringComparison.Ordinal) ? "" : l.Text.Length <= 3 && l.Text.All(c => c >= 'a' && c <= 'z') ? @"(?![\p{L}\d\-/_])" : @"(?![\p{L}])";
             return new Regex(pre + body + post, RegexOptions.Compiled);
         });
         var m = rx.Match(s);
@@ -550,6 +628,13 @@ public static class ReceiptExtractor
     }
 
     static readonly System.Collections.Concurrent.ConcurrentDictionary<Label, Regex> LabelRegexes = new();
+
+    /// <summary>
+    /// WO-133: a label in the reversed line. Only Arabic labels: Latin is never printed reversed, and a reversed Latin
+    /// word can spell a label («ten» is «net»: «Tea 27,00» read as a total).
+    /// </summary>
+    static (int idx, int len) FindRev(Line line, Label label) =>
+        label.Text.Any(c => c >= 'a' && c <= 'z') ? (-1, 0) : Find(line.Rev, label);
 
     /// <summary>WO-129: the line without its «after discount / after tax» phrases, for the exclusion lists.</summary>
     static string ForExclude(string both)
@@ -563,35 +648,40 @@ public static class ReceiptExtractor
     public static bool HasTotalLabel(string raw)
     {
         var line = new Line(raw);
-        return TotalLabels.Any(l => Find(line.Fwd, l).idx >= 0 || Find(line.Rev, l).idx >= 0);
+        return TotalLabels.Any(l => Find(line.Fwd, l).idx >= 0 || FindRev(line, l).idx >= 0);
     }
 
     static bool ContainsAny(string s, string[] words) => words.Any(w => s.Contains(w, StringComparison.Ordinal));
 
-    static (string? value, double conf, string? line) FindInvoice(List<Line> lines)
+    static (string? value, double conf, string? line) FindInvoice(List<Line> lines, bool fuzzy = false)
     {
+        // Fuzzy invoice labels have two words at least («رقم الفاتوره»): one word one letter off is too common («قاروره»).
+        (int idx, int len) Fwd(Line l, Label label) => !fuzzy ? Find(l.Fwd, label) : label.Text.Contains(' ') ? FuzzyFind(l.Fwd, label) : (-1, 0);
+        (int idx, int len) Rev(Line l, Label label) => fuzzy ? (-1, 0) : FindRev(l, label);
         foreach (var label in InvoiceLabels)
         {
             for (int li = 0; li < lines.Count; li++)
             {
                 var line = lines[li];
                 if (ContainsAny(line.Fwd, InvoiceExclude) || ContainsAny(line.Rev, InvoiceExclude)) continue;
+                if (label.Text == "الرقم" && line.Key != "الرقم" && LabelKey(TextNormalizer.Reverse(line.Raw)) != "الرقم") continue;
 
-                var (fi, fl) = Find(line.Fwd, label);
+                var (fi, fl) = Fwd(line, label);
                 if (fi >= 0)
                 {
                     // Logical order: the value follows the label; else anything on the line.
                     var v = FirstToken(line.Cased, fi + fl, line.Fwd.Length) ?? LastToken(line.Cased, 0, fi);
                     if (v != null) return (v, label.Weight, line.Raw);
-                    // WO-129: never the number of a phone, tax or cashier line below the label.
-                    if (li + 1 < lines.Count && !ContainsAny(lines[li + 1].Fwd, InvoiceExclude) && !ContainsAny(lines[li + 1].Rev, InvoiceExclude))
+                    // WO-129: never the number of a phone, tax or cashier line below the label. WO-134: nor of a line
+                    // with its own label («فاتورة مبيعات» above «الرقم: 26515»): the value line holds only the value.
+                    if (li + 1 < lines.Count && !HasLetters(lines[li + 1].Key) && !ContainsAny(lines[li + 1].Fwd, InvoiceExclude) && !ContainsAny(lines[li + 1].Rev, InvoiceExclude))
                     {
                         var next = FirstToken(lines[li + 1].Cased, 0, lines[li + 1].Cased.Length);
                         if (next != null) return (next, label.Weight * 0.8, line.Raw);
                     }
                     continue;
                 }
-                var (ri, rl) = Find(line.Rev, label);
+                var (ri, rl) = Rev(line, label);
                 if (ri >= 0)
                 {
                     // Visual order: the reversed label sits right of its value in the printed line.
@@ -599,7 +689,7 @@ public static class ReceiptExtractor
                     var v = LastToken(line.Cased, 0, start) ?? FirstToken(line.Cased, Math.Min(line.Fwd.Length, line.Fwd.Length - ri), line.Fwd.Length);
                     if (v != null) return (v, label.Weight * 0.95, line.Raw);
                     // WO-129: the value on the next line, as in logical order.
-                    if (li + 1 < lines.Count && !ContainsAny(lines[li + 1].Fwd, InvoiceExclude) && !ContainsAny(lines[li + 1].Rev, InvoiceExclude))
+                    if (li + 1 < lines.Count && !HasLetters(lines[li + 1].Key) && !ContainsAny(lines[li + 1].Fwd, InvoiceExclude) && !ContainsAny(lines[li + 1].Rev, InvoiceExclude))
                     {
                         var next = FirstToken(lines[li + 1].Cased, 0, lines[li + 1].Cased.Length);
                         if (next != null) return (next, label.Weight * 0.95 * 0.8, line.Raw);
@@ -656,7 +746,24 @@ public static class ReceiptExtractor
     /// no decimals). The best rank wins; two different amounts with the best rank give no total (a guess would be wrong
     /// half the time). Excluded: subtotal, discount, tax, paid, change, counts.
     /// </summary>
-    static (decimal? value, double conf, string? line, int idx) FindTotal(List<Line> lines, bool ocr)
+    static (decimal? value, double conf, string? line, int idx) FindTotal(List<Line> lines, bool ocr, bool fuzzy = true)
+    {
+        var cands = Candidates(lines, ocr, fuzzy: false);
+        // WO-134, OCR: labels one letter off («الاحمالى») only when no total label was found as printed.
+        if (cands.Count == 0 && ocr && fuzzy) cands = Candidates(lines, ocr, fuzzy: true);
+        if (cands.Count > 0)
+        {
+            double top = cands.Max(c => c.rank);
+            var tops = cands.Where(c => c.rank == top).ToList();
+            if (tops.Select(c => c.amount).Distinct().Count() > 1) return (null, 0, null, -1);
+            // The same amount on several lines: the best read, the lower line on a tie (the grand total is printed last).
+            var pick = tops.OrderByDescending(c => c.conf).ThenByDescending(c => c.idx).First();
+            return (pick.amount, Math.Round(pick.conf, 2), lines[pick.idx].Raw, pick.idx);
+        }
+        return Fallback(lines, ocr);
+    }
+
+    static List<(decimal amount, double rank, double conf, int idx)> Candidates(List<Line> lines, bool ocr, bool fuzzy)
     {
         var cands = new List<(decimal amount, double rank, double conf, int idx)>();
         for (int li = 0; li < lines.Count; li++)
@@ -671,7 +778,7 @@ public static class ReceiptExtractor
             double rank = 0;
             foreach (var label in TotalLabels)
             {
-                if (Find(line.Fwd, label).idx >= 0 || Find(line.Rev, label).idx >= 0) { rank = label.Weight; break; }
+                if (fuzzy ? FuzzyFind(line.Fwd, label).idx >= 0 : Find(line.Fwd, label).idx >= 0 || FindRev(line, label).idx >= 0) { rank = label.Weight; break; }
             }
             if (rank == 0) continue;
             if (inclusive || ContainsAny(both, AfterWords)) rank = Math.Min(1.0, rank + 0.05);
@@ -688,15 +795,11 @@ public static class ReceiptExtractor
             double conf = ContainsAny(both, CurrencyWords) ? Math.Min(1.0, rank + 0.05) : rank;
             cands.Add((amount.Value, Math.Round(rank, 3), conf, li));
         }
-        if (cands.Count > 0)
-        {
-            double top = cands.Max(c => c.rank);
-            var tops = cands.Where(c => c.rank == top).ToList();
-            if (tops.Select(c => c.amount).Distinct().Count() > 1) return (null, 0, null, -1);
-            // The same amount on several lines: the best read, the lower line on a tie (the grand total is printed last).
-            var pick = tops.OrderByDescending(c => c.conf).ThenByDescending(c => c.idx).First();
-            return (pick.amount, Math.Round(pick.conf, 2), lines[pick.idx].Raw, pick.idx);
-        }
+        return cands;
+    }
+
+    static (decimal? value, double conf, string? line, int idx) Fallback(List<Line> lines, bool ocr)
+    {
 
         // Fallback (below MinConfidence): the largest amount on a line that names the currency, never an excluded line.
         decimal? best = null;
@@ -782,7 +885,7 @@ public static class ReceiptExtractor
             if (AmbiguousSeparatorRx.IsMatch(line.Fwd)) return 0;
             var nums = Numbers(PercentRx.Replace(line.Fwd, " "));
             bool hasDec = nums.Any(n => n.dec);
-            bool totalLike = TotalLabels.Any(l => Find(line.Fwd, l).idx >= 0 || Find(line.Rev, l).idx >= 0);
+            bool totalLike = TotalLabels.Any(l => Find(line.Fwd, l).idx >= 0 || FindRev(line, l).idx >= 0);
             bool discountOrTax = ContainsAny(excl, DiscountWords) || ContainsAny(excl, TaxWords);
             // Another total (المجموع above الصافي, a total incl. tax) or a subtotal: neither an item nor a charge.
             if (ContainsAny(excl, SubtotalWords) || (totalLike && (ContainsAny(both, InclusiveWords) || !discountOrTax))) continue;
@@ -875,6 +978,211 @@ public static class ReceiptExtractor
     public static bool HasKitchenMarker(IReadOnlyList<string> rawLines) =>
         rawLines.Select(l => new Line(l)).Any(l => KitchenMarkers.Any(k => Find(l.Fwd, k).idx >= 0 || Find(l.Rev, k).idx >= 0));
 
+    /// <summary>WO-133: the kinds of documents that are never a sale (NonSaleKind).</summary>
+    public const string Refund = "refund", Report = "report", PreBill = "prebill";
+
+    // WO-133 (normalized forms). A refund word counts on a short line without a negation or a policy word, so a sale's
+    // footer («No refunds», «Return policy», «الإرجاع خلال 14 يوم») never makes it a refund.
+    static readonly Label[] RefundMarkers =
+    {
+        new("refund", 1, false), new("return", 1, false), new("credit note", 1, false), new("مرتجع", 1, true),
+        new("مردود", 1, true), new("استرجاع", 1, true), new("ارجاع", 1, true), new("اشعار دائن", 1, false), new("مسترد", 1, true),
+        new("مرتجعات", 1, true), new("مردودات", 1, true),
+    };
+    /// <summary>Whole words, matched on the line as read and reversed separately.</summary>
+    static readonly string[] RefundNegations = { "policy", "within", "exchange", "سياسه", "خلال", "يمكن", "استبدال", "غير" };
+    /// <summary>Negating phrases (a bare «no» would negate «Refund No: 90413»).</summary>
+    static readonly Label[] RefundNegationPhrases =
+    {
+        new("no refund", 1, false), new("no refunds", 1, false), new("no return", 1, false), new("no returns", 1, false),
+        new("not refundable", 1, false), new("non refundable", 1, false), new("non-refundable", 1, false), new("no exchange", 1, false),
+        new("no exchanges", 1, false), new("not returnable", 1, false), new("non returnable", 1, false),
+        new("لا يسترد", 1, false), new("لا تسترد", 1, false), new("لا يرد", 1, false), new("لا ترد", 1, false), new("لا يمكن", 1, false),
+        new("لا تستبدل", 1, false), new("لا يستبدل", 1, false),
+    };
+
+    static readonly Label[] ReportMarkers =
+    {
+        new("z report", 1, false), new("x report", 1, false), new("z-report", 1, false), new("x-report", 1, false),
+        new("z reading", 1, false), new("x reading", 1, false), new("end of day", 1, false), new("day end", 1, false),
+        new("end of shift", 1, false), new("shift close", 1, false), new("close shift", 1, false), new("shift report", 1, false),
+        new("shift end", 1, false), new("closing report", 1, false), new("last invoice", 1, false), new("first invoice", 1, false),
+        new("تقرير", 1, true), new("اغلاق", 1, true), new("نهايه اليوم", 1, false), new("نهايه الورديه", 1, false),
+        new("من فاتوره رقم", 1, false), new("الى فاتوره رقم", 1, false), new("اول فاتوره", 1, false), new("اخر فاتوره", 1, false),
+    };
+
+    static readonly Label[] PreBillMarkers =
+    {
+        new("فاتوره مبدئيه", 1, false), new("مبدئيه", 1, true), new("غير مدفوعه", 1, false), new("pre-bill", 1, false),
+        new("pre bill", 1, false), new("proforma", 1, false), new("pro forma", 1, false), new("pro-forma", 1, false),
+        new("unpaid", 1, false), new("not paid", 1, false),
+    };
+
+    /// <summary>WO-133: a «CHECK» / «Guest Check» title is a pre-bill only when no payment line follows.</summary>
+    static readonly string[] PaymentWords = { "cash", "card", "visa", "paid", "tendered", "change", "نقدا", "مدفوع", "فيزا", "الباقي", "بطاقه", "مستلم", "كاش", "نقدي", "دفع" };
+
+    /// <summary>
+    /// WO-133: a document that is never a sale: a refund or return (Refund), a Z/X/shift/day-end report (Report), or a
+    /// pre-bill printed before payment (PreBill). Null for anything else. Read both ways round (visual-order code pages).
+    /// </summary>
+    /// <param name="e">The receipt's extraction: its total line places the header when no total label is printed (a learned «المبلغ»).</param>
+    public static string? NonSaleKind(IReadOnlyList<string> rawLines, ExtractResult? e = null)
+    {
+        var lines = rawLines.Select(l => new Line(l)).ToList();
+        bool Has(Line l, Label[] markers) => markers.Any(k => Find(l.Fwd, k).idx >= 0 || Find(l.Rev, k).idx >= 0);
+        // A refund word counts only in the header: a line without a decimal amount above the last total line («Cash Return
+        // 7.250», «شاي مرتجع 1.000» and a footer «please return again» are a sale's lines).
+        int lastTotal = -1;
+        for (int i = 0; i < lines.Count; i++)
+            if (TotalLabels.Any(k => Find(lines[i].Fwd, k).idx >= 0 || FindRev(lines[i], k).idx >= 0)) lastTotal = i;
+        if (lastTotal < 0 && e?.TotalLine != null) lastTotal = rawLines.ToList().LastIndexOf(e.TotalLine);
+        static bool Negated(string s) =>
+            WordRx.Matches(s).Cast<Match>().Any(m => RefundNegations.Contains(m.Value)) || RefundNegationPhrases.Any(k => Find(s, k).idx >= 0);
+        for (int i = 0; i < lastTotal; i++)
+        {
+            var l = lines[i];
+            if (!Has(l, RefundMarkers) || Numbers(l.Fwd).Any(n => n.dec)) continue;
+            int words = l.Fwd.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Count(w => w.Any(char.IsLetter));
+            if (words <= 6 && !Negated(l.Fwd) && !Negated(l.Rev)) return Refund;
+        }
+        if (lines.Any(l => Has(l, ReportMarkers))) return Report;
+        if (lines.Any(l => Has(l, PreBillMarkers))) return PreBill;
+        bool checkTitle = lines.Any(l => new string(l.Fwd.Where(char.IsLetter).ToArray()) is "check" or "guestcheck");
+        if (checkTitle && !lines.Any(l => ContainsAny(l.Fwd + " | " + l.Rev, PaymentWords))) return PreBill;
+        return null;
+    }
+
+    /// <summary>
+    /// WO-133: the total is printed negative on its line or the next («-3.000», «3.000-», «- 3.000», «(3.000)»). A run of
+    /// leader dashes before or after the amount is not a minus sign.
+    /// </summary>
+    static bool NegativeTotal(List<Line> lines, int idx, decimal total)
+    {
+        if (idx < 0) return false;
+        for (int li = idx; li <= Math.Min(idx + 1, lines.Count - 1); li++)
+        {
+            string s = lines[li].Fwd.Replace('−', '-').Replace('–', '-');
+            foreach (Match m in NumberRx.Matches(s))
+            {
+                var (val, _) = ParseAmount(m.Value);
+                if (val == null || Math.Round(val.Value, 3) != Math.Round(total, 3)) continue;
+                int a = m.Index, e = a + m.Length;
+                char At(int i) => i >= 0 && i < s.Length ? s[i] : ' ';
+                bool lead = (At(a - 1) == '-' && At(a - 2) != '-' && !char.IsDigit(At(a - 2)))
+                    || (At(a - 1) == ' ' && At(a - 2) == '-' && At(a - 3) != '-' && !char.IsLetterOrDigit(At(a - 3)));
+                bool trail = At(e) == '-' && At(e + 1) != '-' && !char.IsDigit(At(e + 1));
+                bool paren = s.Substring(0, a).TrimEnd().EndsWith("(", StringComparison.Ordinal) && s.Substring(e).TrimStart().StartsWith(")", StringComparison.Ordinal);
+                if (lead || trail || paren) return true;
+            }
+        }
+        return false;
+    }
+
+    static readonly Regex DateTokenRx = new(@"(?<![\d.,/])(\d{1,4})[/.](\d{1,2})[/.](\d{1,4})(?![\d/])", RegexOptions.Compiled);
+    static readonly Regex TimeTokenRx = new(@"(?<![\d:.])(\d{1,2}):(\d{2})(?!\d)", RegexOptions.Compiled);
+    static readonly Regex WordRx = new(@"\p{L}+", RegexOptions.Compiled);
+    static readonly Regex DottedTimeRx = new(@"^(?:[01]\d|2[0-3])[.:][0-5]\d$", RegexOptions.Compiled);
+    static readonly Regex LeadingZeroAmountRx = new(@"(?<![\d.,])0\d+[.,]\d+", RegexOptions.Compiled);
+
+    /// <summary>
+    /// WO-133: the POS reversed whole lines, digits included («057.21» for 12.750): a date with an impossible year
+    /// («6202/21/11»), an impossible time («50:81»), or amounts with a leading zero («007.0», «052.1»). Text receipts
+    /// only (an OCR read never reverses digits). Then no total is read: the reversal cannot be undone reliably.
+    /// </summary>
+    static bool DigitsReversed(List<Line> lines)
+    {
+        int zeros = 0;
+        foreach (var l in lines)
+        {
+            foreach (Match m in DateTokenRx.Matches(l.Fwd))
+                foreach (var g in new[] { m.Groups[1].Value, m.Groups[3].Value })
+                {
+                    if (g.Length != 4) continue;
+                    int y = int.Parse(g, CultureInfo.InvariantCulture);
+                    if (!(y >= 1900 && y <= 2099) && !(y >= 1300 && y <= 1500)) return true; // Gregorian or Hijri («1448/06/10 هـ»)
+                }
+            foreach (Match m in TimeTokenRx.Matches(l.Fwd))
+                if (int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) > 23 || int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture) > 59) return true;
+            // Dates and dotted times («05.12.2026 09.30») are not amounts.
+            string rest = DateTokenRx.Replace(l.Fwd, " ");
+            zeros += LeadingZeroAmountRx.Matches(rest).Cast<Match>().Count(m => !DottedTimeRx.IsMatch(m.Value));
+        }
+        return zeros >= 2;
+    }
+
+    static readonly string[] ChargeWords = { "service", "خدمه", "delivery", "توصيل", "رسوم", "fee", "charge" };
+
+    /// <summary>
+    /// WO-133, OCR: the nearest subtotal line above the total, with the discount, tax and charge lines between them.
+    /// -1 when every line between them is one of those and no sum of them (subtotal - discounts + taxes and charges,
+    /// or with only one side) gives the total: a digit was misread («1,725.68» for 1,725.00). 0 otherwise.
+    /// </summary>
+    static int Reconcile(List<Line> lines, int totalIdx, decimal total)
+    {
+        int s = -1;
+        decimal sub = 0;
+        for (int i = totalIdx - 1; i >= 0; i--)
+        {
+            if (!ContainsAny(ForExclude(lines[i].Fwd + " | " + lines[i].Rev), SubtotalWords)) continue;
+            var nums = Numbers(PercentRx.Replace(lines[i].Fwd, " ")).Where(n => n.dec).ToList();
+            if (nums.Count == 0) return 0;
+            s = i;
+            sub = nums.Max(n => n.value);
+            break;
+        }
+        if (s < 0 || Math.Abs(sub - total) <= SumTolerance) return 0;
+        decimal minus = 0, plus = 0;
+        for (int i = s + 1; i < totalIdx; i++)
+        {
+            string both = lines[i].Fwd + " | " + lines[i].Rev;
+            var nums = Numbers(PercentRx.Replace(lines[i].Fwd, " ")).Where(n => n.dec).ToList();
+            if (nums.Count == 0) continue;
+            decimal v = nums.Max(n => n.value);
+            if (ContainsAny(ForExclude(both), DiscountWords)) minus += v;
+            else if (ContainsAny(both, TaxWords) || ContainsAny(both, ChargeWords)) { if (!ContainsAny(both, InclusiveWords)) plus += v; }
+            else return 0;
+        }
+        foreach (var c in new[] { sub - minus + plus, sub + plus, sub - minus })
+            if (Math.Abs(c - total) <= SumTolerance) return 0;
+        return -1;
+    }
+
+    static readonly string[] CashWords = { "cash", "نقدا", "نقدي" }, ChangeWords = { "change", "الباقي", "باقي", "متبقي" },
+        CardWords = { "card", "visa", "tendered", "فيزا", "بطاقه", "مدفوع", "paid" };
+
+    /// <summary>WO-133, OCR: an amount on another line with the total's digit count that differs from it in one digit.</summary>
+    static bool OneDigitOff(List<Line> lines, int totalIdx, decimal total)
+    {
+        string t = Math.Round(total, 3).ToString("0.000", CultureInfo.InvariantCulture).Replace(".", "");
+        for (int i = 0; i < lines.Count; i++)
+        {
+            if (i == totalIdx) continue;
+            foreach (var (v, dec) in Numbers(PercentRx.Replace(lines[i].Fwd, " ")))
+            {
+                if (!dec) continue;
+                string o = Math.Round(v, 3).ToString("0.000", CultureInfo.InvariantCulture).Replace(".", "");
+                if (o.Length == t.Length && o.Zip(t, (x, y) => x != y).Count(d => d) == 1) return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>WO-133: a card / paid line with the total's amount, or a cash line minus the change line equal to it.</summary>
+    static bool PaidAmount(List<Line> lines, decimal total)
+    {
+        decimal? Amount(Line l) { var n = Numbers(PercentRx.Replace(l.Fwd, " ")).Where(x => x.dec).ToList(); return n.Count == 0 ? null : n.Max(x => x.value); }
+        var cash = new List<decimal>(); var change = new List<decimal>();
+        foreach (var l in lines)
+        {
+            string both = l.Fwd + " | " + l.Rev;
+            if (Amount(l) is not decimal v) continue;
+            if (ContainsAny(both, ChangeWords)) change.Add(v);
+            else if (ContainsAny(both, CashWords)) cash.Add(v);
+            else if (ContainsAny(both, CardWords) && Math.Abs(v - total) <= SumTolerance) return true;
+        }
+        return cash.Any(c => change.Any(r => Math.Abs(c - r - total) <= SumTolerance));
+    }
+
     /// <summary>
     /// WO-89: a print that is not a receipt (a kitchen or order ticket on the same printer), forwarded and nothing
     /// else: no QR, no report, not a failure. Only without a confidently read total, and only with a kitchen marker
@@ -884,6 +1192,8 @@ public static class ReceiptExtractor
     public static bool IsNonReceipt(IReadOnlyList<string> lines, ExtractResult? e)
     {
         if (e == null) return true;
+        // WO-133: a refund, a Z/X report or a pre-bill is never a sale, whatever its labels and amounts.
+        if (NonSaleKind(lines, e) != null) return true;
         if (e.Total != null && e.TotalConfidence >= DeskAgent.MinConfidence) return false;
         if (HasKitchenMarker(lines)) return true;
         if (e.InvoiceNo != null && e.InvoiceConfidence >= DeskAgent.MinConfidence) return false;

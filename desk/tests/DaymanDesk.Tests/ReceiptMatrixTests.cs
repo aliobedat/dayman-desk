@@ -139,6 +139,7 @@ public static class ReceiptMatrixTests
             }
             public Task<string?> ReadLineAsync(MonoBitmap crop, string allowedChars) => Task.FromResult<string?>(null);
             public string? LanguageTag { get; set; }
+            public string? Failure { get; set; }
         }
 
         public Rig()

@@ -35,6 +35,8 @@ static const wchar_t kDownloadFailed[] = L"تعذّر تنزيل ملفات تج
 static const wchar_t kNotTrusted[] = L"الملف الذي نزل من الإنترنت ليس من Microsoft، فلم يُشغَّل. شغّل ملف التثبيت مرة أخرى.";
 static const wchar_t kNetFailed[] = L"تعذّر تجهيز الجهاز (رمز %lu). أعد تشغيل الجهاز، ثم شغّل ملف التثبيت مرة أخرى.";
 static const wchar_t kRestart[] = L"لازم نعيد تشغيل الجهاز. اضغط موافق\n\nبعد التشغيل يكمل التثبيت وحده.";
+// WO-135: .NET 4.8 needs about 2.5 GB on the system drive; a full disk otherwise fails late with a bare code.
+static const wchar_t kNoSpace[] = L"المساحة الفارغة على القرص C غير كافية (أقل من 3 GB). احذف ملفات ثم شغّل ملف التثبيت مرة أخرى.";
 static const wchar_t kCopyFailed[] = L"تعذّر نسخ البرنامج. إن كان دايماً ديسك يعمل فاختر «خروج (إرجاع الطابعة)» من الأيقونة بجانب الساعة، ثم شغّل ملف التثبيت مرة أخرى.";
 
 // Microsoft's offline installer for .NET Framework 4.8 (Windows 7 SP1 to 11), as linked from dotnet.microsoft.com.
@@ -343,6 +345,22 @@ static int InstallNet48()
     InstallDir(dir, MAX_PATH);
     bool made = CreateDirectoryW(dir, nullptr) != FALSE;
     swprintf_s(path, L"%s\\ndp48-x86-x64-allos-enu.exe", dir);
+    // WO-135: checked before the download (the folder exists now; it is on the system drive).
+    ULARGE_INTEGER freeBytes;
+    if (GetDiskFreeSpaceExW(dir, &freeBytes, nullptr, nullptr))
+    {
+        Out("  free space: %llu MB", freeBytes.QuadPart >> 20);
+        if (freeBytes.QuadPart < 3ULL * 1024 * 1024 * 1024)
+        {
+            if (g_check) Out("  less than 3 GB free -> would stop");
+            else
+            {
+                if (made) RemoveDirectoryW(dir);
+                Msg(kNoSpace, MB_ICONWARNING);
+                return 8;
+            }
+        }
+    }
     ULONGLONG got;
     bool ok = Download(path, true, &got);
     Out("  https: %s, %llu bytes", ok ? "ok" : "FAILED", got);

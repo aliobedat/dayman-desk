@@ -57,6 +57,10 @@ sealed class MainForm : Form
     // WO-101: the owner-confirm and update banners are callouts under the header.
     readonly Callout _confirmBanner = new(CardWidth) { Dock = DockStyle.Top, Visible = false, Margin = Padding.Empty };
     readonly Callout _updateBanner = new(CardWidth) { Dock = DockStyle.Top, Visible = false, Margin = Padding.Empty };
+    // WO-135: no job reached the program within 3 minutes of «تشغيل» (the POS prints elsewhere).
+    readonly Callout _noJobBanner = new(CardWidth) { Dock = DockStyle.Top, Visible = false, Margin = Padding.Empty };
+    readonly System.Windows.Forms.Timer _noJobTimer = new() { Interval = 3 * 60 * 1000 };
+    DateTimeOffset? _startedAt;
     readonly Pill _pill = new();
     Action? _fit; // receipts columns to the list width
 
@@ -183,6 +187,16 @@ sealed class MainForm : Form
             WindowState = FormWindowState.Minimized;
             ShowInTaskbar = false;
         }
+        // WO-135: a small screen (1024x600, 1366x768 at 125%) shows the whole window, buttons included.
+        Load += (_, _) =>
+        {
+            var wa = Screen.FromControl(this).WorkingArea;
+            if (Width <= wa.Width && Height <= wa.Height) return;
+            MinimumSize = new Size(Math.Min(MinimumSize.Width, wa.Width), Math.Min(MinimumSize.Height, wa.Height));
+            Size = new Size(Math.Min(Width, wa.Width), Math.Min(Height, wa.Height));
+            Location = new Point(wa.Left + (wa.Width - Width) / 2, wa.Top + (wa.Height - Height) / 2);
+        };
+        _noJobTimer.Tick += (_, _) => { _noJobTimer.Stop(); RefreshState(); };
         Shown += (_, _) => { if (startHidden) Hide(); LoadPrinters(); LoadNetwork(); RefreshState(); };
         RefreshState();
         Ui.LatinDigits(this);
@@ -262,7 +276,13 @@ sealed class MainForm : Form
         download.Click += (_, _) => { if (_rt.Cfg.Current.UpdateUrl is { } u) Ui.OpenUrl(u); };
         _updateBanner.SetAction(download);
 
+        _noJobBanner.Set(Glyph.Alert, Ui.Warning, Ui.WarningBg, "لم تصل أي فاتورة إلى دايماً ديسك.",
+            "إن طُبعت فاتورة الآن ولم تظهر هنا فبرنامج الكاشير يطبع على طابعة أخرى أو مباشرة على الطابعة.");
+
         var gap = new Panel { Dock = DockStyle.Top, Height = 8, BackColor = Ui.Canvas };
+        var gap2 = new Panel { Dock = DockStyle.Top, Height = 8, BackColor = Ui.Canvas };
+        host.Controls.Add(_noJobBanner);
+        host.Controls.Add(gap2);
         host.Controls.Add(_updateBanner);
         host.Controls.Add(gap);
         host.Controls.Add(_confirmBanner);
@@ -271,12 +291,15 @@ sealed class MainForm : Form
             int w = Math.Max(300, ClientSize.Width - host.Padding.Horizontal);
             _confirmBanner.Fit(w);
             _updateBanner.Fit(w);
+            _noJobBanner.Fit(w);
             gap.Visible = _confirmBanner.Visible && _updateBanner.Visible;
-            host.Padding = new Padding(20, _confirmBanner.Visible || _updateBanner.Visible ? 12 : 0, 20, 0);
+            gap2.Visible = _noJobBanner.Visible && (_confirmBanner.Visible || _updateBanner.Visible);
+            host.Padding = new Padding(20, _confirmBanner.Visible || _updateBanner.Visible || _noJobBanner.Visible ? 12 : 0, 20, 0);
         }
         Resize += (_, _) => Fit();
         _confirmBanner.VisibleChanged += (_, _) => Fit();
         _updateBanner.VisibleChanged += (_, _) => Fit();
+        _noJobBanner.VisibleChanged += (_, _) => Fit();
         Fit();
         return host;
     }
@@ -345,8 +368,13 @@ sealed class MainForm : Form
                 Msg($"«{p.Name}» لا تصلح طابعةَ فواتير ({p.Note}). اختر طابعة الفواتير الحقيقية.", MessageBoxIcon.Warning);
             }
         };
-        _start.Click += (_, _) => RunBusy(() => _rt.Install(CheckedPrinters()), InstallFailed,
-            "تم التشغيل. كل فاتورة تمر الآن عبر دايماً ديسك وتُطبع كالمعتاد.", needsPrinter: true);
+        _start.Click += (_, _) =>
+        {
+            var printers = CheckedPrinters();
+            RunBusy(() => { _rt.Install(printers); _startedAt = DateTimeOffset.UtcNow; }, InstallFailed,
+                "تم التشغيل. كل فاتورة تمر الآن عبر دايماً ديسك وتُطبع كالمعتاد.", needsPrinter: true,
+                after: () => { _noJobTimer.Stop(); if (_startedAt != null) _noJobTimer.Start(); });
+        };
         _stop.Click += (_, _) => StopAndRestore();
         stack.Controls.Add(new Card("طابعات الفواتير", CardWidth, Glyph.Printer).Add(
             _printerRows,
@@ -580,14 +608,19 @@ sealed class MainForm : Form
             _printersLoading.Visible = false;
             _printers.Items.Clear();
             var chosen = _rt.Cfg.Current.Printers.Select(r => r.PrinterName).ToHashSet();
-            foreach (var p in t.Result.Where(p => !p.Name.StartsWith("Dayman Raw (", StringComparison.Ordinal)))
-            {
-                // The original port, not DAYMAN_9100, for a printer that is already intercepted.
-                var port = DeskConfig.IsDaymanPort(p.PortName)
+            // The original port, not DAYMAN_9100, for a printer that is already intercepted.
+            var rows = t.Result.Where(p => !p.Name.StartsWith("Dayman Raw (", StringComparison.Ordinal))
+                .Select(p => (p, port: DeskConfig.IsDaymanPort(p.PortName)
                     ? _rt.Cfg.Current.Printers.FirstOrDefault(r => r.PrinterName == p.Name)?.OriginalPort ?? p.PortName
-                    : p.PortName;
+                    : p.PortName)).ToList();
+            // WO-135: two queues on one port (a copy of the driver): the cashier may print on either.
+            var shared = new HashSet<string>(rows.Where(x => x.p.Unsupported == null && x.port.Length > 0)
+                .GroupBy(x => x.port, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).Select(g => g.Key), StringComparer.OrdinalIgnoreCase);
+            foreach (var (p, port) in rows)
+            {
                 // WO-91: PDF/XPS, OneNote, fax and shared printers are listed with why, and cannot be ticked.
-                string? note = p.Unsupported is { } why ? "لا تصلح: " + why : p.FilePort ? "منفذ ملف: للتجربة فقط" : null;
+                string? note = p.Unsupported is { } why ? "لا تصلح: " + why : p.FilePort ? "منفذ ملف: للتجربة فقط"
+                    : shared.Contains(port) ? "على المنفذ نفسه: اخترها أيضاً إن كان الكاشير يطبع عليها" : null;
                 _printers.Items.Add(new PrinterItem(p.Name, port, note, p.Unsupported != null), chosen.Contains(p.Name) && p.Unsupported == null);
             }
             if (_printers.Items.Count == 0) Msg("لم يُعثر على أي طابعة. تأكد أن طابعة الفواتير معرّفة في Windows ثم اضغط «تحديث القائمة».", MessageBoxIcon.Warning);
@@ -617,7 +650,7 @@ sealed class MainForm : Form
         string host = _netPrinter.Text.Trim();
         string ips = string.Join("، ", PassThroughServer.LocalIPv4());
         RunBusy(() => _rt.SetNetworkMode(on, host, port, DeskConfig.ListenPort), "بقي وضع الشبكة كما كان قبل الحفظ.",
-            on ? $"تم تفعيل وضع الشبكة. اكتب في جهاز الكاشير عنوان الطابعة {ips} والمنفذ {port}، ثم اطبع فاتورة للتجربة."
+            on ? $"تم تفعيل وضع الشبكة. اكتب في جهاز الكاشير عنوان الطابعة {ips} والمنفذ {port}، ثم اطبع فاتورة للتجربة.\n\nلا تطفئ هذا الجهاز أثناء الدوام: جهاز الكاشير يطبع عبره."
                : "أُوقف وضع الشبكة. أعد في جهاز الكاشير عنوان الطابعة الحقيقي.",
             after: LoadNetwork);
     }
@@ -652,7 +685,7 @@ sealed class MainForm : Form
 
         SetPill(on, c.Paired, !string.IsNullOrEmpty(c.LastProblem));
         if (!c.Paired) _connPill.Set("غير مربوط", Ui.Warning, Ui.WarningBg);
-        else if (c.LastProblem == Problems.Offline) _connPill.Set("غير متصل بالخادم", Ui.Danger, Ui.DangerBg);
+        else if (c.LastProblem is Problems.Offline or Problems.ClockWrong) _connPill.Set("غير متصل بالخادم", Ui.Danger, Ui.DangerBg);
         else _connPill.Set("متصل بالخادم", Ui.Success, Ui.SuccessBg);
         _subline.Text = c.Paired ? c.ShopName ?? "" : "غير مربوط";
         _info["المحل"].Text = c.Paired ? c.ShopName ?? "-" : "غير مربوط";
@@ -748,6 +781,8 @@ sealed class MainForm : Form
 
         _confirmBanner.Visible = c.Paired && !c.FieldsConfirmed && (_rt.Agent.PendingConfirmation != null || PreviewConfirm);
         _updateBanner.Visible = c.UpdateVersion != null && c.UpdateUrl != null;
+        _noJobBanner.Visible = printersOn && _startedAt is { } started && DateTimeOffset.UtcNow - started >= TimeSpan.FromMinutes(3)
+            && !(_rt.Server.LastJobAt >= started);
         _updateBanner.Set(Glyph.Update, Ui.Success, Ui.SuccessBg, Ui.Latin($"يوجد تحديث: الإصدار {c.UpdateVersion}"),
             "يحدّث البرنامج نفسه تلقائياً حين لا تُطبع فواتير. إن لم يتم، نزّله وأغلق البرنامج من الأيقونة بجانب الساعة وشغّل الملف الجديد.");
         _trayUpdate.Visible = _updateBanner.Visible;

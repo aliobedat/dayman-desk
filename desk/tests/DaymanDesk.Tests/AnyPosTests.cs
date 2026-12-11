@@ -80,6 +80,7 @@ public static class AnyPosTests
         }
         public Task<string?> ReadLineAsync(MonoBitmap crop, string allowedChars) => Task.FromResult(ReadLine(crop, allowedChars));
         public string? LanguageTag { get; set; }
+        public string? Failure { get; set; }
     }
 
     /// <summary>A shell with three Windows printers: USB, a Standard TCP/IP (RAW) network printer, and COM.</summary>
@@ -1629,5 +1630,206 @@ public static class AnyPosTests
         Assert.True(rig.Calls("/receipt").Single().Contains("K7Q2M9XP0A"), "binding sent with the printed code");
         Assert.True(rec.Status.Contains("المبلغ خارج الحد"), rec.Status);
         Assert.Equal(0, rig.Cfg.Current.VoidCodes.Count, "the server voids it on its refusal");
+    }
+
+    // ---------- WO-135: installation and first-day failures ----------
+
+    static (MultiShell sh, ConfigStore store, PrinterSetup setup) Installed(params string[] printers) => InstalledAt(Path.Combine(Tmp.Dir(), "config.json"), printers);
+
+    static (MultiShell sh, ConfigStore store, PrinterSetup setup) InstalledAt(string path, params string[] printers)
+    {
+        var sh = new MultiShell();
+        var store = new ConfigStore(path);
+        var setup = new PrinterSetup(sh, null);
+        setup.Install(store, printers, _ => true);
+        return (sh, store, setup);
+    }
+
+    /// <summary>The printer was renamed while on its DAYMAN port: its old name answers «missing».</summary>
+    static void Rename(MultiShell sh, string from, string to)
+    {
+        sh.Ports[to] = sh.Ports[from];
+        sh.Ports.Remove(from);
+        sh.Override = s => s == PrinterSetup.GetPortScript(from) ? new ShellResult(1, "", "printer not found")
+            : s == PrinterSetup.MissingScript(from) ? new ShellResult(0, "missing", "") : null;
+    }
+
+    public static void TestRenamedPrinterIsRestoredByPort()
+    {
+        var (sh, store, setup) = Installed("POS-80");
+        Rename(sh, "POS-80", "POS-80 (Copy 1)");
+        setup.SkippedMissing = false;
+        Assert.True(setup.Restore(store.Current), "restored by its port");
+        Assert.Equal("USB001", sh.Ports["POS-80 (Copy 1)"], "back on its original port");
+        Assert.Equal("POS-80 (Copy 1)", store.Current.Printers[0].PrinterName, "the route takes the new name");
+        Assert.True(!setup.SkippedMissing, "not a deleted printer");
+
+        // The watchdog (nothing listening) and «إيقاف» find it the same way.
+        var (sh2, store2, setup2) = Installed("POS-80");
+        Rename(sh2, "POS-80", "Receipt");
+        Assert.True(Watchdog.Run(store2.Current, setup2, _ => false, new RollingLog(Tmp.Dir())), "watchdog restored it");
+        Assert.Equal("USB001", sh2.Ports["Receipt"], "watchdog: original port");
+        var path3 = Path.Combine(Tmp.Dir(), "config.json");
+        var (sh3, store3, setup3) = InstalledAt(path3, "POS-80");
+        Rename(sh3, "POS-80", "Receipt");
+        setup3.Uninstall(store3);
+        Assert.Equal("USB001", sh3.Ports["Receipt"], "uninstall: original port");
+        Assert.True(!store3.Current.Active, "uninstalled");
+        Assert.Equal("Receipt", new ConfigStore(path3).Current.Printers[0].PrinterName, "the new name saved");
+    }
+
+    public static void TestDeletedPrinterWithNothingOnItsPortIsStillSkipped()
+    {
+        var (sh, store, setup) = Installed("POS-80");
+        sh.Ports.Remove("POS-80");
+        sh.Override = s => s == PrinterSetup.GetPortScript("POS-80") ? new ShellResult(1, "", "printer not found")
+            : s == PrinterSetup.MissingScript("POS-80") ? new ShellResult(0, "missing", "") : null;
+        setup.SkippedMissing = false;
+        Assert.True(!setup.Restore(store.Current), "nothing to restore");
+        Assert.True(setup.SkippedMissing, "said so (the watchdog keeps watching)");
+        Assert.Equal("POS-80", store.Current.Printers[0].PrinterName, "name kept");
+    }
+
+    public static void TestWatchdogTaskRestoresWithoutTheExe()
+    {
+        const string exe = @"C:\Program Files\DaymanDesk\DaymanDesk.exe";
+        var xml = ScheduledTasks.WatchdogXml(exe, new DateTime(2026, 12, 11, 9, 0, 0));
+        int orphan = xml.IndexOf("<Command>cmd.exe</Command>", StringComparison.Ordinal);
+        int watchdog = xml.IndexOf("<Arguments>--watchdog</Arguments>", StringComparison.Ordinal);
+        Assert.True(orphan > 0 && watchdog > orphan, "the cmd action runs first, then the exe");
+        var args = ScheduledTasks.OrphanRestoreArgs(exe);
+        Assert.True(args.StartsWith("/c if not exist \"" + exe + "\" powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ", StringComparison.Ordinal), args);
+        Assert.True(xml.Contains("<Arguments>/c if not exist &quot;" + exe + "&quot; powershell.exe"), "escaped in the XML");
+        var script = Encoding.Unicode.GetString(Convert.FromBase64String(args.Substring(args.LastIndexOf(' ') + 1)));
+        Assert.Equal(ScheduledTasks.OrphanRestoreScript, script, "encoded script");
+        foreach (var part in new[] { "Get-WmiObject Win32_Printer", "$p.PortName -like 'DAYMAN_*'", "'Dayman Raw (' + $p.Name + ')'", "StartsWith($n, [StringComparison]::Ordinal)",
+                     "$p.PortName = $raw[0].PortName; [void]$p.Put()" })
+            Assert.True(script.Contains(part), "script: " + part);
+        // Both raw queue names (1.0 and now) start with what the script looks for.
+        Assert.True(DeskConfig.RawQueueFor("POS-80").StartsWith("Dayman Raw (POS-80)", StringComparison.Ordinal), "raw queue name");
+        Assert.True(ScheduledTasks.WatchdogScript(exe).Contains("powershell.exe -NoProfile"), "in the created task");
+        Assert.True(!ScheduledTasks.TrayXml(exe, @"PC\ali").Contains("cmd.exe"), "the tray task runs only the exe");
+    }
+
+    public static void TestPortDriftBecomesTheOriginalPort()
+    {
+        var (sh, store, setup) = Installed("POS-80", "Bar");
+        var c = store.Current;
+        sh.Ports["POS-80"] = "USB002"; // re-plugged: Windows moved the queue
+        sh.Ports["Bar"] = "IP_192.168.1.51"; // the printer got a new address
+        var changes = new List<string>();
+        Assert.True(setup.Assign(c, _ => true, (r, ch) => changes.Add(r.PrinterName + ": " + ch)), "assigned");
+        Assert.Equal("DAYMAN_9100", sh.Ports["POS-80"], "back on its dayman port");
+        Assert.Equal("USB002", c.Printers.Single(r => r.PrinterName == "POS-80").OriginalPort, "new original port");
+        Assert.Equal("USB002", sh.Ports[DeskConfig.RawQueueFor("POS-80")], "raw queue moved to it");
+        var bar = c.Printers.Single(r => r.PrinterName == "Bar");
+        Assert.Equal("IP_192.168.1.51", bar.OriginalPort, "bar's new port");
+        Assert.Equal<string?>(null, bar.DirectHost, "the old direct address is dropped: forward via the raw queue");
+        Assert.True(changes.SequenceEqual(new[] { "POS-80: USB001 -> USB002", "Bar: IP_192.168.1.50 -> IP_192.168.1.51" }), string.Join("; ", changes));
+
+        // Moved back to its own original port: assigned again, nothing else changes.
+        changes.Clear();
+        sh.Ports["POS-80"] = "USB002";
+        Assert.True(setup.Assign(c, _ => true, (r, ch) => changes.Add(ch)), "assigned again");
+        Assert.True(changes.Count == 0, "no drift");
+        Assert.True(!setup.Assign(c, _ => true, (r, ch) => changes.Add(ch)), "nothing to do");
+
+        // A restore afterwards uses the new original port.
+        setup.Uninstall(store);
+        Assert.Equal("USB002", sh.Ports["POS-80"], "restored to the new port");
+    }
+
+    public static void TestWrongClockIsNamed()
+    {
+        var build = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        Assert.True(DeskAgent.BuildDate != null, "the build day is in the assembly");
+        Assert.Equal("01.01.2020", DeskAgent.WrongClock(new DateTimeOffset(2020, 1, 1, 10, 0, 0, TimeSpan.FromHours(3)), build), "before the build");
+        Assert.Equal<string?>(null, DeskAgent.WrongClock(new DateTimeOffset(2026, 12, 5, 10, 0, 0, TimeSpan.Zero), build), "plausible");
+        Assert.Equal<string?>(null, DeskAgent.WrongClock(new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero), build), "a day of slack");
+        Assert.Equal<string?>(null, DeskAgent.WrongClock(new DateTimeOffset(2028, 1, 1, 0, 0, 0, TimeSpan.Zero), build), "later is never claimed (an old build)");
+        Assert.Equal<string?>(null, DeskAgent.WrongClock(new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero), null), "no build day: never claimed");
+        Assert.True(Problems.Describe(Problems.ClockWrong, "01.01.2020").StartsWith("تاريخ الجهاز خاطئ (01.01.2020). صحّح التاريخ والساعة من Windows"), "arabic");
+        // With a correct clock a network failure is still «no connection».
+        Assert.True(DeskAgent.PairError(new ApiResult<PairResponse> { Error = "NETWORK" }).StartsWith("لا يوجد اتصال"), "offline");
+    }
+
+    public static void TestSetupFailureNamesTheAntivirus()
+    {
+        Assert.True(PrinterSetup.AntivirusScript.Contains(@"root\SecurityCenter2") && PrinterSetup.AntivirusScript.Contains("AntiVirusProduct"), "wmi query");
+        var hint = PrinterSetup.AntivirusHint("Kaspersky Endpoint Security");
+        Assert.True(hint.Contains("(Kaspersky Endpoint Security)") && hint.Contains(@"C:\Program Files\DaymanDesk") && hint.Contains(@"C:\ProgramData\DaymanDesk"), hint);
+        Assert.True(!PrinterSetup.AntivirusHint(null).Contains("("), "unnamed");
+
+        var sh = new FakeShell();
+        sh.Override = s => s == PrinterSetup.AntivirusScript ? new ShellResult(0, "ESET Security\n", "")
+            : s.Contains("Win32_TCPIPPrinterPort'") ? new ShellResult(1, "", "access denied") : null;
+        try { new PrinterSetup(sh, null).Install(new ConfigStore(Path.Combine(Tmp.Dir(), "config.json")), new[] { "POS-80" }, _ => true); throw new AssertException("no failure"); }
+        catch (SetupException ex) { Assert.True(ex.Arabic.Contains("9100") && ex.Arabic.Contains("(ESET Security)") && ex.Arabic.Contains(@"C:\ProgramData\DaymanDesk"), ex.Arabic); }
+        Assert.Equal("USB001", sh.Port, "rolled back");
+
+        var ocr = Problems.Describe(Problems.OcrUnavailable, "تعذّر تحميل ملفات قراءة الصور (x). " + hint);
+        Assert.True(ocr.Contains("لا تعمل على هذا الجهاز") && ocr.Contains("Kaspersky"), "ocr failure and hint in «آخر مشكلة»");
+    }
+
+    public static async Task TestOcrFailureGoesToTheProblem()
+    {
+        var rig = new Rig();
+        rig.Ocr.Read = _ => null;
+        rig.Ocr.Failure = "تعذّر تحميل ملفات قراءة الصور (tesseract50.dll). إن كان برنامج الحماية يمنع دايماً ديسك";
+        await rig.Agent.ProcessJobAsync(Receipts.Raster(), 5, 1);
+        Assert.Equal(Problems.OcrUnavailable, rig.Cfg.Current.LastProblem, "problem");
+        Assert.True(Problems.Describe(rig.Cfg.Current.LastProblem, rig.Cfg.Current.LastProblemDetail).Contains("tesseract50.dll"), "with why");
+    }
+
+    public static async Task TestLongProblemTextStaysUnderTheServerCap()
+    {
+        var rig = new Rig();
+        var detail = "تعذّر تحميل ملفات قراءة الصور (DllNotFoundException). " + PrinterSetup.AntivirusHint("Kaspersky Endpoint Security for Windows, Windows Defender");
+        rig.Agent.SetProblem(Problems.OcrUnavailable, detail);
+        Assert.True(Problems.Describe(Problems.OcrUnavailable, detail).Length > 300, "a long problem");
+        rig.Http.Respond = (_, _) => FakeHandler.Json(200, "{}");
+        await rig.Agent.HeartbeatAsync();
+        var text = JsonDocument.Parse(rig.Calls("/heartbeat").Last()).RootElement.GetProperty("lastProblemText").GetString()!;
+        Assert.True(text.Length <= 400, "lastProblemText " + text.Length + " chars (server max 400)");
+        // The real OCR failure (type name only) with the hint fits whole.
+        Assert.True(Problems.Describe(Problems.OcrUnavailable, "تعذّر تحميل ملفات قراءة الصور (DllNotFoundException). " + PrinterSetup.AntivirusHint("ESET Security")).Length <= 400, "fits");
+    }
+
+    public static void TestNetworkAddressChange()
+    {
+        var n = new NetworkSettings { Enabled = true, PrinterHost = "192.168.1.60", PcAddress = "192.168.1.20" };
+        Assert.Equal<string?>(null, n.AddressMoved(new[] { "10.0.0.4", "192.168.1.20" }), "still has it");
+        Assert.Equal("192.168.1.20|192.168.1.33", n.AddressMoved(new[] { "192.168.1.33" }), "moved");
+        Assert.Equal<string?>(null, n.AddressMoved(Array.Empty<string>()), "no network: not claimed");
+        n.Enabled = false;
+        Assert.Equal<string?>(null, n.AddressMoved(new[] { "192.168.1.33" }), "off");
+        Assert.Equal("تغيّر عنوان هذا الجهاز من 192.168.1.20 إلى 192.168.1.33. غيّر عنوان الطابعة في جهاز الكاشير إلى 192.168.1.33.",
+            Problems.Describe(Problems.AddressChanged, "192.168.1.20|192.168.1.33"), "arabic");
+    }
+
+    public static void TestTakenPortTriesTheNextTen()
+    {
+        var sh = new FakeShell();
+        var setup = new PrinterSetup(sh, null);
+        var route = new PrinterRoute { PrinterName = "POS-80", ListenPort = 9100 };
+        var tried = new List<int>();
+        Assert.True(setup.Listen(route, new[] { 9101 }, r => { tried.Add(r.ListenPort); return r.ListenPort == 9102; }), "found one");
+        Assert.True(tried.SequenceEqual(new[] { 9100, 9102 }), "9101 belongs to another route: " + string.Join(",", tried));
+        Assert.Equal(9102, route.ListenPort, "route moved");
+        Assert.True(sh.Scripts.Contains(PrinterSetup.AddTcpPortScript("DAYMAN_9102", 9102)) && !sh.Scripts.Any(s => s.Contains("'DAYMAN_9101'")), "its port created");
+
+        tried.Clear();
+        var r2 = new PrinterRoute { PrinterName = "POS-80", ListenPort = 9100 };
+        Assert.True(!setup.Listen(r2, Array.Empty<int>(), r => { tried.Add(r.ListenPort); return false; }), "all taken");
+        Assert.Equal(11, tried.Count, "9100 and the next 10");
+        Assert.Equal(9100, r2.ListenPort, "port kept");
+
+        // At «تشغيل»: 9100 taken by another program, the printer goes to DAYMAN_9101.
+        var path = Path.Combine(Tmp.Dir(), "config.json");
+        var store = new ConfigStore(path);
+        new PrinterSetup(sh, null).Install(store, new[] { "POS-80" }, r => r.ListenPort != 9100);
+        Assert.Equal("DAYMAN_9101", sh.Port, "printer on the free port");
+        Assert.Equal(9101, store.Current.Printers[0].ListenPort, "saved");
+        Assert.Equal(9101, new ConfigStore(path).Current.Printers[0].ListenPort, "on disk");
     }
 }

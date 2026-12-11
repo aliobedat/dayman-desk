@@ -36,6 +36,15 @@ sealed class ConfirmFieldsForm : Form
         ClientSize = new Size(720, 700);
         MinimumSize = new Size(600, 520);
         StartPosition = FormStartPosition.CenterParent;
+        // WO-135: on a small screen the whole window, buttons included, stays on it.
+        Load += (_, _) =>
+        {
+            var wa = Screen.FromControl(this).WorkingArea;
+            if (Width <= wa.Width && Height <= wa.Height) return;
+            MinimumSize = new Size(Math.Min(MinimumSize.Width, wa.Width), Math.Min(MinimumSize.Height, wa.Height));
+            Size = new Size(Math.Min(Width, wa.Width), Math.Min(Height, wa.Height));
+            Location = new Point(wa.Left + (wa.Width - Width) / 2, wa.Top + (wa.Height - Height) / 2);
+        };
         MinimizeBox = false;
         ShowInTaskbar = false;
         Icon = AppIcon.Value;

@@ -33,6 +33,12 @@ public sealed class NetworkSettings
     public int ListenPort { get; set; } = DeskConfig.ListenPort;
     public string? PrinterHost { get; set; }
     public int PrinterPort { get; set; } = DeskConfig.ListenPort;
+    /// <summary>WO-135: this PC's IPv4 when «حفظ وضع الشبكة» was pressed: the address typed in the cashier devices.</summary>
+    public string? PcAddress { get; set; }
+
+    /// <summary>WO-135: "old|new" when network mode is on and this PC no longer has the saved address; else null.</summary>
+    public string? AddressMoved(IReadOnlyList<string> current) =>
+        Enabled && !string.IsNullOrEmpty(PcAddress) && current.Count > 0 && !current.Contains(PcAddress!) ? PcAddress + "|" + current[0] : null;
 
     public PrinterRoute? Route() => Enabled && !string.IsNullOrEmpty(PrinterHost)
         ? new PrinterRoute { Lan = true, ListenPort = ListenPort, DirectHost = PrinterHost, DirectPort = PrinterPort }

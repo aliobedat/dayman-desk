@@ -321,6 +321,8 @@ public interface IOcr
     Task<string?> ReadLineAsync(MonoBitmap crop, string allowedChars);
     /// <summary>The recognizer language of the last read (WO-91: learned fields belong to it), or null.</summary>
     string? LanguageTag { get; }
+    /// <summary>WO-135: why no engine loaded (Arabic, with what to do), shown in «آخر مشكلة»; null when unknown.</summary>
+    string? Failure { get; }
 }
 
 /// <summary>
@@ -370,7 +372,13 @@ public static class RasterDecoder
             case RasterFormat.EscStar: w = p.Width; h = p.Height; break;
             default: w = p.Width; h = p.Height; break;
         }
-        if (w <= 0 || h <= 0 || (long)w * p.ScaleX > MaxWidth || (long)h * p.ScaleY > MaxHeight) return null;
+        if (w <= 0 || h <= 0 || (long)w * p.ScaleX > MaxWidth) return null;
+        // WO-134: a long blank tail (a browser page of 297 mm or 3276 mm, a driver's paper length) keeps BlankTailKeep rows,
+        // so the picture stays within MaxHeight and the OCR sees the receipt only. Counted before anything is allocated.
+        int last = h - 1;
+        while (last >= 0 && BlankSourceRow(d, p, w, last)) last--;
+        if (h - 1 - last > BlankTail) h = Math.Max(1, last + 1 + BlankTailKeep);
+        if ((long)h * p.ScaleY > MaxHeight) return null;
         var b = new MonoBitmap(w * p.ScaleX, h * p.ScaleY);
         for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++)
@@ -381,6 +389,15 @@ public static class RasterDecoder
                 b.Pixels[(y * p.ScaleY + sy) * b.Width + x * p.ScaleX + sx] = 1;
         }
         return b;
+    }
+
+    /// <summary>WO-134: blank rows beyond this many at the end of an image command are cut to BlankTailKeep.</summary>
+    public const int BlankTail = 200, BlankTailKeep = 32;
+
+    static bool BlankSourceRow(byte[] d, RasterPiece p, int w, int y)
+    {
+        for (int x = 0; x < w; x++) if (Bit(d, p, x, y)) return false;
+        return true;
     }
 
     static bool Bit(byte[] d, RasterPiece p, int x, int y)
@@ -453,9 +470,62 @@ public static class OcrText
         public bool Bare { get; set; }
     }
 
+    /// <summary>WO-134: how many of the invoice number and the total a read finds (0 to 2).</summary>
+    static int Found(IReadOnlyList<string> lines, LearnedField? invoice, LearnedField? total)
+    {
+        var e = ReceiptExtractor.Extract(lines, invoice, total, ocr: true);
+        return (e.InvoiceNo != null ? 1 : 0) + (e.Total != null ? 1 : 0);
+    }
+
+    /// <summary>
+    /// WO-134: the bands of inked rows (at least 24 rows tall) above the page read's first line, each read on its own and
+    /// its lines put in front. Null when there is no such band.
+    /// </summary>
+    static async Task<PageRead?> FillGapsAsync(IOcr ocr, MonoBitmap image, PageRead read, LearnedField? invoice, LearnedField? total)
+    {
+        // Only above the first line read: the header block (shop, invoice number) is what Tesseract drops as a picture.
+        int end = read.Kept.Count == 0 ? image.Height : Math.Max(0, read.Kept.Min(k => k.Top));
+        var covered = new bool[image.Height];
+        foreach (var k in read.Kept)
+            for (int y = Math.Max(0, k.Top); y <= Math.Min(image.Height - 1, k.Bottom); y++) covered[y] = true;
+        var bands = new List<(int Top, int Bottom)>();
+        for (int y = 0; y < end;)
+        {
+            if (covered[y] || image.BlankRow(y)) { y++; continue; }
+            int top = y, bottom = y, gap = 0;
+            for (y++; y < end && !covered[y] && gap < 8; y++)
+            {
+                if (image.BlankRow(y)) gap++;
+                else { gap = 0; bottom = y; }
+            }
+            if (bottom - top + 1 >= 24) bands.Add((top, bottom));
+        }
+        if (bands.Count == 0) return null;
+        var pairs = read.Kept.Select((k, i) => (Line: k, Text: read.Lines[i])).ToList();
+        foreach (var (t, b) in bands)
+        {
+            int y0 = Math.Max(0, t - 8), h = Math.Min(image.Height, b + 9) - y0;
+            var part = await ReadOnceAsync(ocr, image.Rows(y0, h), invoice, total).ConfigureAwait(false);
+            if (part == null) continue;
+            for (int i = 0; i < part.Kept.Count; i++)
+            {
+                var k = part.Kept[i];
+                pairs.Add((new OcrLine(k.Text, k.Top + y0, k.Bottom + y0, k.WordsWithoutDigits), part.Lines[i]));
+            }
+        }
+        pairs = pairs.OrderBy(p => p.Line.Top).ToList();
+        return new PageRead(pairs.Select(p => p.Text).ToList(), pairs.Select(p => p.Line).ToList(), read.Image);
+    }
+
     static async Task<PageRead?> ReadPageAsync(IOcr ocr, MonoBitmap image, LearnedField? invoice, LearnedField? total)
     {
         var read = await ReadOnceAsync(ocr, image, invoice, total).ConfigureAwait(false);
+        // WO-134: text the page read left out (Tesseract took a block of lines for a picture) is read again on its own band.
+        if (read != null && Found(read.Lines, invoice, total) == 1)
+        {
+            var filled = await FillGapsAsync(ocr, image, read, invoice, total).ConfigureAwait(false);
+            if (filled != null && Found(filled.Lines, invoice, total) > Found(read.Lines, invoice, total)) read = filled;
+        }
         // A table header («السلعة السعر الكمية المجموع») carries the label but no amount: only a labelled line WITH
         // an amount counts as a read total (WO-124).
         if (read == null || read.Lines.Any(l => ReceiptExtractor.HasTotalLabel(l) && ReceiptExtractor.AmountOf(l) != null)) return read;
@@ -527,7 +597,11 @@ public static class OcrText
         int num = small ? 3 : 2, den = small ? 2 : 1;
         var b = await ReadPageAsync(ocr, big, invoice, total).ConfigureAwait(false);
         var eb = b == null ? null : ReceiptExtractor.Extract(b.Lines, invoice, total, ocr: true);
-        if (eb != null && eb.InvoiceNo != null && eb.Total != null) return (a.Lines, b!.Lines);
+        // WO-134: a second read that finds both values only through labels one letter off, and disagrees, is taken as it
+        // was before (labels exactly): it lost them, and the line re-reads below decide.
+        if (eb != null && eb.InvoiceNo != null && eb.Total != null
+            && (ReceiptExtractor.SameRead(ea, eb) || ReceiptExtractor.Extract(b!.Lines, invoice, total, ocr: true, fuzzy: false) is { InvoiceNo: not null, Total: not null }))
+            return (a.Lines, b!.Lines);
         int ii = ea.InvoiceLine == null ? -1 : a.Lines.IndexOf(ea.InvoiceLine), ti = ea.TotalLine == null ? -1 : a.Lines.IndexOf(ea.TotalLine);
         if (ea.InvoiceNo == null || ea.Total == null || ii < 0 || ti < 0) return (a.Lines, b?.Lines);
         // The lines are cropped from the page the second read used (its text bars inverted).

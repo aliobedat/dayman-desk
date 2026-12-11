@@ -26,6 +26,9 @@ sealed class TesseractOcr : IOcr, IDisposable
     /// <summary>The fields learned on an image receipt belong to this reader (WO-91).</summary>
     public string? LanguageTag { get; private set; }
 
+    /// <summary>WO-135: the native load failure with the antivirus hint, for «آخر مشكلة».</summary>
+    public string? Failure { get; private set; }
+
     static string Dir => Path.Combine(Runtime.DataDir, "ocr", Runtime.Version);
 
     /// <summary>
@@ -82,6 +85,8 @@ sealed class TesseractOcr : IOcr, IDisposable
         {
             _failed = true; // once per run: a missing VC++ runtime or a broken extract does not retry on every receipt
             _log.Error("ocr unavailable: " + ex.GetType().Name + ": " + ex.Message);
+            // WO-135: a quarantined DLL is the usual cause: name the antivirus (one PowerShell, once per run).
+            Failure = $"تعذّر تحميل ملفات قراءة الصور ({ex.GetType().Name}). " + PrinterSetup.AntivirusHint(PrinterSetup.AntivirusNames(new PowerShellShell(_log)));
         }
         return _engine;
     }

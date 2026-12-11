@@ -32,6 +32,8 @@ public sealed class ParsedJob
     public int TotalBytes { get; set; }
     /// <summary>Image commands whose declared size runs past the end of the job (noise, not a real image).</summary>
     public int TruncatedRaster { get; set; }
+    /// <summary>WO-134: inside Star Line-mode raster (ESC * r A … ESC * r B), where «b n1 n2 data» is one row.</summary>
+    public bool StarRaster { get; set; }
     /// <summary>The complete image commands, in print order.</summary>
     public List<RasterPiece> RasterPieces { get; } = new();
 
@@ -71,6 +73,14 @@ public static class EscPosParser
         while (i < d.Length)
         {
             byte b = d[i];
+            if (job.StarRaster && b == (byte)'b' && i + 2 < d.Length)
+            {
+                // WO-134: Star raster row: b n1 n2, then n1 + 256 n2 bytes of one dot row (MSB left), like a 1-row GS v 0.
+                int k = d[i + 1] | (d[i + 2] << 8);
+                if (job.Raster(k, d.Length - (i + 3))) job.RasterPieces.Add(new RasterPiece(RasterFormat.GsV0, i + 3, k, k, 1, 0, 1, 1));
+                i = Math.Min(d.Length, i + 3 + k);
+                continue;
+            }
             if (b >= 0x20)
             {
                 line.Add(b);
@@ -167,6 +177,30 @@ public static class EscPosParser
             case 'D': // tab stops, NUL-terminated
                 while (p < d.Length && d[p] != 0) p++;
                 return Math.Min(d.Length, p + 1);
+            case '*' when p < d.Length && d[p] == (byte)'r': // WO-134: Star Line-mode raster commands, ESC * r X
+            {
+                if (p + 1 >= d.Length) return d.Length;
+                char x = (char)d[p + 1];
+                if (x == 'A') { job.StarRaster = true; return p + 2; }
+                if (x == 'B') { job.StarRaster = false; return p + 2; }
+                if (x == 'R' || x == 'C') return p + 2;
+                int q = p + 2; // P, e, Q, m l, m r, T, F, E, Y: parameters up to a NUL
+                while (q < d.Length && d[q] != 0) q++;
+                return Math.Min(d.Length, q + 1);
+            }
+            case '\x1d': // ESC GS: Star commands
+            {
+                if (p < d.Length && d[p] == (byte)'S' && p + 6 < d.Length)
+                {
+                    // WO-134: StarPRNT raster ESC GS S m xL xH yL yH n data (x bytes by y rows, MSB left), like GS v 0.
+                    int x = d[p + 2] | (d[p + 3] << 8), y = d[p + 4] | (d[p + 5] << 8);
+                    long bytes = (long)x * y; // up to 65535 x 65535: an int would overflow and skip backwards
+                    if (job.Raster(bytes, d.Length - (p + 7))) job.RasterPieces.Add(new RasterPiece(RasterFormat.GsV0, p + 7, (int)bytes, x, y, 0, 1, 1));
+                    return bytes > d.Length - (p + 7) ? d.Length : p + 7 + (int)bytes;
+                }
+                if (p < d.Length && d[p] == (byte)'t') return Skip(d, p, 2); // Star code page ESC GS t n
+                return Skip(d, p, 1);
+            }
             case '*': // bit image: m nL nH data
             {
                 if (p + 2 >= d.Length) return d.Length;
@@ -220,11 +254,11 @@ public static class EscPosParser
                 if (p + 5 >= d.Length) return d.Length;
                 int x = d[p + 2] | (d[p + 3] << 8);
                 int y = d[p + 4] | (d[p + 5] << 8);
-                int bytes = x * y;
+                long bytes = (long)x * y; // up to 65535 x 65535: an int would overflow and skip backwards
                 int m = d[p + 1];
                 if (job.Raster(bytes, d.Length - (p + 6)))
-                    job.RasterPieces.Add(new RasterPiece(RasterFormat.GsV0, p + 6, bytes, x, y, m, (m & 1) != 0 ? 2 : 1, (m & 2) != 0 ? 2 : 1));
-                return Skip(d, p + 6, bytes);
+                    job.RasterPieces.Add(new RasterPiece(RasterFormat.GsV0, p + 6, (int)bytes, x, y, m, (m & 1) != 0 ? 2 : 1, (m & 2) != 0 ? 2 : 1));
+                return bytes > d.Length - (p + 6) ? d.Length : p + 6 + (int)bytes;
             }
             case '(': // GS ( fn pL pH data
             {

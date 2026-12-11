@@ -290,8 +290,12 @@ public sealed class PrinterSetup
                 Must(AddTcpPortScript(r.TcpPortName, r.ListenPort), $"تعذّر إنشاء المنفذ 127.0.0.1:{r.ListenPort}.");
             }
             foreach (var r in routes)
-                if (!startListener(r))
-                    throw new SetupException($"المنفذ {r.ListenPort} على هذا الجهاز مستخدم من برنامج آخر.");
+            {
+                int wanted = r.ListenPort;
+                if (!Listen(r, taken, startListener))
+                    throw new SetupException($"المنفذ {wanted} على هذا الجهاز مستخدم من برنامج آخر.");
+                taken.Add(r.ListenPort);
+            }
             // Moving the POS printers is the last step, once every listener runs.
             foreach (var r in routes)
                 Must(SetPortScript(r.PrinterName!, r.TcpPortName),
@@ -303,10 +307,48 @@ public sealed class PrinterSetup
         {
             _log?.Error("install failed, rolling back: " + ex.Message);
             try { Uninstall(store); } catch (Exception rex) { _log?.Error("rollback failed: " + rex.Message); }
-            if (ex is SetupException) throw;
-            throw new SetupException("حدث خطأ أثناء التشغيل وأُعيدت الطابعات كما كانت.", ex.Message);
+            // WO-135: a refused step is most often the antivirus: name it and the folders to exclude.
+            string hint = AntivirusHint(AntivirusNames(_sh));
+            if (ex is SetupException se) throw new SetupException(se.Arabic + "\n\n" + hint);
+            throw new SetupException("حدث خطأ أثناء التشغيل وأُعيدت الطابعات كما كانت.\n\n" + hint, ex.Message);
         }
     }
+
+    /// <summary>
+    /// WO-135: starts the route's listener; when another program holds its port, tries the next 10 ports not in
+    /// <paramref name="taken"/>, each with its DAYMAN_&lt;port&gt; TCP port created first. The route keeps the port
+    /// that worked (changed in place; the caller saves the config and moves the printer to it).
+    /// </summary>
+    public bool Listen(PrinterRoute route, IEnumerable<int> taken, Func<PrinterRoute, bool> start)
+    {
+        if (start(route)) return true;
+        int first = route.ListenPort;
+        var used = new HashSet<int>(taken);
+        for (int p = first + 1; p <= first + 10; p++)
+        {
+            if (used.Contains(p) || !_sh.Run(AddTcpPortScript(DeskConfig.PortNameFor(p), p)).Ok) continue;
+            route.ListenPort = p;
+            if (start(route)) { _log?.Warn($"port {first} is taken by another program: «{route.PrinterName}» listens on {p}"); return true; }
+        }
+        route.ListenPort = first;
+        return false;
+    }
+
+    /// <summary>WO-135: the antivirus products Windows knows (Security Center; none on Windows Server), comma-separated.</summary>
+    public const string AntivirusScript =
+        "@(Get-WmiObject -Namespace root\\SecurityCenter2 -Class AntiVirusProduct | ForEach-Object { $_.displayName }) -join ', '";
+
+    public static string? AntivirusNames(IShell sh)
+    {
+        var r = sh.Run(AntivirusScript);
+        var names = r.Ok ? r.Stdout.Trim() : "";
+        return names.Length > 0 ? names : null;
+    }
+
+    /// <summary>WO-135: what to do when the antivirus blocks the program, naming it when known.</summary>
+    public static string AntivirusHint(string? names) =>
+        $"إن كان برنامج الحماية{(names != null ? $" ({names})" : "")} يمنع دايماً ديسك فأضف هذين المجلدين إلى استثناءاته ثم أعد المحاولة: "
+        + @"C:\Program Files\DaymanDesk و C:\ProgramData\DaymanDesk";
 
     public static string RemoveQueueScript(string raw) =>
         $"Get-WmiObject Win32_Printer | Where-Object {{ $_.Name -eq {Q(raw)} }} | ForEach-Object {{ $_.Delete() }}";
@@ -325,7 +367,16 @@ public sealed class PrinterSetup
     {
         if (route.Lan || string.IsNullOrEmpty(route.PrinterName) || string.IsNullOrEmpty(route.OriginalPort)) return false;
         var port = GetPort(route.PrinterName);
-        if (port == null && Missing(route.PrinterName)) { _log?.Warn($"printer «{route.PrinterName}» no longer exists: nothing to restore"); return false; }
+        if (port == null)
+        {
+            bool skipped = SkippedMissing;
+            if (Missing(route.PrinterName))
+            {
+                if (RestoreByPort(route)) { SkippedMissing = skipped; return true; }
+                _log?.Warn($"printer «{route.PrinterName}» no longer exists: nothing to restore");
+                return false;
+            }
+        }
         if (port == null) throw new SetupException($"تعذّرت قراءة منفذ الطابعة «{route.PrinterName}»، فلم نتأكد من إرجاعها.");
         if (!DeskConfig.IsDaymanPort(port)) return false;
         var r = _sh.Run(SetPortScript(route.PrinterName, route.OriginalPort));
@@ -334,6 +385,25 @@ public sealed class PrinterSetup
         if (after != route.OriginalPort)
             throw new SetupException("لم نتأكد من إرجاع الطابعة إلى منفذها الأصلي: " + route.OriginalPort, "port now: " + (after ?? "unreadable"));
         _log?.Info("restored original port " + route.OriginalPort);
+        return true;
+    }
+
+    /// <summary>
+    /// WO-135: the route's printer name is gone (renamed by a technician or a driver reinstall). Every queue still on the
+    /// route's DAYMAN port goes back to the original port, confirmed, and the route takes the first one's name.
+    /// </summary>
+    bool RestoreByPort(PrinterRoute route)
+    {
+        var onPort = ListPrinters().Where(p => p.PortName == route.TcpPortName && !p.Name.StartsWith("Dayman Raw (", StringComparison.Ordinal)).ToList();
+        if (onPort.Count == 0) return false;
+        foreach (var p in onPort)
+        {
+            var r = _sh.Run(SetPortScript(p.Name, route.OriginalPort!));
+            if (!r.Ok || GetPort(p.Name) != route.OriginalPort)
+                throw new SetupException($"لم نتأكد من إرجاع الطابعة «{p.Name}» إلى منفذها الأصلي: " + route.OriginalPort, r.Stderr);
+            _log?.Warn($"printer «{route.PrinterName}» renamed to «{p.Name}»: found on {route.TcpPortName}, original port {route.OriginalPort} restored");
+        }
+        route.PrinterName = onPort[0].Name;
         return true;
     }
 
@@ -351,16 +421,37 @@ public sealed class PrinterSetup
         return any;
     }
 
-    /// <summary>Moves each POS printer whose listener runs to its DAYMAN port.</summary>
-    public bool Assign(DeskConfig cfg, Func<PrinterRoute, bool> listening)
+    /// <summary>
+    /// Moves each POS printer whose listener runs to its DAYMAN port. WO-135: a printer found on another real port than
+    /// its OriginalPort (USB re-plugged as USB002, a driver reinstall, Windows Update) keeps that port as its original:
+    /// the raw queue moves to it first, and <paramref name="portChanged"/> gets "old -> new" (the route is changed in
+    /// place; the caller saves the config).
+    /// </summary>
+    public bool Assign(DeskConfig cfg, Func<PrinterRoute, bool> listening, Action<PrinterRoute, string>? portChanged = null)
     {
         if (!cfg.Active) return false;
         bool any = false;
+        // WO-135: one PowerShell for every printer's port (it runs at each heartbeat); a missing name is skipped.
+        var ports = new Dictionary<string, string>();
+        foreach (var p in ListPrinters()) ports[p.Name] = p.PortName;
         foreach (var route in cfg.Printers.ToList())
         {
             if (string.IsNullOrEmpty(route.PrinterName) || !listening(route)) continue;
-            var port = GetPort(route.PrinterName);
-            if (port == null || port == route.TcpPortName) continue;
+            if (!ports.TryGetValue(route.PrinterName, out var port) || port == route.TcpPortName) continue;
+            if (!DeskConfig.IsDaymanPort(port) && !string.IsNullOrEmpty(route.OriginalPort) && port != route.OriginalPort)
+            {
+                if (route.RawQueueName != null)
+                {
+                    var q = _sh.Run(SetPortScript(route.RawQueueName, port));
+                    if (!q.Ok) throw new SetupException($"تعذّر نقل طابعة دايماً إلى المنفذ الجديد للطابعة «{route.PrinterName}» ({port}).", q.Stderr);
+                }
+                string change = $"{route.OriginalPort} -> {port}";
+                _log?.Warn($"printer «{route.PrinterName}» moved to another port: {change}");
+                route.OriginalPort = port;
+                // The old direct TCP/IP address no longer is this printer: forward through the raw queue on the new port.
+                route.DirectHost = null; route.DirectPort = 0;
+                portChanged?.Invoke(route, change);
+            }
             var r = _sh.Run(SetPortScript(route.PrinterName, route.TcpPortName));
             if (!r.Ok) throw new SetupException($"تعذّر توجيه الطابعة «{route.PrinterName}» إلى دايماً ديسك.", r.Stderr);
             _log?.Info("assigned " + route.TcpPortName);

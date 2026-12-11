@@ -17,18 +17,36 @@ public static class ScheduledTasks
         "<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><StartWhenAvailable>true</StartWhenAvailable>" +
         "<ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Enabled>true</Enabled></Settings>";
 
-    static string Xml(string triggers, string principal, string exe, string args) =>
+    static string Exec(string command, string args) =>
+        $"<Exec><Command>{SecurityElement.Escape(command)}</Command><Arguments>{SecurityElement.Escape(args)}</Arguments></Exec>";
+
+    static string Xml(string triggers, string principal, string actions) =>
         "<?xml version=\"1.0\" encoding=\"UTF-16\"?><Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">" +
         $"<Triggers>{triggers}</Triggers><Principals><Principal id=\"Author\">{principal}<RunLevel>HighestAvailable</RunLevel></Principal></Principals>" +
-        Settings + $"<Actions Context=\"Author\"><Exec><Command>{SecurityElement.Escape(exe)}</Command><Arguments>{args}</Arguments></Exec></Actions></Task>";
+        Settings + $"<Actions Context=\"Author\">{actions}</Actions></Task>";
+
+    /// <summary>
+    /// WO-135: run by the watchdog task only when the exe is gone (an antivirus quarantined it). Without the config: every
+    /// printer on a DAYMAN_* port goes back to the port of its «Dayman Raw (&lt;name&gt;)» queue. PowerShell 2.0, WMI only.
+    /// </summary>
+    public const string OrphanRestoreScript =
+        "$all = @(Get-WmiObject Win32_Printer)\n" +
+        "foreach ($p in $all) { if ($p.PortName -like 'DAYMAN_*') { $n = 'Dayman Raw (' + $p.Name + ')'\n" +
+        "  $raw = @($all | Where-Object { $_.Name.StartsWith($n, [StringComparison]::Ordinal) -and $_.PortName -notlike 'DAYMAN_*' })\n" +
+        "  if ($raw.Count -gt 0) { try { $p.PortName = $raw[0].PortName; [void]$p.Put() } catch { } } } }";
+
+    /// <summary>The first watchdog action: cmd checks the exe, PowerShell runs OrphanRestoreScript (encoded: no quoting).</summary>
+    public static string OrphanRestoreArgs(string exe) =>
+        $"/c if not exist \"{exe}\" powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " +
+        Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(OrphanRestoreScript));
 
     public static string WatchdogXml(string exe, DateTime start) =>
         Xml($"<TimeTrigger><StartBoundary>{start.ToString("yyyy-MM-dd'T'HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)}</StartBoundary><Repetition><Interval>PT1M</Interval></Repetition><Enabled>true</Enabled></TimeTrigger>",
-            "<UserId>S-1-5-18</UserId>", exe, "--watchdog");
+            "<UserId>S-1-5-18</UserId>", Exec("cmd.exe", OrphanRestoreArgs(exe)) + Exec(exe, "--watchdog"));
 
     public static string TrayXml(string exe, string user) =>
         Xml($"<LogonTrigger><UserId>{SecurityElement.Escape(user)}</UserId><Enabled>true</Enabled></LogonTrigger>",
-            $"<UserId>{SecurityElement.Escape(user)}</UserId><LogonType>InteractiveToken</LogonType>", exe, "--tray");
+            $"<UserId>{SecurityElement.Escape(user)}</UserId><LogonType>InteractiveToken</LogonType>", Exec(exe, "--tray"));
 
     /// <summary>Writes the XML (UTF-16, as schtasks wants it) to a temp file and imports it, replacing the task.</summary>
     static string CreateScript(string name, string xml) =>

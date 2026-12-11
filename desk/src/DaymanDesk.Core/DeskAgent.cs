@@ -48,7 +48,9 @@ public static class Problems
         RateLimited = "rate_limited", QrPrintFailed = "qr_print_failed", ForwardFailed = "forward_failed",
         TokenUnreadable = "token_unreadable", ListenerBusy = "listener_busy", RestoreFailed = "restore_failed",
         OutOfRange = "out_of_range", UpdateInstallFailed = "update_install_failed", PrinterUnreachable = "printer_unreachable",
-        OcrUnavailable = "ocr_unavailable", ImageUnreadable = "image_unreadable";
+        OcrUnavailable = "ocr_unavailable", ImageUnreadable = "image_unreadable",
+        // WO-135
+        ClockWrong = "clock_wrong", AddressChanged = "address_changed";
 
     /// <summary>Arabic text: the problem, then what to do. Printing is never stopped by any of these.</summary>
     public static string Describe(string? code, string? detail = null) => code switch
@@ -64,7 +66,13 @@ public static class Problems
         TokenUnreadable => "تعذّرت قراءة بيانات الربط المحفوظة على هذا الجهاز. اربط الجهاز من جديد برمز من لوحة التحكم.",
         ListenerBusy => $"المنفذ {detail ?? "9100"} مستخدم من برنامج آخر، فتطبع الطابعة مباشرة بلا دايماً ديسك. أغلق البرنامج الآخر ثم اضغط «تشغيل دايماً ديسك».",
         PrinterUnreachable => $"تعذّر الوصول إلى طابعة الشبكة{(detail != null ? " " + detail : "")}، فطُبعت الفاتورة بلا QR (أو تنتظر عودة الطابعة كما كانت قبل دايماً ديسك). تأكد أن الطابعة تعمل ومتصلة بالشبكة.",
-        OcrUnavailable => "فواتير هذا المحل صور، وقراءة النص من الصورة لا تعمل على هذا الجهاز، فتُطبع بلا QR. أعد تشغيل الجهاز، وإن تكرر ذلك فتواصل مع دعم دايماً.",
+        OcrUnavailable => "فواتير هذا المحل صور، وقراءة النص من الصورة لا تعمل على هذا الجهاز، فتُطبع بلا QR. أعد تشغيل الجهاز، وإن تكرر ذلك فتواصل مع دعم دايماً."
+            + (detail != null ? " " + detail : ""),
+        ClockWrong => $"تاريخ الجهاز خاطئ ({detail}). صحّح التاريخ والساعة من Windows ثم أعد المحاولة.",
+        // detail: "old|new" (WO-135)
+        AddressChanged => detail?.Split('|') is { Length: 2 } a
+            ? $"تغيّر عنوان هذا الجهاز من {a[0]} إلى {a[1]}. غيّر عنوان الطابعة في جهاز الكاشير إلى {a[1]}."
+            : "تغيّر عنوان هذا الجهاز. غيّر عنوان الطابعة في جهاز الكاشير إلى عنوانه الجديد.",
         ImageUnreadable => "لم يقرأ البرنامج رقم الفاتورة أو المجموع من صورة الفاتورة، فطُبعت بلا QR. إن تكرر ذلك فاضغط «إعادة تأكيد الحقول» في تبويب «الربط».",
         RestoreFailed => "لم نتأكد من إرجاع الطابعة إلى منفذها الأصلي. إن لم تطبع الفواتير فافتح خصائص الطابعة ← Ports واختر منفذها الأصلي.",
         UpdateInstallFailed => (detail ?? "تعذّر تثبيت الإصدار الجديد.") + " يعمل الإصدار المثبّت السابق كما كان.",
@@ -358,7 +366,7 @@ public sealed class DeskAgent
         var image = ImageRead.NotImage;
         int height = 0;
         MonoBitmap? picture = null;
-        bool nonReceipt = false, ocrAgree = true;
+        bool nonReceipt = false, ocrAgree = true, pageJoined = false;
         IReadOnlyList<string> second = Array.Empty<string>();
         Instant? instant = null;
         string? instantSkipped = null;
@@ -373,17 +381,39 @@ public sealed class DeskAgent
                 // WO-105: a pool QR right after the receipt, before the OCR (the next job, a kitchen ticket, comes ~1 s later).
                 // WO-118: a second copy of the same picture (the POS printed two) prints no instant QR: the first copy's
                 // slip stands (a fresh pool code here would be voided by the server as the invoice already has one).
+                // WO-134: a browser receipt split into pages, each page a job with its own cut: a page whose picture runs to
+                // its bottom edge may continue in the next job; a picture that starts at its top edge may continue the last one.
+                bool pages = bmp != null && parts == null && _ocr != null;
+                bool top = pages && FirstInkRow(bmp!) < EdgeRows, bottom = pages && bmp!.Height - 1 - LastInkRow(bmp) < EdgeRows;
                 if (bmp != null && !printerUnreachable)
                 {
                     if (SameAsLastImage(printer, bmp, at)) _log.Info("image job: same picture as the previous one on this printer: no instant qr");
+                    // A browser page that may continue in the next job prints no QR between the pages: the QR comes after the
+                    // OCR. A tight-cropped receipt (ink to its edge, shorter than a page) keeps its instant QR.
+                    else if (bottom && bmp.Height >= PageMinRows) _log.Info("image job: page-sized, ink to the bottom edge: no instant qr");
                     else (instant, instantSkipped) = PrintInstant(bmp.Height, seqAfterForward);
+                }
+                PageBreak? before = null, mine = null;
+                if (pages)
+                {
+                    lock (_lock)
+                    {
+                        if (top && _pages.TryGetValue(printer ?? "", out var pb) && pb.Follower == null && pb.Width == bmp.Width
+                            && System.Diagnostics.Stopwatch.GetTimestamp() - pb.Arrived <= PageWindowTicks)
+                        { before = pb; pb.Follower = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously); }
+                        if (bottom) _pages[printer ?? ""] = mine = new PageBreak { Width = bmp.Width, Arrived = System.Diagnostics.Stopwatch.GetTimestamp() };
+                    }
                 }
                 image = await ReadImageAsync(bmp, (a, b) => { lines = a; second = b; }, parts == null ? null : r => rows = r).ConfigureAwait(false);
                 if (image == ImageRead.Read && bmp != null) height = bmp.Height;
+                mine?.Lines.TrySetResult(image == ImageRead.Read ? (lines, second) : null);
+                if (image == ImageRead.Read && (before != null || mine != null))
+                    (lines, second, pageJoined) = await JoinPagesAsync(before, mine, lines, second, printer ?? "").ConfigureAwait(false);
             }
             if (image == ImageRead.Read) CheckOcrLanguage();
             var c0 = _cfg.Current;
-            if (analysis.Kind == ReceiptKind.Text || image == ImageRead.Read)
+            if (pageJoined) nonReceipt = true; // WO-134: this page was read with the next one
+            else if (analysis.Kind == ReceiptKind.Text || image == ImageRead.Read)
             {
                 ext = ReceiptExtractor.Extract(lines, c0.FieldsConfirmed ? c0.LearnedInvoice : null, c0.FieldsConfirmed ? c0.LearnedTotal : null,
                     ocr: image == ImageRead.Read, recentInvoices: _cfg.Read(c => c.RecentInvoices.ToArray()));
@@ -400,8 +430,9 @@ public sealed class DeskAgent
                         TotalConfidence = ext.TotalConfidence, InvoiceLine = ext.InvoiceLine, TotalLine = ext.TotalLine,
                         InvoiceFar = ext.InvoiceFar,
                     };
+                    // WO-133: a refund, report or pre-bill is as tall as a receipt: never the «not a receipt» height.
                     LearnHeight(height, receipt: !nonReceipt && ocrAgree && ext.Confidence >= MinConfidence,
-                        other: nonReceipt && ReceiptExtractor.IsNonReceipt(second, ext2));
+                        other: nonReceipt && ReceiptExtractor.IsNonReceipt(second, ext2) && ReceiptExtractor.NonSaleKind(lines, ext) == null);
                 }
                 if (parts != null && !nonReceipt) twoReceipts = PartsDisagree(parts, lines, rows, image == ImageRead.Read);
             }
@@ -448,7 +479,12 @@ public sealed class DeskAgent
                         if (analysis.CodeTable != null) c.CodeTable = analysis.CodeTable;
                     }
                 });
-            if (twoReceipts)
+            if (pageJoined)
+            {
+                rec.Status = StatusFirstPage;
+                _log.Info("image page without a total, joined to the next page");
+            }
+            else if (twoReceipts)
             {
                 // WO-127: two different receipts were joined: never register (its printed instant code is voided below).
                 rec.Status = StatusTwoReceipts;
@@ -494,6 +530,84 @@ public sealed class DeskAgent
     }
 
     const string StatusCashier = "سجّلها الكاشير يدوياً: بلا QR";
+    const string StatusFirstPage = "الصفحة الأولى من فاتورة طويلة: قُرئت مع الصفحة التالية";
+
+    /// <summary>WO-134: a browser page whose picture runs to its bottom edge (it may continue in the next job).</summary>
+    sealed class PageBreak
+    {
+        public int Width;
+        public long Arrived;
+        /// <summary>Set when the next job (a picture starting at its top edge) took this page as its first part.</summary>
+        public TaskCompletionSource<bool>? Follower;
+        public readonly TaskCompletionSource<(IReadOnlyList<string> First, IReadOnlyList<string> Second)?> Lines =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    readonly Dictionary<string, PageBreak> _pages = new();
+
+    /// <summary>WO-134: the next page must arrive within this long of the page before it.</summary>
+    public static readonly TimeSpan PageWindow = TimeSpan.FromSeconds(5);
+    static readonly long PageWindowTicks = (long)(PageWindow.TotalSeconds * System.Diagnostics.Stopwatch.Frequency);
+    /// <summary>WO-134: ink this close to a picture's edge (3 mm) means its text runs on past the page.</summary>
+    const int EdgeRows = 24;
+    /// <summary>WO-134: a browser page is at least ~250 mm at 203 dpi; a shorter picture is a receipt, never a page break.</summary>
+    const int PageMinRows = 2000;
+
+    static int FirstInkRow(MonoBitmap m) { for (int y = 0; y < m.Height; y++) if (!m.BlankRow(y)) return y; return m.Height; }
+    static int LastInkRow(MonoBitmap m) { for (int y = m.Height - 1; y >= 0; y--) if (!m.BlankRow(y)) return y; return -1; }
+
+    /// <summary>
+    /// WO-134: joins two browser pages. The later page (before != null) takes the earlier one's reads in front of its own
+    /// when the earlier read an invoice number and no total and this one a total and no invoice number (the two reads of
+    /// the joined page must still agree). The earlier page (mine != null) without a total waits for a next page for
+    /// PageWindow; when that page joins it, this page registers nothing (pageJoined).
+    /// </summary>
+    async Task<(IReadOnlyList<string>, IReadOnlyList<string>, bool)> JoinPagesAsync(PageBreak? before, PageBreak? mine,
+        IReadOnlyList<string> lines, IReadOnlyList<string> second, string printer)
+    {
+        var c = _cfg.Current;
+        ExtractResult Read(IReadOnlyList<string> l) =>
+            ReceiptExtractor.Extract(l, c.FieldsConfirmed ? c.LearnedInvoice : null, c.FieldsConfirmed ? c.LearnedTotal : null, ocr: true);
+        var own = Read(lines);
+        if (before != null)
+        {
+            bool join = false;
+            var got = await Task.WhenAny(before.Lines.Task, Task.Delay(TimeSpan.FromSeconds(90))).ConfigureAwait(false) == before.Lines.Task ? before.Lines.Task.Result : null;
+            if (got != null)
+            {
+                var prev = Read(got.Value.First);
+                join = prev.InvoiceNo != null && prev.Total == null && own.Total != null && own.InvoiceNo == null;
+            }
+            before.Follower!.TrySetResult(join);
+            if (join)
+            {
+                _log.Info("image page joined to the page before it");
+                return (got!.Value.First.Concat(lines).ToList(), got.Value.Second.Concat(second).ToList(), false);
+            }
+        }
+        if (mine != null)
+        {
+            bool joined = false;
+            if (own.InvoiceNo != null && own.Total == null)
+            {
+                // Wait for the next page to arrive (PageWindow from this page's arrival), then for its decision.
+                while (true)
+                {
+                    TaskCompletionSource<bool>? f;
+                    lock (_lock) f = mine.Follower;
+                    if (f != null) { joined = await Task.WhenAny(f.Task, Task.Delay(TimeSpan.FromSeconds(90))).ConfigureAwait(false) == f.Task && f.Task.Result; break; }
+                    if (System.Diagnostics.Stopwatch.GetTimestamp() - mine.Arrived > PageWindowTicks) break;
+                    await Task.Delay(100).ConfigureAwait(false);
+                }
+            }
+            lock (_lock)
+            {
+                if (_pages.TryGetValue(printer, out var cur) && cur == mine && (joined || mine.Follower == null)) _pages.Remove(printer);
+            }
+            if (joined) return (lines, second, true);
+        }
+        return (lines, second, false);
+    }
     const string StatusTwoReceipts = "وصلت فاتورتان معاً: سجّلها الكاشير يدوياً";
 
     /// <summary>
@@ -684,7 +798,14 @@ public sealed class DeskAgent
         if (rec.NonReceipt)
         {
             // WO-89: forwarded and nothing else (no QR, no report, no sample, not a failure).
-            rec.Status = analysis.Kind == ReceiptKind.Unknown ? "ليست فاتورة (أمر قصير للطابعة): بلا QR" : "ليست فاتورة (طلب مطبخ أو تحضير): بلا QR";
+            rec.Status = analysis.Kind == ReceiptKind.Unknown ? "ليست فاتورة (أمر قصير للطابعة): بلا QR" : ReceiptExtractor.NonSaleKind(lines, ext) switch
+            {
+                // WO-133: documents that are never a sale.
+                ReceiptExtractor.Refund => "ليست فاتورة بيع (مرتجع): بلا QR",
+                ReceiptExtractor.Report => "ليست فاتورة بيع (تقرير إغلاق أو وردية): بلا QR",
+                ReceiptExtractor.PreBill => "ليست فاتورة بيع (فاتورة مبدئية قبل الدفع): بلا QR",
+                _ => "ليست فاتورة (طلب مطبخ أو تحضير): بلا QR",
+            };
             return;
         }
         if (printerUnreachable)
@@ -715,7 +836,7 @@ public sealed class DeskAgent
                     break;
                 case ImageRead.NoEngine:
                     rec.Status = "فاتورة صورة: قراءة صور الفواتير غير متاحة على هذا الجهاز، بلا QR";
-                    SetProblem(Problems.OcrUnavailable);
+                    SetProblem(Problems.OcrUnavailable, _ocr?.Failure);
                     await ReportAsync("warn", "other", "image receipt: no OCR engine (" + analysis.Reason + ")", job).ConfigureAwait(false);
                     break;
                 default:
@@ -811,7 +932,7 @@ public sealed class DeskAgent
         {
             rec.Registered = true;
             ClearProblem(Problems.Offline, Problems.RateLimited, Problems.ParseFailed, Problems.Rejected, Problems.OutOfRange,
-                Problems.ImageUnreadable, Problems.PrinterUnreachable);
+                Problems.ImageUnreadable, Problems.PrinterUnreachable, Problems.ClockWrong);
             if (ValidCode(res.Value.Code)) Remember(invoiceKey, res.Value.Code); // a reprint prints this code at once
             if (!_cfg.Current.QrEnabled) { rec.Status = "مسجّلة (أوقف صاحب المحل QR)"; return; }
             var c = _cfg.Current;
@@ -847,7 +968,7 @@ public sealed class DeskAgent
         if (res.Transient)
         {
             _queue.Enqueue("receipt", req);
-            SetProblem(res.Status == 429 ? Problems.RateLimited : Problems.Offline);
+            if (res.Status == 429) SetProblem(Problems.RateLimited); else SetOffline();
             rec.Status = res.Status == 429 ? "حد الطلبات: بلا QR، تُرسل لاحقاً" : "لا اتصال: بلا QR، تُرسل لاحقاً";
             await ReportAsync("warn", "other", $"receipt queued: {res}").ConfigureAwait(false);
             return;
@@ -1052,7 +1173,7 @@ public sealed class DeskAgent
         {
             rec.Registered = true;
             ClearProblem(Problems.Offline, Problems.RateLimited, Problems.ParseFailed, Problems.Rejected, Problems.OutOfRange,
-                Problems.ImageUnreadable, Problems.PrinterUnreachable);
+                Problems.ImageUnreadable, Problems.PrinterUnreachable, Problems.ClockWrong);
             if (req.Code != null && res.Value.Code != req.Code)
             {
                 // Accepted edge case: another till registered this invoice first. Its code stands, this slip's is void.
@@ -1071,7 +1192,7 @@ public sealed class DeskAgent
         {
             // The printed code stays this receipt's: the queue binds it when the server answers again.
             _queue.Enqueue("receipt", req);
-            SetProblem(res.Status == 429 ? Problems.RateLimited : Problems.Offline);
+            if (res.Status == 429) SetProblem(Problems.RateLimited); else SetOffline();
             rec.Status = printedText + "، يُسجَّل عند عودة الاتصال";
             await ReportAsync("warn", "other", $"receipt queued with its pool code: {res}").ConfigureAwait(false);
         }
@@ -1441,6 +1562,13 @@ public sealed class DeskAgent
         catch (Exception ex) { _log.Warn("problem not saved: " + ex.GetType().Name); }
     }
 
+    /// <summary>WO-135: «offline», or the wrong PC date when that is the likely cause (the real PC clock, never a test's).</summary>
+    void SetOffline()
+    {
+        var day = WrongClock(Amman.PcNow, BuildDate);
+        SetProblem(day != null ? Problems.ClockWrong : Problems.Offline, day);
+    }
+
     public void ClearProblem(params string[] codes)
     {
         var p = _cfg.Current.LastProblem;
@@ -1494,7 +1622,7 @@ public sealed class DeskAgent
                 c.UpdateUrl = newer ? v.DownloadUrl : null;
             });
             if (offsetMs != null) Amman.Correction = TimeSpan.FromMilliseconds(offsetMs.Value);
-            ClearProblem(Problems.Offline, Problems.RateLimited);
+            ClearProblem(Problems.Offline, Problems.RateLimited, Problems.ClockWrong);
             if (newer) UpdateAvailable?.Invoke(v.LatestVersion!.Trim(), v.DownloadUrl!);
             if (v.FieldsConfirmed != null) ApplyOwnerFields(v.FieldsConfirmed);
             await SendFieldsAsync().ConfigureAwait(false);
@@ -1506,7 +1634,7 @@ public sealed class DeskAgent
         else
         {
             _log.Warn($"heartbeat: {res}");
-            if (res.Status == 0) SetProblem(Problems.Offline);
+            if (res.Status == 0) SetOffline();
         }
         return res;
     }
@@ -1594,13 +1722,31 @@ public sealed class DeskAgent
         return res;
     }
 
+    /// <summary>WO-135: the day this build was made (Core's BuildDate metadata), or null.</summary>
+    public static DateTime? BuildDate { get; } = typeof(DeskAgent).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
+        .OfType<System.Reflection.AssemblyMetadataAttribute>().Where(a => a.Key == "BuildDate")
+        .Select(a => DateTime.TryParseExact(a.Value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var d) ? d : (DateTime?)null)
+        .FirstOrDefault();
+
+    /// <summary>
+    /// WO-135: the PC's date («dd.MM.yyyy») when it is more than a day before this build: HTTPS then fails, so a failed
+    /// connection is really the clock. Null when the date is plausible or the build day is unknown.
+    /// </summary>
+    public static string? WrongClock(DateTimeOffset pcNow, DateTime? build)
+    {
+        if (build is not { } b) return null;
+        if (pcNow.UtcDateTime >= b.AddDays(-1)) return null;
+        return pcNow.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture);
+    }
+
     /// <summary>Arabic text for a pairing error.</summary>
     public static string PairError(ApiResult<PairResponse> r) => r.Error switch
     {
         "CODE_NOT_FOUND" => "رمز الربط غير صحيح. تأكد من الرمز في لوحة التحكم ثم أعد المحاولة.",
         "CODE_EXPIRED" => "انتهت صلاحية رمز الربط (10 دقائق). أنشئ رمزاً جديداً من الإعدادات ← دايماً ديسك.",
         "RATE_LIMITED" => "محاولات كثيرة. انتظر قليلاً ثم أعد المحاولة.",
-        "NETWORK" or "TIMEOUT" => "لا يوجد اتصال بالخادم. تأكد من اتصال الإنترنت ثم أعد المحاولة.",
+        "NETWORK" or "TIMEOUT" => WrongClock(Amman.PcNow, BuildDate) is { } day ? Problems.Describe(Problems.ClockWrong, day)
+            : "لا يوجد اتصال بالخادم. تأكد من اتصال الإنترنت ثم أعد المحاولة.",
         _ => r.Message ?? $"تعذّر الربط (الرمز {r.Status}). أعد المحاولة، وإن تكرر ذلك فتواصل مع دعم دايماً.",
     };
 }
