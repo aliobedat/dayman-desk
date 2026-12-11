@@ -20,7 +20,8 @@ public static class ReceiptMatrixTests
 
     // ---------- templates ----------
 
-    sealed record Template(string Name, Func<string, decimal, int, string[]> Lines, bool ArabicIndic = false);
+    /// <param name="Confirm">Lines the owner confirmed (invoice, total) on an earlier receipt of this layout; null: heuristics only.</param>
+    sealed record Template(string Name, Func<string, decimal, int, string[]> Lines, bool ArabicIndic = false, (int inv, int tot)? Confirm = null);
 
     static string F(decimal d) => d.ToString("0.000", CultureInfo.InvariantCulture);
     /// <summary>A label and an amount spread over the paper's columns.</summary>
@@ -52,6 +53,10 @@ public static class ReceiptMatrixTests
             Row("الإجمالي:", Indic(F(t)) + " د.أ", w), "شكرا لزيارتكم" }, ArabicIndic: true),
         new("fils", (i, t, w) => new[] { "بقالة الحي", "رقم الفاتورة: " + i, Row("خبز", "500 فلس", w),
             Row("المجموع", ((long)(t * 1000)).ToString(CultureInfo.InvariantCulture) + " فلس", w) }),
+        // Al-Hunaini (Dec 2026): the invoice number printed alone, no label, above the item table's header, under a daily
+        // queue number (a white-on-black bar on paper) and the cashier line. Learned from the owner's confirmation.
+        new("unlabeled-invoice", (i, t, w) => new[] { "الهنيني", "الكاشير: مسائي", "11:27:55PM 12/11/2026", "133", i,
+            "السلعة السعر الكمية المجموع", "شاورما 1 " + F(t) + " " + F(t), Row("المجموع", F(t), w) }, Confirm: (4, 7)),
     };
 
     static readonly string[] KitchenLines = { "طلب مطبخ", "طاولة 4", "شاورما عربي 2", "بدون بصل" };
@@ -233,6 +238,16 @@ public static class ReceiptMatrixTests
         var errs = new List<string>();
         var rig = new Rig();
         rig.Read = m => OcrFor(c, m);
+        if (c.T.Confirm is { } cf)
+        {
+            // Confirmed on an earlier receipt of the same layout (another invoice number and total), as the agent decoded it.
+            var seen = c.T.Lines("5683", 0.25m, c.Cols);
+            var lines = c.K == Kind.Image ? seen.ToList() : ReceiptAnalyzer.Analyze(Text(c.K, seen, true, true)).Lines.ToList();
+            var inv = ReceiptExtractor.LearnInvoice(lines, cf.inv)?.field;
+            var tot = ReceiptExtractor.LearnTotal(lines, cf.tot)?.field;
+            if (inv == null || tot == null) return new() { "confirmation not learnable" };
+            rig.Cfg.Update(x => { x.LearnedInvoice = inv; x.LearnedTotal = tot; });
+        }
         var (steps, lastParts, kitchen, expected) = Plan(c);
         var tasks = new List<(int seq, Task<ReceiptRecord> t)>();
         long seq = 0;

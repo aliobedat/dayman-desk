@@ -45,6 +45,16 @@ public sealed class LearnedField
     public int Position { get; set; }
     /// <summary>Invoice only: which number-like token of the value line (0 = first).</summary>
     public int TokenIndex { get; set; }
+    /// <summary>
+    /// Invoice only (Al-Hunaini hotfix): the value is an unlabeled number alone on the line just above the label line
+    /// (a fixed line under it, such as the item table's header), or on the label line itself when the OCR joined them.
+    /// </summary>
+    public bool ValueAbove { get; set; }
+    /// <summary>
+    /// ValueAbove only: the digits of the confirmed number. A later number with fewer is another bare number (a daily
+    /// queue number printed nearby), never this invoice number, which only grows.
+    /// </summary>
+    public int MinDigits { get; set; }
 }
 
 /// <summary>
@@ -276,13 +286,41 @@ public static class ReceiptExtractor
         int ti = 0;
         if (preferredValue != null) { int k = tokens.ToList().IndexOf(preferredValue); if (k >= 0) ti = k; }
         var (label, shape, next, labelIndex) = LabelFor(lines, index, forceShape);
+        bool above = false;
+        if (!forceShape && BelowAnchor(lines, index, label != null && next) is { } below)
+            (label, shape, next, labelIndex, above) = (below, null, false, index + 1, true);
+        // A number under another field's label (cashier, phone, tax) is never learned by that label: it names a person
+        // or a shift, not the invoice («الكاشير: مسائي» above a queue number).
+        else if (label != null && next && Excluded(new Line(lines[index - 1]))) return null;
         if (label == null && shape == null) return null;
         return (new LearnedField
         {
-            Label = label ?? "", Shape = shape, ValueOnNextLine = next, Position = labelIndex, TokenIndex = ti,
+            Label = label ?? "", Shape = shape, ValueOnNextLine = next, Position = labelIndex, TokenIndex = ti, ValueAbove = above,
+            MinDigits = above ? tokens[ti].Count(char.IsDigit) : 0,
             Neighbor = shape != null ? InvoiceNeighbor(lines.Select(ShapeKey).ToList(), labelIndex) : null,
         }, tokens[ti]);
     }
+
+    /// <summary>
+    /// Al-Hunaini hotfix: the label key of the line under a chosen bare-number line, when that line is a fixed anchor (letters,
+    /// no number, not another field's label, not an invoice label) and the line above names no invoice. Else null.
+    /// </summary>
+    static string? BelowAnchor(IReadOnlyList<string> lines, int index, bool labelAbove)
+    {
+        if (index + 1 >= lines.Count || !BareNumber(lines[index])) return null;
+        // An invoice label above the number stays its label (the usual «رقم الفاتورة» over its value).
+        if (labelAbove && !Excluded(new Line(lines[index - 1])) && IsInvoiceLabel(new Line(lines[index - 1]))) return null;
+        var below = new Line(lines[index + 1]);
+        if (!HasLetters(below.Key) || InvoiceTokens(below.Raw).Count > 0 || Excluded(below) || IsInvoiceLabel(below)) return null;
+        return below.Key;
+    }
+
+    /// <summary>A line holding one invoice-like token and no letters («5683»).</summary>
+    static bool BareNumber(string raw) => !LabelKey(raw).Any(char.IsLetter) && InvoiceTokens(raw).Count == 1;
+
+    static bool Excluded(Line l) => ContainsAny(l.Fwd, InvoiceExclude) || ContainsAny(l.Rev, InvoiceExclude);
+
+    static bool IsInvoiceLabel(Line l) => InvoiceLabels.Any(lb => Find(l.Fwd, lb).idx >= 0 || FindRev(l, lb).idx >= 0);
 
     /// <summary>Learns the total field from the line the owner chose; null when it holds no amount.</summary>
     public static (LearnedField field, decimal value)? LearnTotal(IReadOnlyList<string> lines, int index, bool forceShape = false)
@@ -320,7 +358,7 @@ public static class ReceiptExtractor
     {
         if (index < 0 || index >= lines.Count) return "اضغط أولاً على سطر رقم الفاتورة في الفاتورة.";
         if (InvoiceTokens(lines[index]).Count == 0) return "السطر المختار لرقم الفاتورة لا يحوي رقماً. اختر السطر الذي يظهر فيه رقم الفاتورة.";
-        if (LearnInvoice(lines, index) == null) return "لا يستطيع البرنامج تمييز سطر رقم الفاتورة هذا في الفواتير التالية: لا عنوان فيه ولا في السطر الذي فوقه. اختر السطر الذي يظهر فيه رقم الفاتورة مع عنوانه.";
+        if (LearnInvoice(lines, index) == null) return "لا يستطيع البرنامج تمييز سطر رقم الفاتورة هذا في الفواتير التالية: لا عنوان له فيه ولا فوقه، ولا سطر ثابت تحته. اختر السطر الذي يظهر فيه رقم الفاتورة مع عنوانه، أو الرقم الذي فوق عناوين جدول الأصناف.";
         return null;
     }
 
@@ -480,7 +518,12 @@ public static class ReceiptExtractor
             if (f == null) return;
             var hits = !string.IsNullOrEmpty(f.Shape) ? ShapeMatches(lines, f, fromBottom).hits
                 : !string.IsNullOrEmpty(f.Label) ? Matches(lines, f, fromBottom, ocr: true) : Enumerable.Empty<int>();
-            foreach (int i in hits) if ((f.ValueOnNextLine ? i + 1 : i) < lines.Count) set.Add(f.ValueOnNextLine ? i + 1 : i);
+            foreach (int i in hits)
+            {
+                // The bare number above the anchor only: a re-read of the anchor line (its words blanked) adds nothing.
+                if (f.ValueAbove) { if (i > 0) set.Add(i - 1); continue; }
+                if ((f.ValueOnNextLine ? i + 1 : i) < lines.Count) set.Add(f.ValueOnNextLine ? i + 1 : i);
+            }
         }
         Learned(inv, learnedInvoice, false);
         Learned(tot, learnedTotal, true);
@@ -540,6 +583,24 @@ public static class ReceiptExtractor
 
     static (string? value, double conf, string? line) ApplyInvoice(List<Line> lines, LearnedField f, bool ocr)
     {
+        if (f.ValueAbove)
+        {
+            if (string.IsNullOrEmpty(f.Label)) return (null, 0, null);
+            bool Long(string v) => v.Count(char.IsDigit) >= f.MinDigits;
+            foreach (int i in Matches(lines, f, fromBottom: false, ocr))
+            {
+                var own = TokensWithDecimals(lines[i].Cased, 0, lines[i].Cased.Length);
+                // The OCR joined the number to its anchor line: only a lone all-digit number of 3 digits or more, never OCR noise.
+                if (own.Count == 1 && own[0].Length >= 3 && own[0].All(char.IsDigit) && Long(own[0])) return (own[0], LearnedConfidence, lines[i].Raw);
+                // The anchor line holds no number and the line above holds only the number.
+                if (own.Count == 0 && i > 0 && BareNumber(lines[i - 1].Raw))
+                {
+                    var v = TokensWithDecimals(lines[i - 1].Cased, 0, lines[i - 1].Cased.Length)[0];
+                    if (Long(v)) return (v, LearnedConfidence, lines[i - 1].Raw);
+                }
+            }
+            return (null, 0, null);
+        }
         if (!string.IsNullOrEmpty(f.Shape))
         {
             var (hits, counts) = ShapeMatches(lines, f, fromBottom: false);

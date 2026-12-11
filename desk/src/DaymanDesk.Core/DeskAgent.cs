@@ -1354,6 +1354,14 @@ public sealed class DeskAgent
             c.LearnedTotal = tot.Value.field;
             c.FieldsConfirmed = true;
             c.FieldsOcrLanguage = p.FromImage ? p.OcrLanguage : null;
+            // Al-Hunaini hotfix: an unlabeled number has only its position; the confirmed value starts the plausibility
+            // check (WO-129) at once, so a neighbouring bare number (a daily queue number) is never taken for it.
+            if (inv.Value.field.ValueAbove)
+            {
+                string v = ReceiptExtractor.CleanInvoice(inv.Value.value);
+                c.RecentInvoices.Remove(v);
+                c.RecentInvoices.Add(v);
+            }
         });
         // WO-97: the sample on the owner's dashboard is done too (acknowledged on the next heartbeat).
         lock (_lock) { if (_remote != null) _appliedSampleId = _remote.SampleId; _pending = null; _remote = null; _remoteProblem = null; }

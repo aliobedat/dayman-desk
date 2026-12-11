@@ -1369,6 +1369,45 @@ public static class AnyPosTests
         Assert.True(rec.QrPrinted, "registered after confirmation: " + rec.Status);
     }
 
+    /// <summary>
+    /// Al-Hunaini (Desk 2.5.18, Dec 2026): the invoice number is printed alone, with no label, above the item table's header,
+    /// under a daily queue number (a white-on-black bar) and the cashier line. The lines exactly as the shop's «تأكيد الحقول»
+    /// showed them (fixture values, no customer data). The owner picks «5683» and the total; later receipts register.
+    /// </summary>
+    static string[] Hunaini(string queue, string invoice, string total, string kind = "سفري", bool joined = false) =>
+        new[] { "ed |", "download.jpg", "الهنيني", "11:27:55PM 12/11/2026", "الكاشير مسائي", queue }
+            .Concat(kind.Length > 0 ? new[] { kind } : Array.Empty<string>())
+            .Concat(joined ? new[] { invoice + " السلعة السعر الكمية المجموع" } : new[] { invoice, "السلعة السعر الكمية المجموع" })
+            .Concat(new[] { "مياه صغير " + total + " 1.00 " + total, "المجموع " + total }).ToArray();
+
+    public static async Task TestUnlabeledInvoiceAboveTableHeaderLearned()
+    {
+        var rig = new Rig(confirmed: false);
+        var first = Hunaini("133", "5683", "0.25", kind: "");
+        rig.Ocr.Read = _ => first;
+        await rig.Agent.ProcessJobAsync(Receipts.Raster(), 5, 1);
+        var p = rig.Asked.Single();
+        int inv = Array.IndexOf(first, "5683"), tot = Array.IndexOf(first, "المجموع 0.25");
+        Assert.Equal(tot, p.TotalLine, "the total line is detected");
+        Assert.Equal<string?>(null, ReceiptExtractor.InvoiceLineProblem(p.Lines, inv), "the window accepts the bare invoice line");
+        Assert.Equal("5683", ReceiptExtractor.LearnInvoice(p.Lines, inv)!.Value.value, "and shows its value");
+        // The queue number under the cashier line is another field's: never learned by «الكاشير».
+        Assert.True(ReceiptExtractor.InvoiceLineProblem(p.Lines, Array.IndexOf(first, "133")) != null, "queue number refused");
+        Assert.Equal<string?>(null, rig.Agent.ConfirmFields(p, inv, tot), "confirmed");
+        Assert.True(rig.Cfg.Current.LearnedInvoice!.ValueAbove, "learned by the line under it");
+
+        async Task<ReceiptRecord> Next(string[] lines) { rig.Ocr.Read = _ => lines; return await rig.Agent.ProcessJobAsync(Receipts.Raster(), 5, 1); }
+        var rec = await Next(Hunaini("134", "5684", "1.350"));
+        Assert.True(rec.QrPrinted, "later receipt registers: " + rec.Status);
+        rec = await Next(Hunaini("135", "5685", "4.500", kind: "محلي", joined: true));
+        Assert.True(rec.QrPrinted, "dine-in, the OCR joined the number to the header: " + rec.Status);
+        var sent = rig.Calls("/receipt").Select(b => JsonDocument.Parse(b).RootElement.GetProperty("invoiceNo").GetString()).ToList();
+        Assert.True(sent.SequenceEqual(new[] { "5684", "5685" }), "invoice numbers sent: " + string.Join(",", sent));
+        // The invoice line lost by the OCR: the queue number right above the header is never taken for it.
+        rec = await Next(Hunaini("136", "", "2.000", kind: "").Where(l => l.Length > 0).ToArray());
+        Assert.True(!rec.QrPrinted && rig.Calls("/receipt").Count == 2, "no QR without the invoice number: " + rec.Status);
+    }
+
     public static async Task TestImageReceiptDoubtfulTotalNoQr()
     {
         var rig = new Rig();
