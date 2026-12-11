@@ -1408,6 +1408,59 @@ public static class AnyPosTests
         Assert.True(!rec.QrPrinted && rig.Calls("/receipt").Count == 2, "no QR without the invoice number: " + rec.Status);
     }
 
+    /// <summary>
+    /// Al-Hunaini on 2.5.19 (Dec 2026): confirmed on a clean read of the table header, the next receipt's header came back
+    /// with one word misread (Tesseract on the real layout: «السعر» read «pall»), so the learned anchor (the whole line
+    /// within 3 letters) missed: total read, invoice «-», no QR. Most of the header's words now find it; the value rules stay.
+    /// </summary>
+    public static async Task TestUnlabeledInvoiceAnchorSurvivesMisreadHeaderWord()
+    {
+        var rig = new Rig(confirmed: false);
+        var first = Hunaini("133", "5683", "0.25", kind: "");
+        rig.Ocr.Read = _ => first;
+        await rig.Agent.ProcessJobAsync(Receipts.Raster(), 5, 1);
+        var p = rig.Asked.Single();
+        Assert.Equal<string?>(null, rig.Agent.ConfirmFields(p, Array.IndexOf(first, "5683"), Array.IndexOf(first, "المجموع 0.25")), "confirmed");
+
+        // The receipt as read with the table header misread; joined: the OCR put the number on the header line.
+        string[] Garbled(string queue, string invoice, string total, string header, bool joined = false) =>
+            new[] { "ed |", "download.jpg", "الهنيني", "11:27:55PM 12/11/2026", "الكاشير مسائي", queue, "سفري" }
+                .Concat(joined ? new[] { invoice + " " + header } : new[] { invoice, header })
+                .Concat(new[] { "مياه صغير " + total + " 1.00 " + total, "المجموع " + total }).Where(l => l.Length > 0).ToArray();
+        async Task<ReceiptRecord> Next(string[] lines) { rig.Ocr.Read = _ => lines; return await rig.Agent.ProcessJobAsync(Receipts.Raster(), 5, 1); }
+
+        var rec = await Next(Garbled("134", "5684", "1.150", "السلعة pall الكمية المجموع"));
+        Assert.True(rec.QrPrinted, "one header word misread, number on its own line: " + rec.Status);
+        rec = await Next(Garbled("135", "5685", "2.500", "لسلعة السعر الكميه المجموحع", joined: true));
+        Assert.True(rec.QrPrinted, "header letters off and the number joined to it: " + rec.Status);
+        // Only two of the header's four words: not the anchor (never a guess).
+        rec = await Next(Garbled("136", "5686", "3.000", "paul asLuwJl الكمية المجموع"));
+        Assert.True(!rec.QrPrinted, "half the header is not the anchor: " + rec.Status);
+        // The queue number right above a misread header, the invoice line lost: never taken (fewer digits).
+        rec = await Next(Garbled("137", "", "2.000", "السلعة pall الكمية المجموع"));
+        Assert.True(!rec.QrPrinted, "no QR without the invoice number: " + rec.Status);
+        var sent = rig.Calls("/receipt").Select(b => JsonDocument.Parse(b).RootElement.GetProperty("invoiceNo").GetString()).ToList();
+        Assert.True(sent.SequenceEqual(new[] { "5684", "5685" }), "invoice numbers sent: " + string.Join(",", sent));
+    }
+
+    public static async Task TestUnlabeledInvoiceThreeWordAnchorNeedsAllWords()
+    {
+        var rig = new Rig(confirmed: false);
+        string[] R(string invoice, string total, string header) =>
+            new[] { "مطعم", "11:27:55PM 12/11/2026", "الكاشير مسائي", invoice, header, "مياه صغير " + total + " 1.00 " + total, "المجموع " + total };
+        var first = R("5683", "0.25", "السلعة السعر المجموع");
+        rig.Ocr.Read = _ => first;
+        await rig.Agent.ProcessJobAsync(Receipts.Raster(), 5, 1);
+        var p = rig.Asked.Single();
+        Assert.Equal<string?>(null, rig.Agent.ConfirmFields(p, Array.IndexOf(first, "5683"), Array.IndexOf(first, "المجموع 0.25")), "confirmed");
+        rig.Ocr.Read = _ => R("5684", "1.150", "السلعة pall المجموع");
+        var rec = await rig.Agent.ProcessJobAsync(Receipts.Raster(), 5, 1);
+        Assert.True(!rec.QrPrinted, "two of a three-word header is not the anchor: " + rec.Status);
+        rig.Ocr.Read = _ => R("5685", "2.500", "السلعه السعر المجموع");
+        rec = await rig.Agent.ProcessJobAsync(Receipts.Raster(), 5, 1);
+        Assert.True(rec.QrPrinted, "all three words (one letter off) is the anchor: " + rec.Status);
+    }
+
     public static async Task TestImageReceiptDoubtfulTotalNoQr()
     {
         var rig = new Rig();

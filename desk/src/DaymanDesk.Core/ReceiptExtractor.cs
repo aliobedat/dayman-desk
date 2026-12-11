@@ -315,7 +315,10 @@ public static class ReceiptExtractor
         return below.Key;
     }
 
-    /// <summary>A line holding one invoice-like token and no letters («5683»).</summary>
+    /// <summary>Al-Hunaini hotfix 2: the distinct words of a line key with 3 letters or more («السلعه», «المجموع»).</summary>
+    static List<string> AnchorWords(string key) =>
+        key.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Where(w => w.Count(char.IsLetter) >= 3).Distinct().ToList();
+
     static bool BareNumber(string raw) => !LabelKey(raw).Any(char.IsLetter) && InvoiceTokens(raw).Count == 1;
 
     static bool Excluded(Line l) => ContainsAny(l.Fwd, InvoiceExclude) || ContainsAny(l.Rev, InvoiceExclude);
@@ -427,6 +430,21 @@ public static class ReceiptExtractor
         {
             int max = Math.Max(1, label.Length / 7);
             for (int i = 0; i < lines.Count; i++) if (Edits(lines[i].Key, label, max) <= max) hits.Add(i);
+        }
+        // Al-Hunaini hotfix 2, OCR only: the anchor of an unlabeled invoice number is a line of several words (the item
+        // table's header), and the OCR misreads a different word of it on each receipt («السعر» read «pall»). It matches
+        // when most of its words are on the line, each as printed, on its letter skeleton, or one letter off. The value
+        // rules in ApplyInvoice (a lone number above it or on it, MinDigits, the drift check, two reads) are unchanged.
+        if (hits.Count == 0 && ocr && f.ValueAbove)
+        {
+            var want = AnchorWords(label);
+            if (want.Count >= 3)
+                for (int i = 0; i < lines.Count; i++)
+                {
+                    var have = AnchorWords(lines[i].Key);
+                    int found = want.Count(w => have.Any(h => h == w || Skeleton(h) == Skeleton(w) || (w.Length >= 5 && Edits(h, w, 1) <= 1)));
+                    if (found >= 3 && found * 2 > want.Count) hits.Add(i); // all of 3, 3 of 4, a majority above
+                }
         }
         // WO-134, OCR only: the label's words without the currency and the short OCR noise around the amount
         // («الإجمالي: 13.750 i.>» learned, «الإجمالي: 12.750 La» read: both «الاجمالي»). A total never matches a line
