@@ -419,13 +419,13 @@ sealed class MainForm : Form
     TabPage ReceiptsTab()
     {
         var page = new TabPage("الفواتير") { BackColor = Ui.Canvas, Padding = new Padding(20, 8, 20, 8) };
-        foreach (var (h, w) in new[] { ("الوقت", 90), ("النوع", 80), ("رقم الفاتورة", 140), ("المجموع", 100), ("الثقة", 70), ("الحالة", 360) })
+        foreach (var (h, w) in new[] { ("الوقت", 90), ("النوع", 80), ("رقم الفاتورة", 140), ("المجموع", 100), ("الثقة", 70), ("مدة القراءة", 90), ("الحالة", 360) })
             _list.Columns.Add(h, w);
         // Clean rows: taller (an empty image list sets the row height), no grid lines, columns that fill the width
         // (status widest, no horizontal scroll), and a painted header in muted text without separators.
         _list.SmallImageList = new ImageList { ImageSize = new Size(1, Ui.Px(34)) };
         _list.HeaderStyle = ColumnHeaderStyle.None;
-        int[] weights = { 90, 80, 140, 100, 70, 360 };
+        int[] weights = { 90, 80, 140, 100, 70, 90, 360 };
         var header = new Panel { Dock = DockStyle.Top, Height = Ui.Px(36), BackColor = Ui.Surface };
         _fit = Fit;
         void Fit()
@@ -838,6 +838,8 @@ sealed class MainForm : Form
         item.SubItems.Add(Ui.Latin(r.InvoiceNo ?? "-"));
         item.SubItems.Add(Ui.Latin(r.Total?.ToString("0.000", CultureInfo.InvariantCulture) ?? "-"));
         item.SubItems.Add(Ui.Latin(r.Kind != ReceiptKind.Unknown && !r.NonReceipt && r.Confidence > 0 ? ((int)Math.Round(r.Confidence * 100)).ToString(CultureInfo.InvariantCulture) + "%" : "-"));
+        // WO-139: how long the OCR took on an image receipt (ms), else "-".
+        item.SubItems.Add(Ui.Latin(r.OcrMs is long ms ? ms.ToString(CultureInfo.InvariantCulture) + " ms" : "-"));
         item.SubItems.Add(Ui.Latin(r.Status));
         if (!r.Registered && r.Status.Contains("بلا QR")) item.ForeColor = Ui.Muted;
         _list.Items.Insert(0, item);

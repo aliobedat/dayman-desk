@@ -68,7 +68,9 @@ public static class AnyPosTests
     {
         public Func<MonoBitmap, IReadOnlyList<string>?> Read = _ => null;
         public readonly List<MonoBitmap> Seen = new();
-        public Func<MonoBitmap, string, string?> ReadLine = (_, _) => null;
+        /// <summary>Null: reads perfectly (WO-139: the value the last page read showed).</summary>
+        public Func<MonoBitmap, string, string?>? ReadLine;
+        IReadOnlyList<string>? _last;
         /// <summary>WO-105: how long one page read takes.</summary>
         public int DelayMs;
         public async Task<IReadOnlyList<OcrLine>?> ReadAsync(MonoBitmap image)
@@ -76,9 +78,12 @@ public static class AnyPosTests
             lock (Seen) Seen.Add(image);
             if (DelayMs > 0) await Task.Delay(DelayMs);
             var r = Read(image);
+            if (r != null && image.Height >= 100) _last = r;
             return r == null ? null : (IReadOnlyList<OcrLine>)r.Select((t, i) => new OcrLine(t, i * 10, i * 10 + 8)).ToList();
         }
-        public Task<string?> ReadLineAsync(MonoBitmap crop, string allowedChars) => Task.FromResult(ReadLine(crop, allowedChars));
+        public Task<IReadOnlyList<OcrLine>?> ReadBlockAsync(MonoBitmap image) => Task.FromResult<IReadOnlyList<OcrLine>?>(null); // WO-139: no block read
+        public Task<string?> ReadLineAsync(MonoBitmap crop, string allowedChars) =>
+            Task.FromResult(ReadLine != null ? ReadLine(crop, allowedChars) : PerfectLine.Of(_last, allowedChars));
         public string? LanguageTag { get; set; }
         public string? Failure { get; set; }
     }
@@ -267,15 +272,21 @@ public static class AnyPosTests
     /// <summary>WO-128: small print (short text lines) is read at 2x then 3x; normal print at 1x then 2x.</summary>
     public static async Task TestSmallPrintReadAt2xThen3x()
     {
-        foreach (var (rows, want) in new[] { (10, "1152,1728"), (24, "576,1152") })
+        foreach (var (rows, pageWidth, k) in new[] { (10, 1152, 3), (24, 576, 2) })
         {
             var m = new MonoBitmap(576, 200);
             for (int top = 5; top + rows < 200; top += rows + 8)
                 for (int y = top; y < top + rows; y++) for (int x = 100; x < 400; x += 3) m.Pixels[y * 576 + x] = 1;
             Assert.Equal(rows, m.TextLineHeight(), "line height");
-            var ocr = new FakeOcr { Read = _ => new[] { "رقم الفاتورة 64", "المجموع الكلي 3.50" } };
+            var page = new[] { "رقم الفاتورة 64", "المجموع الكلي 3.50" };
+            var rowReads = new List<int>();
+            var ocr = new FakeOcr { Read = _ => page, ReadLine = (crop, chars) => { rowReads.Add(crop.Width); return PerfectLine.Of(page, chars); } };
             await OcrText.ReadTwiceAsync(ocr, m, null, null);
-            Assert.Equal(want, string.Join(",", ocr.Seen.Select(b => b.Width).Distinct()), "page read widths");
+            // WO-139: one page read; the invoice and total rows read again at the bigger scale.
+            Assert.Equal(pageWidth, ocr.Seen.Select(b => b.Width).Single(), "page read width");
+            // The rows on a white margin, scaled k times (576 columns plus the margin); small print also tight (WO-138).
+            Assert.True(rowReads.All(w => w % k == 0 && w >= 576 * k && w < 640 * k), "row reads at " + k + "x: " + string.Join(",", rowReads));
+            Assert.Equal(k == 3 ? 4 : 2, rowReads.Count, "row reads");
         }
     }
 
@@ -286,10 +297,13 @@ public static class AnyPosTests
         var m = new MonoBitmap(576, height);
         for (int top = 5; top + 10 < height; top += 18)
             for (int y = top; y < top + 10; y++) for (int x = 100; x < 400; x += 3) m.Pixels[y * 576 + x] = 1;
-        var ocr = new FakeOcr { Read = _ => new[] { "رقم الفاتورة 64", "المجموع الكلي 3.50" } };
+        var page = new[] { "رقم الفاتورة 64", "المجموع الكلي 3.50" };
+        var rows = new List<int>();
+        var ocr = new FakeOcr { Read = _ => page, ReadLine = (crop, chars) => { rows.Add(crop.Width); return PerfectLine.Of(page, chars); } };
         var logged = new List<string>();
         await OcrText.ReadTwiceAsync(ocr, m, null, null, log: logged.Add);
-        Assert.Equal("576,1152", string.Join(",", ocr.Seen.Select(b => b.Width).Distinct()), "page read widths");
+        Assert.Equal(576, ocr.Seen.Select(b => b.Width).Single(), "page read width");
+        Assert.True(rows.All(w => w % 2 == 0 && w > 1152 && w < 1280), "row reads at 2x: " + string.Join(",", rows));
         Assert.Equal(1, logged.Count, "logged once");
     }
 
@@ -337,7 +351,7 @@ public static class AnyPosTests
                 Read = b => b.Width == 576 ? new[] { "رقم الفاتورة 64", "المجموع الكلي 3.50" } : new[] { "رقم الفاتورة 64" },
                 ReadLine = (crop, chars) => crop.Width == 576 ? null : chars.Contains('#') ? "64" : lineTotal,
             };
-            var (first, second) = await OcrText.ReadTwiceAsync(ocr, m, null, null);
+            var (first, second, _) = await OcrText.ReadTwiceAsync(ocr, m, null, null);
             var a = ReceiptExtractor.Extract(first!, ocr: true);
             var b = ReceiptExtractor.Extract(second!, ocr: true);
             Assert.Equal(agree, ReceiptExtractor.SameRead(a, b), "reads agree when the 2x lines say " + lineTotal);
@@ -349,7 +363,7 @@ public static class AnyPosTests
     {
         var m = new MonoBitmap(576, 100);
         var ocr = new FakeOcr { Read = _ => new[] { "طاولة 4", "شاورما عربي" } };
-        var (first, second) = await OcrText.ReadTwiceAsync(ocr, m, null, null);
+        var (first, second, _) = await OcrText.ReadTwiceAsync(ocr, m, null, null);
         Assert.True(ocr.Seen.All(b => b.Width == 576), "no 2x page read");
         Assert.True(first!.SequenceEqual(second!), "the first read stands as the second");
     }
@@ -637,9 +651,10 @@ public static class AnyPosTests
 
     public static async Task TestOcrReadsMustAgree()
     {
-        // The 2x read sees a different total: no QR.
+        // WO-139: the total's row read at 2x (digits, then the whole row) gives a different total: no QR.
         var rig = new Rig();
         rig.Ocr.Read = b => b.Width > 600 ? OcrReceipt.Select(l => l.Replace("٦ ٫ ٦٧٠", "٨ ٫ ٦٧٠")).ToArray() : OcrReceipt;
+        rig.Ocr.ReadLine = (_, chars) => chars.Contains('A') ? "10432" : "8.670";
         var rec = await rig.Agent.ProcessJobAsync(Receipts.Raster(), 5, 1);
         Assert.True(!rec.QrPrinted && rig.Calls("/receipt").Count == 0, "different totals: not registered: " + rec.Status);
         Assert.Equal(Problems.ImageUnreadable, rig.Cfg.Current.LastProblem, "problem shown");
@@ -647,14 +662,26 @@ public static class AnyPosTests
         // The 2x read sees a different invoice number: no QR.
         var rig2 = new Rig();
         rig2.Ocr.Read = b => b.Width > 600 ? OcrReceipt.Select(l => l.Replace("١٠٤٣٢", "١٠٤٨٢")).ToArray() : OcrReceipt;
+        rig2.Ocr.ReadLine = (_, chars) => chars.Contains('A') ? "10482" : "6.670";
         await rig2.Agent.ProcessJobAsync(Receipts.Raster(), 5, 1);
         Assert.Equal(0, rig2.Calls("/receipt").Count, "different invoice numbers: not registered");
 
         // The second read fails: no QR.
         var rig3 = new Rig();
         rig3.Ocr.Read = b => b.Width > 600 ? Array.Empty<string>() : OcrReceipt;
+        rig3.Ocr.ReadLine = (_, _) => "";
         await rig3.Agent.ProcessJobAsync(Receipts.Raster(), 5, 1);
         Assert.Equal(0, rig3.Calls("/receipt").Count, "one read only: not registered");
+
+        // WO-139, 2 of 3: the digits read misreads the total, the whole row read gives the page's total: registered.
+        var rig4 = new Rig();
+        rig4.Ocr.Read = _ => OcrReceipt;
+        rig4.Ocr.ReadLine = (_, chars) => chars.Contains('A') ? "10432" : "8.670";
+        var r4 = await rig4.Agent.ProcessJobAsync(Receipts.Raster(), 5, 1);
+        Assert.True(r4.QrPrinted && rig4.Calls("/receipt").Count == 1, "page and row read agree: " + r4.Status);
+        Assert.Equal(2, rig4.Ocr.Seen.Count, "the page, then the total's whole row");
+        Assert.True(rig4.Ocr.Seen[1].Width > 1152 && rig4.Ocr.Seen[1].Width < 1280, "the row at 2x on a margin: " + rig4.Ocr.Seen[1].Width);
+        Assert.True(rig4.Ocr.Seen[1].Height < 100, "a row, not a page: " + rig4.Ocr.Seen[1].Height);
     }
 
     public static void TestInstallFailureRestoresEveryPrinter()
@@ -835,11 +862,11 @@ public static class AnyPosTests
         var rig = new Rig();
         rig.Ocr.Read = _ => OcrReceipt;
         var rec = await rig.Agent.ProcessJobAsync(Receipts.Raster(), 5, 1);
-        Assert.Equal(2, rig.Ocr.Seen.Count, "read twice");
+        // WO-139: one page read; its invoice and total rows read again (2x) instead of a second page read.
+        Assert.Equal(1, rig.Ocr.Seen.Count, "one page read");
         Assert.Equal(576, rig.Ocr.Seen[0].Width, "OCR got the decoded bitmap (72 bytes x 8)");
         Assert.Equal(400, rig.Ocr.Seen[0].Height, "400 rows");
-        Assert.Equal(1152, rig.Ocr.Seen[1].Width, "second read upscaled 2x");
-        Assert.Equal(800, rig.Ocr.Seen[1].Height, "second read upscaled 2x");
+        Assert.True(rec.OcrMs != null, "the OCR time is on the record");
         Assert.True(rec.QrPrinted, "qr printed: " + rec.Status);
         using var doc = JsonDocument.Parse(rig.Calls("/receipt").Single());
         Assert.Equal("image", doc.RootElement.GetProperty("kind").GetString(), "kind image");
@@ -1019,7 +1046,7 @@ public static class AnyPosTests
         Assert.True(recs[0].QrPrinted && recs[0].Registered, recs[0].Status);
         Assert.Equal(1, rig.Printed.Count, "one slip");
         Assert.True(HasUrl(rig.Printed[0], PoolBase + "K7Q2M9XP0A"), "the pool slip");
-        Assert.Equal(2, rig.Ocr.Seen.Count, "one OCR (two reads) of the whole picture");
+        Assert.Equal(1, rig.Ocr.Seen.Count, "one OCR of the whole picture");
         var pic = rig.Ocr.Seen[0];
         Assert.Equal(450, pic.Height, "header rows + body rows");
         var h = RasterDecoder.Decode(header)!;
@@ -1083,7 +1110,8 @@ public static class AnyPosTests
             var second = rig.Agent.ProcessJobAsync(next, 5, 2, printer: "POS-80");
             var recs = await Within(Task.WhenAll(first, second));
             Assert.True(!ReferenceEquals(recs[0], recs[1]), "two records");
-            Assert.True(rig.Ocr.Seen.All(p => p.Height is 400 or 800 or 150 or 300), "never merged");
+            // WO-139: the pages only (a row read again is a small crop).
+            Assert.True(rig.Ocr.Seen.Where(p => p.Height >= 100).All(p => p.Height is 400 or 800 or 150 or 300), "never merged");
             Assert.True(!recs[0].QrPrinted, "the held receipt's slip does not print after a newer job: " + recs[0].Status);
             Assert.True(recs[1].NonReceipt, "the next job (a kitchen ticket) handled on its own");
             Assert.Equal(0, rig.Printed.Count, "no slip");
@@ -1341,9 +1369,10 @@ public static class AnyPosTests
         var lost = OcrReceipt.Select(l => l.StartsWith("الإجمالي") ? "الإجمالي 0 د.أ" : l).ToArray();
         rig.Ocr.Read = _ => lost;
         var asked = new List<string>();
-        rig.Ocr.ReadLine = (crop, chars) => { asked.Add(chars); return chars.Contains('A') ? null : "6.670"; };
+        rig.Ocr.ReadLine = (crop, chars) => { asked.Add(chars); return chars.Contains('A') ? "10432" : "6.670"; };
         var rec = await rig.Agent.ProcessJobAsync(Receipts.Raster(), 5, 1);
-        Assert.True(asked.Count >= 4, "invoice and total lines re-read in both reads: " + asked.Count);
+        // WO-139: the page's total line (its value lost) read on its own, then the invoice and total rows at 2x.
+        Assert.Equal(3, asked.Count, "the lost total line, then the two rows: " + string.Join(" ", asked));
         Assert.True(rec.QrPrinted, "qr printed: " + rec.Status);
         using var doc = JsonDocument.Parse(rig.Calls("/receipt").Single());
         Assert.Equal("6.670", doc.RootElement.GetProperty("amount").GetString(), "amount from the line read");
@@ -1942,7 +1971,7 @@ public static class AnyPosTests
         foreach (var (line, agree) in new[] { ("3094", false), ((string?)null, false), ("3004", true) })
         {
             var ocr = new FakeOcr { Read = _ => page, ReadLine = (_, chars) => chars.Contains('A') ? line : "3.50" };
-            var (first, second) = await OcrText.ReadTwiceAsync(ocr, SmallPrint(), null, null);
+            var (first, second, _) = await OcrText.ReadTwiceAsync(ocr, SmallPrint(), null, null);
             bool same = ReceiptExtractor.SameRead(ReceiptExtractor.Extract(first!, ocr: true), ReceiptExtractor.Extract(second!, ocr: true));
             Assert.Equal(agree, same, "line read " + (line ?? "none"));
         }
@@ -2090,5 +2119,221 @@ public static class AnyPosTests
             var rec = await rig.Agent.ProcessJobAsync(Receipts.Raster(), 5, 2);
             Assert.True(rec.QrPrinted && rec.InvoiceNo == "INV-20261211-" + inv && rec.Total == decimal.Parse(total), $"{inv}: {rec.Status}");
         }
+    }
+
+    // ---------- WO-139: rows from word boxes, row re-reads (2 of 3), block read, labels 2 letters off ----------
+
+    /// <summary>WO-139: an OCR that reads the page as given lines (with their boxes) and a row crop as the given row.</summary>
+    sealed class BoxOcr : IOcr
+    {
+        public Func<MonoBitmap, IReadOnlyList<OcrLine>?> Page = _ => null;
+        public Func<MonoBitmap, IReadOnlyList<OcrLine>?> Block = _ => null;
+        public Func<MonoBitmap, string, string?> Line = (_, _) => null;
+        public int Pages, Blocks, Lines;
+        public Task<IReadOnlyList<OcrLine>?> ReadAsync(MonoBitmap image) { Pages++; return Task.FromResult(Page(image)); }
+        public Task<IReadOnlyList<OcrLine>?> ReadBlockAsync(MonoBitmap image) { Blocks++; return Task.FromResult(Block(image)); }
+        public Task<string?> ReadLineAsync(MonoBitmap crop, string allowedChars) { Lines++; return Task.FromResult(Line(crop, allowedChars)); }
+        public string? LanguageTag => "test";
+        public string? Failure => null;
+    }
+
+    static OcrLine At(string text, int top, int left, int right) => new(text, top, top + 18, null, left, right);
+
+    /// <summary>A 576 x 400 page with a few inked rows (normal print, not small).</summary>
+    static MonoBitmap Page400()
+    {
+        var m = new MonoBitmap(576, 400);
+        for (int top = 20; top + 24 < 400; top += 40)
+            for (int y = top; y < top + 24; y++) for (int x = 100; x < 400; x += 3) m.Pixels[y * 576 + x] = 1;
+        return m;
+    }
+
+    public static void TestJoinRowsPutsLabelAndValueBack()
+    {
+        // Tesseract read the labels (right) and the values (left) as two columns: one row again, label first (RTL).
+        var split = new List<OcrLine>
+        {
+            At("رقم الفاتورة:", 100, 400, 560), At("التاريخ:", 140, 450, 560), At("المجموع:", 300, 460, 560),
+            At("2067", 101, 20, 80), At("11/12/2026", 141, 20, 140), At("5.600", 299, 20, 90),
+        };
+        var rows = OcrText.JoinRows(split).Select(l => l.Text).ToList();
+        Assert.Equal("رقم الفاتورة: 2067|التاريخ: 11/12/2026|المجموع: 5.600", string.Join("|", rows), "rows top to bottom");
+        // An English row reads left to right.
+        Assert.Equal("Total 5.600", OcrText.JoinRows(new[] { At("5.600", 10, 400, 500), At("Total", 11, 20, 100) }).Single().Text, "LTR row");
+        // Lines that overlap by less than half their height are two rows; lines that share columns are two rows.
+        Assert.Equal(2, OcrText.JoinRows(new[] { At("المجموع:", 100, 400, 560), At("5.600", 112, 20, 90) }).Count, "stacked lines");
+        Assert.Equal(2, OcrText.JoinRows(new[] { At("المجموع:", 100, 300, 560), At("5.600", 102, 200, 320) }).Count, "overlapping columns");
+        // A reader without boxes: the lines as they came.
+        var plain = new[] { new OcrLine("b", 50, 60), new OcrLine("a", 10, 20) };
+        Assert.Equal("b|a", string.Join("|", OcrText.JoinRows(plain).Select(l => l.Text)), "no boxes: unchanged");
+    }
+
+    public static async Task TestSplitColumnsReadAsRowsRegister()
+    {
+        // The page read splits every row; the invoice and the total are found on the rows put back together, and the
+        // rows read again (2x, digits only) give the same values: both reads agree.
+        var ocr = new BoxOcr
+        {
+            Page = m => m.Height == 400 ? new List<OcrLine>
+            {
+                At("رقم الفاتورة:", 40, 400, 560), At("المجموع:", 300, 460, 560), At("شكرا لزيارتكم", 340, 300, 560),
+                At("10432", 41, 20, 90), At("6.670", 301, 20, 90),
+            } : null,
+            Line = (_, chars) => chars.Contains('A') ? "10432" : "6.670",
+        };
+        var (first, second, _) = await OcrText.ReadTwiceAsync(ocr, Page400(), null, null);
+        var a = ReceiptExtractor.Extract(first!, ocr: true);
+        Assert.Equal("10432", a.InvoiceNo, "invoice on its row");
+        Assert.Equal<decimal?>(6.670m, a.Total, "total on its row");
+        Assert.True(ReceiptExtractor.SameRead(a, ReceiptExtractor.Extract(second!, ocr: true)), "agree");
+        Assert.Equal(1, ocr.Pages, "one page read");
+        Assert.Equal(2, ocr.Lines, "two row reads");
+        Assert.Equal(0, ocr.Blocks, "no block read");
+    }
+
+    public static async Task TestBlockReadWhenColumnsLoseALabel()
+    {
+        // The column read dropped «المجموع:» (the value alone): the page is read again as one block, row by row.
+        var ocr = new BoxOcr
+        {
+            Page = m => m.Height == 400 ? new List<OcrLine> { At("رقم الفاتورة: 10432", 40, 20, 560), At("6.670", 301, 20, 90) } : null,
+            Block = m => m.Height == 400 ? new List<OcrLine> { At("رقم الفاتورة: 10432", 40, 20, 560), At("المجموع: 6.670", 300, 20, 560) } : null,
+            Line = (_, chars) => chars.Contains('A') ? "10432" : "6.670",
+        };
+        var (first, second, _) = await OcrText.ReadTwiceAsync(ocr, Page400(), null, null);
+        var a = ReceiptExtractor.Extract(first!, ocr: true);
+        Assert.True(a.InvoiceNo == "10432" && a.Total == 6.670m, "from the block read: " + string.Join(" | ", first!));
+        Assert.True(ReceiptExtractor.SameRead(a, ReceiptExtractor.Extract(second!, ocr: true)), "agree");
+        Assert.Equal(1, ocr.Blocks, "one block read");
+
+        // A kitchen ticket (neither field) is never read again.
+        var kitchen = new BoxOcr { Page = _ => new List<OcrLine> { At("تذكرة المطبخ", 40, 20, 560), At("2 x Burger", 80, 20, 300) } };
+        await OcrText.ReadTwiceAsync(kitchen, Page400(), null, null);
+        Assert.Equal(0, kitchen.Blocks, "no block read for a kitchen ticket");
+        Assert.Equal(0, kitchen.Lines, "no row read for a kitchen ticket");
+    }
+
+    static readonly List<OcrLine> MisreadPage = new()
+    {
+        At("رقم الفاتورة: 1/04", 40, 20, 560), At("عصير 1 1.750 1.750", 100, 20, 560), At("سلطة 1 1.200 1.200", 140, 20, 560),
+        At("المجموع: 2.950", 300, 20, 560),
+    };
+
+    public static async Task TestRowReadsCorrectOnlyANonDigit()
+    {
+        // The page read «1/04»; the digits read and the whole row read both give «1704»: a digit where the page read a
+        // non-digit is corrected, and the receipt goes with 1704.
+        var ocr = new BoxOcr
+        {
+            Page = m => m.Height == 400 ? MisreadPage : new List<OcrLine> { At("رقم الفاتورة: 1704", 4, 20, 1100) },
+            Line = (_, chars) => chars.Contains('A') ? "1704" : "2.950",
+        };
+        var (first, second, _) = await OcrText.ReadTwiceAsync(ocr, Page400(), null, null);
+        var a = ReceiptExtractor.Extract(first!, ocr: true);
+        Assert.Equal("1704", a.InvoiceNo, "corrected");
+        Assert.True(ReceiptExtractor.SameRead(a, ReceiptExtractor.Extract(second!, ocr: true)), "agree");
+
+        // Only one re-read gives 1704 (the whole row says «1/04»): no correction, no QR.
+        ocr.Page = m => m.Height == 400 ? MisreadPage : new List<OcrLine> { At("رقم الفاتورة: 1/94", 4, 20, 1100) };
+        (first, second, _) = await OcrText.ReadTwiceAsync(ocr, Page400(), null, null);
+        Assert.Equal(0, second!.Count, "no second read: no QR");
+
+        // A digit read as another digit is never corrected, even when both re-reads agree (10432 vs 10482).
+        var digits = new List<OcrLine> { At("رقم الفاتورة: 10432", 40, 20, 560), At("المجموع: 2.950", 300, 20, 560) };
+        ocr.Page = m => m.Height == 400 ? digits : new List<OcrLine> { At("رقم الفاتورة: 10482", 4, 20, 1100) };
+        ocr.Line = (_, chars) => chars.Contains('A') ? "10482" : "2.950";
+        (first, second, _) = await OcrText.ReadTwiceAsync(ocr, Page400(), null, null);
+        Assert.Equal(0, second!.Count, "digit for digit: no QR");
+    }
+
+    public static async Task TestRowReadsCorrectATotalOnlyWhenItemsAddUp()
+    {
+        // The page read the total «2.0»; both re-reads give 2.950, and the items (1.750 + 1.200) add up to it: corrected.
+        var page = MisreadPage.Select(l => l.Text.StartsWith("المجموع") ? At("المجموع: 2.0", 300, 20, 560) : l.Text.Contains("1/04") ? At("رقم الفاتورة: 1704", 40, 20, 560) : l).ToList();
+        var ocr = new BoxOcr
+        {
+            Page = m => m.Height == 400 ? page : new List<OcrLine> { At("المجموع: 2.950", 4, 20, 1100) },
+            Line = (_, chars) => chars.Contains('A') ? "1704" : "2.950",
+        };
+        var (first, second, _) = await OcrText.ReadTwiceAsync(ocr, Page400(), null, null);
+        var a = ReceiptExtractor.Extract(first!, ocr: true);
+        Assert.Equal<decimal?>(2.950m, a.Total, "corrected total: " + string.Join(" | ", first!));
+        Assert.True(ReceiptExtractor.SameRead(a, ReceiptExtractor.Extract(second!, ocr: true)), "agree");
+
+        // The items do not add up to the re-reads' amount: no correction, no QR.
+        ocr.Line = (_, chars) => chars.Contains('A') ? "1704" : "2.850";
+        ocr.Page = m => m.Height == 400 ? page : new List<OcrLine> { At("المجموع: 2.850", 4, 20, 1100) };
+        (first, second, _) = await OcrText.ReadTwiceAsync(ocr, Page400(), null, null);
+        Assert.Equal(0, second!.Count, "items do not add up: no QR");
+    }
+
+    public static async Task TestSmallPrintTotalNeedsItsDigitsRead()
+    {
+        // Small print (lines under 18 rows): the Arabic whole-row read never decides; the digits read must give the total.
+        var m = new MonoBitmap(576, 200);
+        for (int top = 5; top + 10 < 200; top += 18)
+            for (int y = top; y < top + 10; y++) for (int x = 100; x < 400; x += 3) m.Pixels[y * 576 + x] = 1;
+        var ocr = new BoxOcr
+        {
+            Page = b => b.Height == 400 ? new List<OcrLine> { At("رقم الفاتورة: 2250", 40, 20, 1100), At("المجموع 5.40", 300, 20, 1100) }
+                : new List<OcrLine> { At("المجموع 5.40", 4, 20, 1700) },
+            Line = (_, chars) => chars.Contains('A') ? "2250" : "5.30",
+        };
+        var (_, second, _) = await OcrText.ReadTwiceAsync(ocr, m, null, null);
+        Assert.Equal(0, second!.Count, "the digits read gives 5.30: no QR");
+        Assert.Equal(1, ocr.Pages, "no whole-row read on small print");
+
+        // The page and the digits read on a margin give 1467; the tight crop (as WO-138 read it) gives 1367: no QR.
+        ocr.Page = b => b.Height == 400 ? new List<OcrLine> { At("حلويات السلطان", 10, 20, 1100), At("رقم الفاتورة: 1467", 40, 20, 1100), At("الاجمالي: 7.800", 300, 20, 1100) } : null;
+        ocr.Line = (crop, chars) => !chars.Contains('A') ? "7.800" : crop.Width == 576 * 3 ? "1367" : "1467";
+        (_, second, _) = await OcrText.ReadTwiceAsync(ocr, m, null, null);
+        Assert.Equal(0, second!.Count, "the two digit reads disagree: no QR");
+        ocr.Line = (_, chars) => chars.Contains('A') ? "1467" : "7.800";
+        (_, second, _) = await OcrText.ReadTwiceAsync(ocr, m, null, null);
+        Assert.True(second!.Count > 0, "both digit reads agree: the reads agree");
+    }
+
+    public static void TestLabelTwoLettersOffNeedsPlaceAndArithmetic()
+    {
+        var learnedOn = new[] { "مطعم الوادي", "رقم الفاتورة: 1695", "حمص 1 1.250 1.250", "المجموع: 1.250", "الباقي 0.750" };
+        var inv = ReceiptExtractor.LearnInvoice(learnedOn, 1)!.Value.field;
+        var tot = ReceiptExtractor.LearnTotal(learnedOn, 3)!.Value.field;
+        // «رفم القانورة»: three letters off as read, the same letter skeleton; at its place, the items add up: learned confidence.
+        var read = new[] { "مطعم الوادي", "رفم القانورة: 1734", "حمص 2 1.250 2.500", "المجموع: 2.500", "الباقي 2.500" };
+        var e = ReceiptExtractor.Extract(read, inv, tot, ocr: true);
+        Assert.True(e.InvoiceNo == "1734" && e.InvoiceConfidence >= DeskAgent.MinConfidence, $"loose invoice label: {e.InvoiceNo} {e.InvoiceConfidence}");
+        // The items do not add up: below MinConfidence.
+        var noSum = read.Select(l => l.StartsWith("حمص") ? "حمص 2 1.250 2.000" : l).ToArray();
+        e = ReceiptExtractor.Extract(noSum, inv, tot, ocr: true);
+        Assert.True(e.InvoiceConfidence < DeskAgent.MinConfidence, "no arithmetic: " + e.InvoiceConfidence);
+        // Far from its place (5 lines lower): not the learned label.
+        var moved = new[] { "مطعم الوادي", "a", "b", "c", "d", "e", "رفم القانورة: 1734", "حمص 2 1.250 2.500", "المجموع: 2.500" };
+        e = ReceiptExtractor.Extract(moved, inv, tot, ocr: true);
+        Assert.True(e.InvoiceConfidence < DeskAgent.MinConfidence, "moved: " + e.InvoiceConfidence);
+        // Text receipts never: the labels are exact there.
+        e = ReceiptExtractor.Extract(read, inv, tot, ocr: false);
+        Assert.True(e.InvoiceConfidence < DeskAgent.MinConfidence, "text: " + e.InvoiceConfidence);
+
+        // A total label two letters off («المحموخ»): only when the items add up to it, never on «الباقي».
+        var learnedTot = ReceiptExtractor.LearnTotal(new[] { "رقم الفاتورة: 1695", "حمص 1 1.250 1.250", "المجموع 1.250", "شكرا" }, 2)!.Value.field;
+        e = ReceiptExtractor.Extract(new[] { "رقم الفاتورة: 1700", "حمص 2 1.250 2.500", "المحموخ 2.500", "شكرا" }, null, learnedTot, ocr: true);
+        Assert.True(e.Total == 2.500m && e.TotalConfidence >= DeskAgent.MinConfidence, $"loose total: {e.Total} {e.TotalConfidence}");
+        e = ReceiptExtractor.Extract(new[] { "رقم الفاتورة: 1700", "حمص 2 1.250 2.400", "المحموخ 2.500", "شكرا" }, null, learnedTot, ocr: true);
+        Assert.True(e.TotalConfidence < DeskAgent.MinConfidence, "loose total without the sum: " + e.TotalConfidence);
+    }
+
+    public static void TestValueUnderLabelNeverFromALabelledLine()
+    {
+        // A split confirmation read: the owner picked the bare «INV-…» line under «الفاتورة #:» (value on the next line).
+        var learnedOn = new[] { "فاتورة", "الفاتورة #:", "INV-20261211-00004", "رقم الطلب: 4", "الإجمالي 1.30" };
+        var inv = ReceiptExtractor.LearnInvoice(learnedOn, 2)!.Value.field;
+        Assert.True(inv.ValueOnNextLine, "learned under its label");
+        // A later read with the number joined to its label and the order number under it: never the order number.
+        var later = new[] { "فاتورة", "الفاتورة #:", "رقم الطلب: 13", "الإجمالي 3.25" };
+        var e = ReceiptExtractor.Extract(later, inv, null, ocr: true);
+        Assert.True(e.InvoiceNo != "13" || e.InvoiceConfidence < DeskAgent.MinConfidence, $"order number sent as the invoice: {e.InvoiceNo} {e.InvoiceConfidence}");
+        // The bare number under the label still reads.
+        e = ReceiptExtractor.Extract(new[] { "فاتورة", "الفاتورة #:", "INV-20261211-00014", "رقم الطلب: 13", "الإجمالي 3.25" }, inv, null, ocr: true);
+        Assert.True(e.InvoiceNo == "INV-20261211-00014" && e.InvoiceConfidence >= DeskAgent.MinConfidence, $"bare value: {e.InvoiceNo} {e.InvoiceConfidence}");
     }
 }

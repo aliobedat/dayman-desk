@@ -16,6 +16,8 @@ public sealed class ReceiptRecord
     public bool Registered { get; set; }
     /// <summary>WO-89: a kitchen or order ticket, not a receipt (no QR, no report, not counted).</summary>
     public bool NonReceipt { get; set; }
+    /// <summary>WO-139: how long the OCR of an image receipt took (ms; null for text and for an image not read).</summary>
+    public long? OcrMs { get; init; }
     public string KindLabel => NonReceipt ? "ليست فاتورة" : Kind switch { ReceiptKind.Text => "نص", ReceiptKind.Image => "صورة", _ => "غير معروف" };
 }
 
@@ -368,8 +370,10 @@ public sealed class DeskAgent
         MonoBitmap? picture = null;
         bool nonReceipt = false, ocrAgree = true, pageJoined = false;
         IReadOnlyList<string> second = Array.Empty<string>();
+        (string? Invoice, decimal? Total)? verified = null; // WO-139: the values the row re-reads confirmed
         Instant? instant = null;
         string? instantSkipped = null;
+        long? ocrMs = null;
         try
         {
             analysis = pre ?? ReceiptAnalyzer.Analyze(job);
@@ -404,11 +408,18 @@ public sealed class DeskAgent
                         if (bottom) _pages[printer ?? ""] = mine = new PageBreak { Width = bmp.Width, Arrived = System.Diagnostics.Stopwatch.GetTimestamp() };
                     }
                 }
-                image = await ReadImageAsync(bmp, (a, b) => { lines = a; second = b; }, parts == null ? null : r => rows = r).ConfigureAwait(false);
+                var ocrWatch = System.Diagnostics.Stopwatch.StartNew();
+                image = await ReadImageAsync(bmp, (a, b, v) => { lines = a; second = b; verified = v; }, parts == null ? null : r => rows = r).ConfigureAwait(false);
+                // WO-139: one line per image receipt with the time its OCR took (shown in «الفواتير»).
+                if (image == ImageRead.Read)
+                {
+                    ocrMs = ocrWatch.ElapsedMilliseconds;
+                    _log.Info($"ocr: {ocrMs} ms ({bmp!.Width}x{bmp.Height})");
+                }
                 if (image == ImageRead.Read && bmp != null) height = bmp.Height;
-                mine?.Lines.TrySetResult(image == ImageRead.Read ? (lines, second) : null);
+                mine?.Lines.TrySetResult(image == ImageRead.Read ? (lines, second, verified) : null);
                 if (image == ImageRead.Read && (before != null || mine != null))
-                    (lines, second, pageJoined) = await JoinPagesAsync(before, mine, lines, second, printer ?? "").ConfigureAwait(false);
+                    (lines, second, verified, pageJoined) = await JoinPagesAsync(before, mine, lines, second, verified, printer ?? "").ConfigureAwait(false);
             }
             if (image == ImageRead.Read) CheckOcrLanguage();
             var c0 = _cfg.Current;
@@ -420,10 +431,13 @@ public sealed class DeskAgent
                 nonReceipt = ReceiptExtractor.IsNonReceipt(lines, ext);
                 if (image == ImageRead.Read)
                 {
-                    // OCR gives no per-digit confidence: the second read (2x upscale) must give the same two values.
+                    // OCR gives no per-digit confidence: the second read (WO-139: the rows read again) must give the same two values.
                     var ext2 = ReceiptExtractor.Extract(second, c0.FieldsConfirmed ? c0.LearnedInvoice : null, c0.FieldsConfirmed ? c0.LearnedTotal : null, ocr: true);
                     // WO-105: compared normalized (edge punctuation, direction marks, amounts to 3 decimals); still mandatory.
-                    ocrAgree = ReceiptExtractor.SameRead(ext, ext2);
+                    // WO-139: and the values sent are the ones the row re-reads confirmed (fields confirmed during this OCR
+                    // read ext with a newer config than ReadTwiceAsync used: a value it never checked registers nothing).
+                    ocrAgree = ReceiptExtractor.SameRead(ext, ext2) && verified is { Invoice: { } vInv, Total: { } vTot }
+                        && ReceiptExtractor.CleanInvoice(ext.InvoiceNo!) == vInv && Math.Round(ext.Total!.Value, 3) == vTot;
                     if (ocrAgree) ext = new ExtractResult
                     {
                         InvoiceNo = ReceiptExtractor.CleanInvoice(ext.InvoiceNo!), Total = ext.Total, InvoiceConfidence = ext.InvoiceConfidence,
@@ -458,7 +472,7 @@ public sealed class DeskAgent
         rec = new ReceiptRecord
         {
             At = at, Kind = analysis.Kind, InvoiceNo = ext?.InvoiceNo, Total = ext?.Total, Confidence = ext?.Confidence ?? 0,
-            NonReceipt = nonReceipt,
+            NonReceipt = nonReceipt, OcrMs = ocrMs,
         };
         var after = new List<Func<Task>>();
         _log.Info($"job {job.Length} B, forward {forwardMs} ms, {analysis.Kind} ({analysis.Reason}){(image != ImageRead.NotImage ? ", image " + image : "")}{(nonReceipt ? ", not a receipt" : "")}, invoice {(ext?.InvoiceNo != null ? "found" : "none")} {ext?.InvoiceConfidence:0.00}, total {(ext?.Total != null ? "found" : "none")} {ext?.TotalConfidence:0.00}");
@@ -539,7 +553,7 @@ public sealed class DeskAgent
         public long Arrived;
         /// <summary>Set when the next job (a picture starting at its top edge) took this page as its first part.</summary>
         public TaskCompletionSource<bool>? Follower;
-        public readonly TaskCompletionSource<(IReadOnlyList<string> First, IReadOnlyList<string> Second)?> Lines =
+        public readonly TaskCompletionSource<(IReadOnlyList<string> First, IReadOnlyList<string> Second, (string? Invoice, decimal? Total)? Verified)?> Lines =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
@@ -562,8 +576,8 @@ public sealed class DeskAgent
     /// the joined page must still agree). The earlier page (mine != null) without a total waits for a next page for
     /// PageWindow; when that page joins it, this page registers nothing (pageJoined).
     /// </summary>
-    async Task<(IReadOnlyList<string>, IReadOnlyList<string>, bool)> JoinPagesAsync(PageBreak? before, PageBreak? mine,
-        IReadOnlyList<string> lines, IReadOnlyList<string> second, string printer)
+    async Task<(IReadOnlyList<string>, IReadOnlyList<string>, (string? Invoice, decimal? Total)?, bool)> JoinPagesAsync(PageBreak? before, PageBreak? mine,
+        IReadOnlyList<string> lines, IReadOnlyList<string> second, (string? Invoice, decimal? Total)? verified, string printer)
     {
         var c = _cfg.Current;
         ExtractResult Read(IReadOnlyList<string> l) =>
@@ -582,7 +596,9 @@ public sealed class DeskAgent
             if (join)
             {
                 _log.Info("image page joined to the page before it");
-                return (got!.Value.First.Concat(lines).ToList(), got.Value.Second.Concat(second).ToList(), false);
+                // WO-139: the joined receipt's values: the invoice number the earlier page confirmed, the total this one did.
+                var joinedVerified = got!.Value.Verified is { Invoice: { } pi } && verified is { Total: { } ot } ? (pi, ot) : ((string?, decimal?)?)null;
+                return (got.Value.First.Concat(lines).ToList(), got.Value.Second.Concat(second).ToList(), joinedVerified, false);
             }
         }
         if (mine != null)
@@ -604,9 +620,9 @@ public sealed class DeskAgent
             {
                 if (_pages.TryGetValue(printer, out var cur) && cur == mine && (joined || mine.Follower == null)) _pages.Remove(printer);
             }
-            if (joined) return (lines, second, true);
+            if (joined) return (lines, second, verified, true);
         }
-        return (lines, second, false);
+        return (lines, second, verified, false);
     }
     const string StatusTwoReceipts = "وصلت فاتورتان معاً: سجّلها الكاشير يدوياً";
 
@@ -640,22 +656,23 @@ public sealed class DeskAgent
     const string StatusVoided = "ألغى صاحب المحل كودها: بلا QR";
 
     /// <summary>
-    /// Decodes the raster to a bitmap and reads it twice with the OCR: as printed and upscaled 2x (two independent
-    /// reads; a receipt registers only when both give the same invoice number and total). Never throws.
+    /// Decodes the raster to a bitmap and reads it with the OCR (OcrText.ReadTwiceAsync; WO-139: the page once, then the
+    /// invoice and total rows again; a receipt registers only when the reads agree on both). Never throws.
     /// </summary>
-    async Task<ImageRead> ReadImageAsync(MonoBitmap? bmp, Action<IReadOnlyList<string>, IReadOnlyList<string>> setLines,
+    async Task<ImageRead> ReadImageAsync(MonoBitmap? bmp, Action<IReadOnlyList<string>, IReadOnlyList<string>, (string? Invoice, decimal? Total)?> setLines,
         Action<IReadOnlyList<int>>? firstRows = null)
     {
         if (_ocr == null) return ImageRead.NoOcr;
         if (bmp == null) return ImageRead.Undecodable;
         IReadOnlyList<string>? first, second;
+        (string? Invoice, decimal? Total)? verified = null;
         // WO-104: each read also reads the confirmed invoice and total lines again on their own.
         var c = _cfg.Current;
         var inv = c.FieldsConfirmed ? c.LearnedInvoice : null;
         var tot = c.FieldsConfirmed ? c.LearnedTotal : null;
         try
         {
-            (first, second) = await OcrText.ReadTwiceAsync(_ocr, bmp, inv, tot, firstRows, _log.Info).ConfigureAwait(false);
+            (first, second, verified) = await OcrText.ReadTwiceAsync(_ocr, bmp, inv, tot, firstRows, _log.Info).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -663,7 +680,7 @@ public sealed class DeskAgent
             first = second = null;
         }
         if (first == null) return ImageRead.NoEngine;
-        setLines(first, second ?? Array.Empty<string>());
+        setLines(first, second ?? Array.Empty<string>(), verified);
         return ImageRead.Read;
     }
 

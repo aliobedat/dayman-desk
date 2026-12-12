@@ -7,7 +7,7 @@ namespace DaymanDesk.App;
 /// <summary>
 /// WO-95: reads image receipts with Tesseract (tessdata_fast Arabic + English), bundled in the exe, so every Windows
 /// from 7 SP1 reads them with no language download. The native libraries and tessdata are extracted once per version
-/// to C:\ProgramData\DaymanDesk\ocr\&lt;version&gt;, with the VC++ 2015-2022 runtime and the UCRT (WO-95b: a bare Windows 7). DeskAgent still reads twice (as printed and upscaled) and both must agree.
+/// to C:\ProgramData\DaymanDesk\ocr\&lt;version&gt;, with the VC++ 2015-2022 runtime and the UCRT (WO-95b: a bare Windows 7). WO-139: DeskAgent reads the page once, then the invoice and total rows again (2 of 3 reads must agree).
 /// </summary>
 sealed class TesseractOcr : IOcr, IDisposable
 {
@@ -134,7 +134,12 @@ sealed class TesseractOcr : IOcr, IDisposable
         ? file.StartsWith(pat.Substring(0, pat.Length - 1), StringComparison.OrdinalIgnoreCase)
         : string.Equals(file, pat, StringComparison.OrdinalIgnoreCase);
 
-    public async Task<IReadOnlyList<OcrLine>?> ReadAsync(MonoBitmap image)
+    public Task<IReadOnlyList<OcrLine>?> ReadAsync(MonoBitmap image) => ReadPageAsync(image, PageSegMode.SingleColumn);
+
+    /// <summary>WO-139: the image as one uniform block, row by row across the whole width (PSM 6), with the same boxes.</summary>
+    public Task<IReadOnlyList<OcrLine>?> ReadBlockAsync(MonoBitmap image) => ReadPageAsync(image, PageSegMode.SingleBlock);
+
+    async Task<IReadOnlyList<OcrLine>?> ReadPageAsync(MonoBitmap image, PageSegMode mode)
     {
         await _gate.WaitAsync().ConfigureAwait(false);
         try
@@ -148,7 +153,7 @@ sealed class TesseractOcr : IOcr, IDisposable
                 foreach (var part in image.SplitForOcr(4000))
                 {
                     using (var pix = Pix.LoadFromMemory(ToPgm(part)))
-                    using (var page = engine.Process(pix, PageSegMode.SingleColumn))
+                    using (var page = engine.Process(pix, mode))
                     using (var it = page.GetIterator())
                     {
                         // WO-104: each line with its rows and the columns of its words without a digit (blanked on a re-read).
@@ -163,7 +168,8 @@ sealed class TesseractOcr : IOcr, IDisposable
                                 var w = it.GetText(PageIteratorLevel.Word) ?? "";
                                 if (!w.Any(char.IsDigit) && it.TryGetBoundingBox(PageIteratorLevel.Word, out var wb)) letters.Add((wb.X1, wb.X2));
                             } while (it.Next(PageIteratorLevel.TextLine, PageIteratorLevel.Word));
-                            lines.Add(new OcrLine(text, box.Y1 + y0, box.Y2 + y0, letters));
+                            // WO-139: with its columns (its words' box), so DeskAgent puts a row's label and value back together.
+                            lines.Add(new OcrLine(text, box.Y1 + y0, box.Y2 + y0, letters, box.X1, box.X2));
                         } while (it.Next(PageIteratorLevel.TextLine));
                     }
                     y0 += part.Height;

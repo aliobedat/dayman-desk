@@ -162,6 +162,10 @@ public static class ReceiptExtractor
     {
         var lines = rawLines.Select(l => new Line(l)).ToList();
         var inv = learnedInvoice != null ? ApplyInvoice(lines, learnedInvoice, ocr) : (null, 0, null);
+        // WO-139, OCR: the learned label up to 2 letters off on its letter skeleton, at its place, with a plain number;
+        // it stands only when the total below adds up (checked after the total).
+        bool invLoose = false;
+        if (inv.value == null && ocr && learnedInvoice != null && LooseInvoice(lines, learnedInvoice) is { } li) { inv = li; invLoose = true; }
         if (inv.value == null)
         {
             inv = FindInvoice(lines);
@@ -171,6 +175,11 @@ public static class ReceiptExtractor
         }
         var tot = learnedTotal != null ? ApplyTotal(lines, learnedTotal, ocr) : (null, 0, null, -1);
         bool totUnmatched = false;
+        // WO-139, OCR: the learned total label up to 2 letters off, at its place; it stands only when the items add up to it.
+        if (tot.value == null && ocr && learnedTotal != null && LooseTotal(lines, learnedTotal) is { } lt)
+        {
+            if (CheckSum(lines, lt.idx, lt.value!.Value) > 0) tot = lt;
+        }
         if (tot.value == null)
         {
             tot = FindTotal(lines, ocr, fuzzy);
@@ -194,6 +203,13 @@ public static class ReceiptExtractor
         }
         // After the bonus: a heuristic total where the owner's confirmed line is missing stays below MinConfidence.
         if (totUnmatched) tot.conf = Math.Min(tot.conf, UnmatchedLearnedCap);
+        // WO-139: a loose invoice label stands only beside a total whose items add up (the arithmetic check agrees).
+        if (invLoose && !(tot.value != null && tot.idx >= 0 && tot.conf >= DeskAgent.MinConfidence && CheckSum(lines, tot.idx, tot.value.Value) > 0))
+        {
+            inv = FindInvoice(lines);
+            if (inv.value == null && fuzzy) inv = FindInvoice(lines, fuzzy: true);
+            inv.conf = Math.Min(inv.conf, UnmatchedLearnedCap);
+        }
         // WO-91: shapes only count together. Both fields learned by shape and both matched, or neither counts.
         bool anyShape = !string.IsNullOrEmpty(learnedInvoice?.Shape) || !string.IsNullOrEmpty(learnedTotal?.Shape);
         bool bothShape = !string.IsNullOrEmpty(learnedInvoice?.Shape) && !string.IsNullOrEmpty(learnedTotal?.Shape);
@@ -647,6 +663,10 @@ public static class ReceiptExtractor
     /// line read's decimal amounts in place of its numbers. Invoice: a page line without an invoice-like token takes the
     /// line read's longest one when it has at least 3 digits.
     /// </summary>
+    /// <summary>WO-139: MergeLineRead could change this page line (it has lost its value); otherwise its line read is skipped.</summary>
+    public static bool LineReadMayAdd(string page, bool total) =>
+        total ? !DecimalRx.IsMatch(page) : !InvoiceTokens(page).Any(t => t.Any(char.IsDigit));
+
     public static string MergeLineRead(string page, string read, bool total)
     {
         if (total)
@@ -700,7 +720,7 @@ public static class ReceiptExtractor
         foreach (int i in Matches(lines, f, fromBottom: false, ocr))
         {
             int vi = f.ValueOnNextLine ? i + 1 : i;
-            if (vi >= lines.Count) continue;
+            if (vi >= lines.Count || OwnLabel(lines, f, vi)) continue;
             var tokens = TokensWithDecimals(lines[vi].Cased, 0, lines[vi].Cased.Length);
             if (tokens.Count == 0) continue;
             var v = f.TokenIndex < tokens.Count ? tokens[f.TokenIndex] : tokens[^1];
@@ -708,6 +728,62 @@ public static class ReceiptExtractor
         }
         return (null, 0, null);
     }
+
+    /// <summary>
+    /// WO-139: a value learned on the line under its label (that line had no label of its own at confirmation) is never
+    /// read from a line that has one: «رقم الطلب: 13» under «الفاتورة #:» is the order number, not the invoice (a split
+    /// confirmation read learned the bare «INV-…» line under its label).
+    /// </summary>
+    static bool OwnLabel(List<Line> lines, LearnedField f, int vi) => f.ValueOnNextLine && HasLetters(lines[vi].Key);
+
+    /// <summary>WO-139: a learned label's letter skeleton is at most 2 letters off this line's (labels of 6 letters or more).</summary>
+    static bool LooseLabel(Line line, LearnedField f)
+    {
+        if (string.IsNullOrEmpty(f.Label) || !string.IsNullOrEmpty(f.Shape) || f.ValueAbove) return false;
+        string want = Skeleton(LabelKey(f.Label)), have = Skeleton(line.Key);
+        return want.Count(char.IsLetter) >= 6 && have.Length > 0 && Edits(have, want, 2) <= 2;
+    }
+
+    /// <summary>
+    /// WO-139, OCR: the invoice number under the learned label read up to 2 letters off («رفم القانورة» for «رقم الفاتورة»),
+    /// only on a line within ShapeDrift of the learned place, its value a plain number of 3 digits or more.
+    /// </summary>
+    static (string? value, double conf, string? line)? LooseInvoice(List<Line> lines, LearnedField f)
+    {
+        for (int i = Math.Max(0, f.Position - ShapeDrift); i <= Math.Min(lines.Count - 1, f.Position + ShapeDrift); i++)
+        {
+            if (!LooseLabel(lines[i], f) || Excluded(lines[i])) continue;
+            int vi = f.ValueOnNextLine ? i + 1 : i;
+            if (vi >= lines.Count || OwnLabel(lines, f, vi)) continue;
+            var tokens = TokensWithDecimals(lines[vi].Cased, 0, lines[vi].Cased.Length);
+            if (tokens.Count == 0) continue;
+            var v = f.TokenIndex < tokens.Count ? tokens[f.TokenIndex] : tokens[^1];
+            if (v.Length >= 3 && v.All(char.IsDigit)) return (v, LearnedConfidence, lines[i].Raw);
+        }
+        return null;
+    }
+
+    /// <summary>WO-139, OCR: the total under the learned label read up to 2 letters off, within ShapeDrift of its place (from the bottom).</summary>
+    static (decimal? value, double conf, string? line, int idx)? LooseTotal(List<Line> lines, LearnedField f)
+    {
+        var label = LabelKey(f.Label);
+        for (int i = 0; i < lines.Count; i++)
+        {
+            if (Math.Abs(lines.Count - 1 - i - f.Position) > ShapeDrift || !LooseLabel(lines[i], f)) continue;
+            // Never a subtotal, tax, quantity or payment line the learned label does not name.
+            if (TotalExclude.Concat(TaxWords).Any(w => lines[i].Key.Contains(w) && !label.Contains(w))) continue;
+            if (NotPayableSkeletons.Any(k => Skeleton(lines[i].Key).Contains(k) && !Skeleton(label).Contains(k))) continue;
+            int vi = f.ValueOnNextLine ? i + 1 : i;
+            if (vi >= lines.Count || OwnLabel(lines, f, vi)) continue;
+            var (amount, _) = PickAmount(lines[vi].Fwd, true);
+            if (amount != null) return (amount, LearnedConfidence, lines[i].Raw, i);
+        }
+        return null;
+    }
+
+    /// <summary>WO-139: the item lines above the total's line add up to this total (CheckSum is 1).</summary>
+    public static bool TotalAddsUp(IReadOnlyList<string> rawLines, int totalIdx, decimal total) =>
+        totalIdx >= 0 && totalIdx < rawLines.Count && CheckSum(rawLines.Select(l => new Line(l)).ToList(), totalIdx, total) > 0;
 
     static (decimal? value, double conf, string? line, int idx) ApplyTotal(List<Line> lines, LearnedField f, bool ocr)
     {
@@ -727,7 +803,7 @@ public static class ReceiptExtractor
         foreach (int i in Matches(lines, f, fromBottom: true, ocr))
         {
             int vi = f.ValueOnNextLine ? i + 1 : i;
-            if (vi >= lines.Count) continue;
+            if (vi >= lines.Count || OwnLabel(lines, f, vi)) continue;
             var (amount, _) = PickAmount(lines[vi].Fwd, ocr);
             if (amount != null) return (amount, LearnedConfidence, lines[i].Raw, i);
         }

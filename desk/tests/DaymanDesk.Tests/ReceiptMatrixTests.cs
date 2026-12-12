@@ -140,9 +140,13 @@ public static class ReceiptMatrixTests
             public Task<IReadOnlyList<OcrLine>?> ReadAsync(MonoBitmap image)
             {
                 var r = R.Read(image);
+                if (r != null && image.Height >= 100) _last = r;
                 return Task.FromResult(r == null ? null : (IReadOnlyList<OcrLine>)r.Select((t, i) => new OcrLine(t, i * 10, i * 10 + 8)).ToList());
             }
-            public Task<string?> ReadLineAsync(MonoBitmap crop, string allowedChars) => Task.FromResult<string?>(null);
+            IReadOnlyList<string>? _last;
+            // WO-139: the row re-reads read perfectly (the value the last page read showed).
+            public Task<IReadOnlyList<OcrLine>?> ReadBlockAsync(MonoBitmap image) => Task.FromResult<IReadOnlyList<OcrLine>?>(null); // WO-139: no block read
+            public Task<string?> ReadLineAsync(MonoBitmap crop, string allowedChars) => Task.FromResult(PerfectLine.Of(_last, allowedChars, R.Cfg.Current.LearnedInvoice, R.Cfg.Current.LearnedTotal));
             public string? LanguageTag { get; set; }
             public string? Failure { get; set; }
         }

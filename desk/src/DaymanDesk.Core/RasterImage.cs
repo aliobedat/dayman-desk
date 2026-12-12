@@ -298,17 +298,23 @@ public sealed class MonoBitmap
     }
 }
 
-/// <summary>One OCR line: its text, its rows in the image, and the columns of its words that hold no digit (WO-104).</summary>
+/// <summary>
+/// One OCR line: its text, its rows in the image, the columns of its words that hold no digit (WO-104), and (WO-139) the
+/// columns it spans, from its words' boxes (Left = Right = 0: not known).
+/// </summary>
 public sealed class OcrLine
 {
-    public OcrLine(string text, int top = 0, int bottom = 0, IReadOnlyList<(int Left, int Right)>? wordsWithoutDigits = null)
+    public OcrLine(string text, int top = 0, int bottom = 0, IReadOnlyList<(int Left, int Right)>? wordsWithoutDigits = null, int left = 0, int right = 0)
     {
-        Text = text; Top = top; Bottom = bottom;
+        Text = text; Top = top; Bottom = bottom; Left = left; Right = right;
         WordsWithoutDigits = wordsWithoutDigits ?? Array.Empty<(int, int)>();
     }
     public string Text { get; }
     public int Top { get; }
     public int Bottom { get; }
+    /// <summary>WO-139: the first and last column of the line's words (both 0 when the reader does not give them).</summary>
+    public int Left { get; }
+    public int Right { get; }
     public IReadOnlyList<(int Left, int Right)> WordsWithoutDigits { get; }
 }
 
@@ -317,6 +323,11 @@ public interface IOcr
 {
     /// <summary>The text lines top to bottom, or null when no OCR engine is available on this PC.</summary>
     Task<IReadOnlyList<OcrLine>?> ReadAsync(MonoBitmap image);
+    /// <summary>
+    /// WO-139: reads the image as one uniform block of text, row by row across the whole width (Tesseract PSM 6), with
+    /// the same line boxes. Null when unavailable.
+    /// </summary>
+    Task<IReadOnlyList<OcrLine>?> ReadBlockAsync(MonoBitmap image);
     /// <summary>WO-104: reads one line crop as a single line, English only, with only these characters. Null when unavailable.</summary>
     Task<string?> ReadLineAsync(MonoBitmap crop, string allowedChars);
     /// <summary>The recognizer language of the last read (WO-91: learned fields belong to it), or null.</summary>
@@ -510,7 +521,7 @@ public static class OcrText
             for (int i = 0; i < part.Kept.Count; i++)
             {
                 var k = part.Kept[i];
-                pairs.Add((new OcrLine(k.Text, k.Top + y0, k.Bottom + y0, k.WordsWithoutDigits), part.Lines[i]));
+                pairs.Add((new OcrLine(k.Text, k.Top + y0, k.Bottom + y0, k.WordsWithoutDigits, k.Left, k.Right), part.Lines[i]));
             }
         }
         pairs = pairs.OrderBy(p => p.Line.Top).ToList();
@@ -518,6 +529,25 @@ public static class OcrText
     }
 
     static async Task<PageRead?> ReadPageAsync(IOcr ocr, MonoBitmap image, LearnedField? invoice, LearnedField? total)
+    {
+        var read = await ColumnsReadAsync(ocr, image, invoice, total).ConfigureAwait(false);
+        // WO-139: a page read that found the invoice number or the total but not both confidently (Tesseract dropped a
+        // label column: «المجموع:» gone, «4.950» alone) is read again as one block, row by row, and that read is kept
+        // when it finds more. A page with neither (a kitchen ticket) is not read again.
+        if (read == null || Confident(read.Lines, invoice, total) == 2 || Found(read.Lines, invoice, total) == 0) return read;
+        var block = await ReadOnceAsync(ocr, image, invoice, total, block: true).ConfigureAwait(false);
+        return block != null && Confident(block.Lines, invoice, total) > Confident(read.Lines, invoice, total) ? block : read;
+    }
+
+    /// <summary>WO-139: how many of the invoice number and the total a read finds at MinConfidence or above (0 to 2).</summary>
+    static int Confident(IReadOnlyList<string> lines, LearnedField? invoice, LearnedField? total)
+    {
+        var e = ReceiptExtractor.Extract(lines, invoice, total, ocr: true);
+        return (e.InvoiceNo != null && e.InvoiceConfidence >= DeskAgent.MinConfidence ? 1 : 0) + (e.Total != null && e.TotalConfidence >= DeskAgent.MinConfidence ? 1 : 0);
+    }
+
+    /// <summary>The page read as columns (Tesseract's single column mode), with WO-134/110/125's second looks.</summary>
+    static async Task<PageRead?> ColumnsReadAsync(IOcr ocr, MonoBitmap image, LearnedField? invoice, LearnedField? total)
     {
         var read = await ReadOnceAsync(ocr, image, invoice, total).ConfigureAwait(false);
         // WO-134: text the page read left out (Tesseract took a block of lines for a picture) is read again on its own band.
@@ -563,76 +593,201 @@ public static class OcrText
     }
 
     /// <summary>
-    /// The two independent reads of an image receipt (as printed, then upscaled 2x; WO-110: the 2x read is of the image
-    /// the first read used, without the table's lines when it needed that). WO-111: when the 2x page loses the invoice
-    /// number or the total that the first read found, its two lines are read again at 2x on their own (English digits,
-    /// one line); when both give the same values the first read stands as the second, else the 2x page read does.
-    /// First is null when no OCR engine is available.
+    /// The reads of an image receipt. WO-139: one page read (as printed; small print at 2x), then the invoice number's row
+    /// and the total's row read again on their own at a bigger scale (2x; small print 3x): first English digits only with
+    /// the row's letter words blanked, and when that gives another value, the whole row (label and value) in Arabic and
+    /// English. A field stands when 2 of the 3 reads give the page's value; on small print (WO-138) only when the
+    /// digits-only read gives it (the Arabic reads of small print misread a digit alike). A page that found only one of
+    /// the fields (a browser receipt's page, WO-134) has that one field re-read the same way. Second is the page's lines
+    /// when every field the page found stands, empty when one does not (no QR), and the page's lines when the page found
+    /// neither (nothing to register). Verified: the values that stood (null for a field the page did not find; null
+    /// when nothing stood): DeskAgent registers only these values. First is null when no OCR engine is available.
     /// </summary>
     /// <param name="firstRows">WO-127: gets the middle row of each line of the first read (to map lines to a merged receipt's parts).</param>
-    public static async Task<(IReadOnlyList<string>? First, IReadOnlyList<string>? Second)> ReadTwiceAsync(IOcr ocr, MonoBitmap image, LearnedField? invoice, LearnedField? total,
-        Action<IReadOnlyList<int>>? firstRows = null, Action<string>? log = null)
+    public static async Task<(IReadOnlyList<string>? First, IReadOnlyList<string>? Second, (string? Invoice, decimal? Total)? Verified)> ReadTwiceAsync(
+        IOcr ocr, MonoBitmap image, LearnedField? invoice, LearnedField? total, Action<IReadOnlyList<int>>? firstRows = null, Action<string>? log = null)
     {
-        // WO-128: dithered (light or grey) print loses its specks, once at 1x, so both reads get the same picture.
+        // WO-128: dithered (light or grey) print loses its specks, once at 1x, so every read gets the same picture.
         image = image.Despeckled();
-        // WO-128: small or thin print (text lines under SmallLine rows) is read at 2x, then again at 3x instead of 2x,
-        // its two lines too; the two reads must still agree.
+        // WO-128: small or thin print (text lines under SmallLine rows) is read at 2x, its rows again at 3x.
         int h = image.TextLineHeight();
         bool small = h > 0 && h < SmallLine;
-        // WO-128: memory cap on old PCs: a 3x page over MaxScaledPixels is read as normal print (1x, then 2x).
+        // WO-128: memory cap on old PCs: a 2x page of a 3x-sized picture over MaxScaledPixels is read as normal print.
         if (small && (long)image.Width * 3 * image.Height * 3 > MaxScaledPixels)
         {
             small = false;
             log?.Invoke($"ocr: small print but 3x is {image.Width * 3}x{image.Height * 3}: read at 1x and 2x");
         }
         var a = await ReadPageAsync(ocr, small ? image.Scale(2) : image, invoice, total).ConfigureAwait(false);
-        if (a == null) return (null, null);
+        if (a == null) return (null, null, null);
         firstRows?.Invoke(a.Kept.Select(k => (k.Top + k.Bottom) / 2 / (small ? 2 : 1)).ToList()); // WO-128: rows of the picture, not of the 2x page
         var ea = ReceiptExtractor.Extract(a.Lines, invoice, total, ocr: true);
-        // WO-116b: no invoice number and no total: not a receipt (a kitchen ticket, a logo), and no 2x read could make it
-        // one (both reads must agree): the first read stands as the second, saving the slowest read on an old PC.
-        if (ea.InvoiceNo == null && ea.Total == null) return (a.Lines, a.Lines);
-        // The second read is of the image the first read used (its lines removed when it needed that), now at 2x or 3x.
-        var big = !small ? a.Image.Scale(2) : (a.Bare ? image.WithoutRules() : image).Scale(3);
-        int num = small ? 3 : 2, den = small ? 2 : 1;
-        var b = await ReadPageAsync(ocr, big, invoice, total).ConfigureAwait(false);
-        var eb = b == null ? null : ReceiptExtractor.Extract(b.Lines, invoice, total, ocr: true);
-        // WO-134: a second read that finds both values only through labels one letter off, and disagrees, is taken as it
-        // was before (labels exactly): it lost them, and the line re-reads below decide.
-        if (eb != null && eb.InvoiceNo != null && eb.Total != null
-            && (ReceiptExtractor.SameRead(ea, eb) || ReceiptExtractor.Extract(b!.Lines, invoice, total, ocr: true, fuzzy: false) is { InvoiceNo: not null, Total: not null }))
+        // WO-116b: without either value nothing registers, and no other read could make it.
+        if (ea.InvoiceNo == null && ea.Total == null) return (a.Lines, a.Lines, null);
+        string? want = ea.InvoiceNo == null ? null : ReceiptExtractor.CleanInvoice(ea.InvoiceNo);
+        decimal? amount = ea.Total == null ? null : Math.Round(ea.Total.Value, 3);
+        Func<string, bool> SameInvoice(string v) => r => ReceiptExtractor.InvoiceTokens(r).Any(t => ReceiptExtractor.CleanInvoice(t) == v);
+        Func<string, bool> SameTotal(decimal v) => r => ReceiptExtractor.AmountOf(r) is decimal x && Math.Round(x, 3) == v;
+        int vi = want == null ? -1 : ValueRow(a.Lines, ea.InvoiceLine, SameInvoice(want));
+        int vt = amount == null ? -1 : ValueRow(a.Lines, ea.TotalLine, SameTotal(amount.Value));
+        if ((want != null && vi < 0) || (amount != null && vt < 0)) return (a.Lines, Array.Empty<string>(), null);
+        // The rows are cropped from the picture the page read used (its text bars inverted, its rules removed when it
+        // needed that); small print from the 1x picture, its rows on the 2x page halved.
+        var src = small ? (a.Bare ? image.WithoutRules() : image).WithTextBarsInverted() : a.Image;
+        int div = small ? 2 : 1, k = small ? 3 : 2;
+        var lines = a.Lines.ToList();
+        // Invoice: the digits read gives the page's number, or (not small print, WO-138) the whole row does; or both
+        // re-reads give one other number whose only difference is a digit where the page read a non-digit («1/04» read
+        // «1704» twice). A digit read as another digit is never corrected: no read can tell which one is right.
+        string? inv = null;
+        if (want != null)
         {
-            // WO-138: small print (the 3x read) misreads one digit of the invoice number the same way in both page reads
-            // (3094 read 3004 twice): its line read on its own (English digits only) must give the same number, or the
-            // second read is dropped and the receipt goes without a QR.
-            if (small && ReceiptExtractor.SameRead(ea, eb) && !await InvoiceLineAgreesAsync(ocr, b!.Image, num, den, a, ea).ConfigureAwait(false))
+            var ri = await RowReadAsync(ocr, src, div, k, a.Kept[vi], InvoiceChars, SameInvoice(want), whole: !small).ConfigureAwait(false);
+            inv = (ri.Digits != null && SameInvoice(want)(ri.Digits)) || ri.Row.Any(SameInvoice(want)) ? want : null;
+            if (inv == null && ri.Digits != null && OnlyInvoice(ri.Digits) is { } c && NonDigitMisread(want, c) && ri.Row.Any(SameInvoice(c)))
             {
-                log?.Invoke("ocr: small print, the invoice line read on its own gives another number: no qr");
-                return (a.Lines, Array.Empty<string>());
+                int at = lines[vi].LastIndexOf(want, StringComparison.Ordinal);
+                if (at >= 0) { lines[vi] = lines[vi].Substring(0, at) + c + lines[vi].Substring(at + want.Length); inv = c; }
             }
-            return (a.Lines, b!.Lines);
         }
-        int ii = ea.InvoiceLine == null ? -1 : a.Lines.IndexOf(ea.InvoiceLine), ti = ea.TotalLine == null ? -1 : a.Lines.IndexOf(ea.TotalLine);
-        if (ea.InvoiceNo == null || ea.Total == null || ii < 0 || ti < 0) return (a.Lines, b?.Lines);
-        // The lines are cropped from the page the second read used (its text bars inverted).
-        var lines = b?.Image ?? big.WithTextBarsInverted();
-        var ri = await ReadLineAtAsync(ocr, lines, num, den, a.Kept[ii], InvoiceChars).ConfigureAwait(false);
-        var rt = await ReadLineAtAsync(ocr, lines, num, den, a.Kept[ti], TotalChars).ConfigureAwait(false);
-        string want = ReceiptExtractor.CleanInvoice(ea.InvoiceNo);
-        bool same = ri != null && rt != null
-            && ReceiptExtractor.InvoiceTokens(ri).Any(t => ReceiptExtractor.CleanInvoice(t) == want)
-            && ReceiptExtractor.AmountOf(rt) is decimal v && Math.Round(v, 3) == Math.Round(ea.Total.Value, 3);
-        return (a.Lines, same ? a.Lines : b?.Lines);
+        decimal? tot = null;
+        if (amount is decimal am && (want == null || inv != null))
+        {
+            // Total: the same (small print: the digits read only; the Arabic reads misread a boxed «5.30» as «5.40» alike);
+            // a correction only when the receipt's item lines add up to the re-reads' amount.
+            var rt = await RowReadAsync(ocr, src, div, k, a.Kept[vt], TotalChars, SameTotal(am), whole: !small).ConfigureAwait(false);
+            if ((rt.Digits != null && SameTotal(am)(rt.Digits)) || rt.Row.Any(SameTotal(am))) tot = am;
+            else if (rt.Digits != null && DecimalRx.IsMatch(rt.Digits) && ReceiptExtractor.AmountOf(rt.Digits) is decimal d
+                && rt.Row.Any(SameTotal(Math.Round(d, 3))) && ReplaceAmount(lines[vt], am, Math.Round(d, 3)) is { } fixedLine)
+            {
+                var tried = lines.ToList();
+                tried[vt] = fixedLine;
+                int ti = ea.TotalLine == null ? -1 : a.Lines.IndexOf(ea.TotalLine);
+                if (ReceiptExtractor.TotalAddsUp(tried, ti, Math.Round(d, 3))) { lines = tried; tot = Math.Round(d, 3); }
+            }
+        }
+        if ((want == null || inv != null) && (amount == null || tot != null))
+        {
+            if (inv == want && tot == amount) return (a.Lines, a.Lines, (inv, tot));
+            // A corrected value is sent only when the extractor reads exactly it from the corrected lines.
+            var ec = ReceiptExtractor.Extract(lines, invoice, total, ocr: true);
+            bool invOk = inv == null ? ec.InvoiceNo == null : ec.InvoiceNo != null && ReceiptExtractor.CleanInvoice(ec.InvoiceNo) == inv;
+            bool totOk = tot == null ? ec.Total == null : ec.Total is decimal t && Math.Round(t, 3) == tot;
+            if (invOk && totOk)
+            {
+                log?.Invoke("ocr: the page misread " + (inv != want ? "the invoice number" : "the total") + "; both row re-reads give the value");
+                return (lines, lines, (inv, tot));
+            }
+        }
+        bool invFailed = want != null && inv == null;
+        log?.Invoke(small ? "ocr: small print, the " + (invFailed ? "invoice" : "total") + " line read on its own gives another value: no qr"
+            : "ocr: the " + (invFailed ? "invoice" : "total") + " line read again gives another value: no qr");
+        return (a.Lines, Array.Empty<string>(), null);
     }
 
-    /// <summary>WO-138: the first read's invoice line, read again on its own on the bigger page, holds the same number.</summary>
-    static async Task<bool> InvoiceLineAgreesAsync(IOcr ocr, MonoBitmap big, int num, int den, PageRead a, ExtractResult ea)
+    static readonly Regex DecimalRx = new(@"\d+[.,]\d{1,3}(?![\d.,])", RegexOptions.Compiled);
+    static readonly Regex NumberRx = new(@"\d[\d.,]*\d|\d", RegexOptions.Compiled);
+
+    /// <summary>WO-139: read is all digits and page is the same but for one character that is not a digit.</summary>
+    static bool NonDigitMisread(string page, string read)
     {
-        int ii = ea.InvoiceLine == null ? -1 : a.Lines.IndexOf(ea.InvoiceLine);
-        if (ii < 0) return false;
-        var read = await ReadLineAtAsync(ocr, big, num, den, a.Kept[ii], InvoiceChars).ConfigureAwait(false);
-        string want = ReceiptExtractor.CleanInvoice(ea.InvoiceNo!);
-        return read != null && ReceiptExtractor.InvoiceTokens(read).Any(t => ReceiptExtractor.CleanInvoice(t) == want);
+        if (page.Length != read.Length || !read.All(char.IsDigit)) return false;
+        var diff = Enumerable.Range(0, page.Length).Where(i => page[i] != read[i]).ToList();
+        return diff.Count == 1 && !char.IsDigit(page[diff[0]]);
+    }
+
+    /// <summary>WO-139: the one invoice-like number (3 digits or more) of a digits-only row read, or null.</summary>
+    static string? OnlyInvoice(string read)
+    {
+        var t = ReceiptExtractor.InvoiceTokens(read).Select(ReceiptExtractor.CleanInvoice).Where(x => x.Count(char.IsDigit) >= 3).Distinct().ToList();
+        return t.Count == 1 ? t[0] : null;
+    }
+
+    /// <summary>WO-139: the line with its last number worth `from` replaced by `to` (3 decimals), or null when none is.</summary>
+    static string? ReplaceAmount(string line, decimal from, decimal to)
+    {
+        var m = NumberRx.Matches(line).Cast<Match>().LastOrDefault(x => ReceiptExtractor.AmountOf(x.Value) is decimal v && Math.Round(v, 3) == from);
+        return m == null ? null : line.Substring(0, m.Index) + to.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture) + line.Substring(m.Index + m.Length);
+    }
+
+    /// <summary>WO-139: the line holding a field's value: its label line, the next (value under the label) or the one above.</summary>
+    static int ValueRow(List<string> lines, string? labelLine, Func<string, bool> holds)
+    {
+        int i = labelLine == null ? -1 : lines.IndexOf(labelLine);
+        if (i < 0) return -1;
+        foreach (int j in new[] { i, i + 1, i - 1 })
+            if (j >= 0 && j < lines.Count && holds(lines[j])) return j;
+        return -1;
+    }
+
+    /// <summary>
+    /// WO-139: a page line's row read again at k times the picture (row coordinates divided by div first): English digits
+    /// with its letter words blanked, then (whole) the whole row as Arabic and English, its lines put together. The
+    /// whole-row read is skipped when the digits read gives the page's value. Without it (small print), the digits are
+    /// read twice (on a margin and tight) and Digits gives the page's value only when both do.
+    /// </summary>
+    static async Task<(string? Digits, List<string> Row)> RowReadAsync(IOcr ocr, MonoBitmap src, int div, int k, OcrLine line, string chars, Func<string, bool> pageValue, bool whole)
+    {
+        var none = new List<string>();
+        if (line.Bottom <= line.Top) return (null, none);
+        int D(int v) => v / div;
+        int U(int v) => (v + div - 1) / div;
+        var at = new OcrLine(line.Text, D(line.Top), U(line.Bottom), line.WordsWithoutDigits.Select(w => (D(w.Left), U(w.Right))).ToList());
+        // On a white margin of half the line's height: a tight crop misreads («2499» read «27AG9»).
+        int margin = Math.Max(4, (at.Bottom - at.Top) / 2);
+        var crop = src.LineCrop(at);
+        var read = await ocr.ReadLineAsync(crop.Crop(0, 0, crop.Width - 1, crop.Height - 1, margin).Scale(k), chars).ConfigureAwait(false);
+        string? digits = string.IsNullOrWhiteSpace(read) ? null : CleanLine(read!);
+        if (!whole)
+        {
+            // Small print (WO-138): the digit is ambiguous at this size («1367» read «1467» by the page and one crop, «1367»
+            // by the other): the tight crop (as WO-138 read it) must give the value too, or its read is the answer.
+            if (digits == null || !pageValue(digits)) return (digits, none);
+            var tight = await ocr.ReadLineAsync(crop.Scale(k), chars).ConfigureAwait(false);
+            return (string.IsNullOrWhiteSpace(tight) ? null : CleanLine(tight!), none);
+        }
+        if (digits != null && pageValue(digits)) return (digits, none);
+        int pad = Math.Max(2, (at.Bottom - at.Top) / 6), y0 = Math.Max(0, at.Top - pad), y1 = Math.Min(src.Height, at.Bottom + pad + 1);
+        var row = await ocr.ReadAsync(src.Crop(0, y0, src.Width - 1, Math.Max(y0, y1 - 1), margin).Scale(k)).ConfigureAwait(false);
+        return (digits, row == null ? none : JoinRows(row).Select(x => CleanLine(x.Text)).Where(x => x.Length > 0).ToList());
+    }
+
+    /// <summary>
+    /// WO-139: the OCR lines with every line printed on the same row put together, top to bottom. Tesseract reads a
+    /// receipt's labels (right) and values (left) as two columns on some reads: «المجموع:» and «5.600» come back as two
+    /// lines from different places of the page. Lines are one row when they overlap by half the smaller one's height and
+    /// share no column; their text goes right to left when the row holds Arabic, else left to right. A line without its
+    /// columns (a reader that does not give them) stays alone; without any, the lines are returned as they are.
+    /// </summary>
+    public static List<OcrLine> JoinRows(IReadOnlyList<OcrLine> lines)
+    {
+        if (!lines.Any(Placed)) return lines.ToList();
+        var rows = new List<List<OcrLine>>();
+        foreach (var l in lines.OrderBy(l => l.Top))
+        {
+            var row = Placed(l) ? rows.FirstOrDefault(r => r.All(o => Placed(o) && SameRow(o, l))) : null;
+            if (row != null) row.Add(l);
+            else rows.Add(new List<OcrLine> { l });
+        }
+        return rows.Select(Join).OrderBy(l => l.Top).ToList();
+    }
+
+    static bool Placed(OcrLine l) => l.Right > l.Left && l.Bottom > l.Top;
+
+    static bool SameRow(OcrLine a, OcrLine b)
+    {
+        int overlap = Math.Min(a.Bottom, b.Bottom) - Math.Max(a.Top, b.Top);
+        int height = Math.Min(a.Bottom - a.Top, b.Bottom - b.Top);
+        return overlap * 2 >= height && (a.Right < b.Left || b.Right < a.Left);
+    }
+
+    static OcrLine Join(List<OcrLine> row)
+    {
+        if (row.Count == 1) return row[0];
+        bool rtl = row.Any(l => l.Text.Any(c => c >= '\u0600' && c <= '\u06FF'));
+        var ordered = rtl ? row.OrderByDescending(l => l.Left).ToList() : row.OrderBy(l => l.Left).ToList();
+        return new OcrLine(string.Join(" ", ordered.Select(l => l.Text.Trim())), row.Min(l => l.Top), row.Max(l => l.Bottom),
+            ordered.SelectMany(l => l.WordsWithoutDigits).ToList(), row.Min(l => l.Left), row.Max(l => l.Right));
     }
 
     /// <summary>WO-128: text lines shorter than this many rows are small print (read at 2x, then at 3x).</summary>
@@ -651,9 +806,9 @@ public static class OcrText
         return string.IsNullOrWhiteSpace(read) ? null : CleanLine(read!);
     }
 
-    static async Task<PageRead?> ReadOnceAsync(IOcr ocr, MonoBitmap image, LearnedField? invoice, LearnedField? total)
+    static async Task<PageRead?> ReadOnceAsync(IOcr ocr, MonoBitmap image, LearnedField? invoice, LearnedField? total, bool block = false)
     {
-        var raw = await ocr.ReadAsync(image).ConfigureAwait(false);
+        var raw = block ? await ocr.ReadBlockAsync(image).ConfigureAwait(false) : await ocr.ReadAsync(image).ConfigureAwait(false);
         if (raw == null) return null;
         var page = raw.ToList();
         // WO-128: each dark bar holding white text is read on its own, inverted, and its lines replace what the page
@@ -671,9 +826,11 @@ public static class OcrText
             if (at < 0) at = page.FindIndex(x => x.Top > b);
             if (at < 0) at = page.Count;
             page.InsertRange(at, got.Select(x => new OcrLine(x.Text, Math.Max(t, x.Top - margin + t), Math.Min(b, x.Bottom - margin + t),
-                x.WordsWithoutDigits.Select(w => (w.Left - margin + l, w.Right - margin + l)).ToList())));
+                x.WordsWithoutDigits.Select(w => (w.Left - margin + l, w.Right - margin + l)).ToList(), x.Left - margin + l, x.Right - margin + l)));
         }
         if (bands.Count > 0) image = image.WithTextBarsInverted();
+        // WO-139: a label and its value printed apart on one row (Tesseract read them as two columns) are one line again.
+        page = JoinRows(page);
         var kept = page.Where(l => !string.IsNullOrWhiteSpace(l.Text) && CleanLine(l.Text).Length > 0).ToList();
         var lines = kept.Select(l => CleanLine(l.Text)).ToList();
         var (invLines, totLines) = ReceiptExtractor.FieldLines(lines, invoice, total);
@@ -681,6 +838,8 @@ public static class OcrText
         {
             if (kept[i].Bottom <= kept[i].Top) continue;
             bool isTotal = totLines.Contains(i) && !invLines.Contains(i);
+            // WO-139: a line whose value the page read has is never changed by its line read: not read (time on old PCs).
+            if (!ReceiptExtractor.LineReadMayAdd(lines[i], isTotal)) continue;
             var read = await ocr.ReadLineAsync(image.LineCrop(kept[i]), isTotal ? TotalChars : InvoiceChars).ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(read)) lines[i] = ReceiptExtractor.MergeLineRead(lines[i], CleanLine(read!), isTotal);
         }
@@ -708,7 +867,7 @@ public static class OcrText
             o.AppendLine($"confirmed: invoice line {li} {(inv != null ? "learned" : "not learned")}, total line {ti} {(tot != null ? "learned" : "not learned")}");
         }
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        var (first, second) = await ReadTwiceAsync(ocr, m, inv, tot).ConfigureAwait(false);
+        var (first, second, _) = await ReadTwiceAsync(ocr, m, inv, tot).ConfigureAwait(false);
         long t1 = sw.ElapsedMilliseconds, t2 = 0;
         if (first == null || second == null) { o.AppendLine("ocr unavailable"); return (o.ToString(), false); }
         var a = ReceiptExtractor.Extract(first, inv, tot, ocr: true);
