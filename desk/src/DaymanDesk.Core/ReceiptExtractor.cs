@@ -203,7 +203,7 @@ public static class ReceiptExtractor
             tot.conf = Math.Min(tot.conf, UnmatchedLearnedCap);
         }
         // WO-129: the learned field still chooses the value; a number far from this device's recent ones is not trusted.
-        bool far = inv.value != null && FarFromRecent(inv.value, recentInvoices);
+        bool far = inv.value != null && FarFromRecent(inv.value, recentInvoices, ocr);
         bool farOnly = far && inv.conf >= DeskAgent.MinConfidence;
         if (far) inv.conf = Math.Min(inv.conf, UnmatchedLearnedCap);
         return new ExtractResult
@@ -361,6 +361,7 @@ public static class ReceiptExtractor
     {
         if (index < 0 || index >= lines.Count) return "اضغط أولاً على سطر رقم الفاتورة في الفاتورة.";
         if (InvoiceTokens(lines[index]).Count == 0) return "السطر المختار لرقم الفاتورة لا يحوي رقماً. اختر السطر الذي يظهر فيه رقم الفاتورة.";
+        if (LabelledCopyElsewhere(lines, index)) return "رقم الفاتورة نفسه مطبوع مع عنوانه في سطر آخر من الفاتورة. اختر ذلك السطر الذي فيه العنوان والرقم معاً.";
         if (LearnInvoice(lines, index) == null) return "لا يستطيع البرنامج تمييز سطر رقم الفاتورة هذا في الفواتير التالية: لا عنوان له فيه ولا فوقه، ولا سطر ثابت تحته. اختر السطر الذي يظهر فيه رقم الفاتورة مع عنوانه، أو الرقم الذي فوق عناوين جدول الأصناف.";
         return null;
     }
@@ -370,8 +371,70 @@ public static class ReceiptExtractor
     {
         if (index < 0 || index >= lines.Count) return "اضغط أولاً على سطر المجموع في الفاتورة.";
         if (AmountOf(lines[index]) == null) return "السطر المختار للمجموع لا يحوي مبلغاً. اختر السطر الذي يظهر فيه المجموع النهائي.";
+        if (NotPayable(lines, index)) return "هذا السطر ليس المجموع النهائي: هو الباقي أو المدفوع أو النقد أو المجموع الفرعي أو الضريبة. اختر سطر المجموع الذي يدفعه الزبون.";
         if (LearnTotal(lines, index) == null) return "لا يستطيع البرنامج تمييز سطر المجموع هذا في الفواتير التالية: لا عنوان فيه ولا في السطر الذي فوقه. اختر السطر الذي يظهر فيه المجموع مع عنوانه.";
         return null;
+    }
+
+    /// <summary>
+    /// WO-138: the chosen line is a bare number (no letters) and the same number is printed on another line with an
+    /// invoice label (an OCR read that split the label from its value once): that labelled line is the one to learn.
+    /// </summary>
+    static bool LabelledCopyElsewhere(IReadOnlyList<string> lines, int index)
+    {
+        if (LabelKey(lines[index]).Any(char.IsLetter)) return false;
+        var mine = InvoiceTokens(lines[index]).Select(CleanInvoice).Where(t => t.Any(char.IsDigit)).ToList();
+        for (int j = 0; j < lines.Count; j++)
+        {
+            if (j == index) continue;
+            var l = new Line(lines[j]);
+            if (!Excluded(l) && IsInvoiceLabel(l) && InvoiceTokens(lines[j]).Any(t => mine.Contains(CleanInvoice(t)))) return true;
+        }
+        return false;
+    }
+
+    // WO-138: never the payable total («الباقي», «المدفوع», «نقداً», tendered, a subtotal, a discount, a tax line).
+    static readonly string[] NotPayableWords = SubtotalWords.Concat(DiscountWords).Concat(new[]
+    {
+        "الباقي", "باقي", "متبقي", "change", "المدفوع", "مدفوع", "paid", "cash", "نقدا", "نقدي", "مستلم", "received", "tendered",
+    }).ToArray();
+
+    /// <summary>Arabic words of NotPayableWords (4 letters or more) also found on their letter skeleton (OCR: «الياقي»).</summary>
+    static readonly string[] NotPayableSkeletons = NotPayableWords.Where(w => w.Length >= 4 && w.All(c => c >= '\u0621' && c <= '\u064A')).Select(Skeleton).ToArray();
+
+    /// <summary>
+    /// WO-138: the chosen total line (or the label line above it, when the amount is on the next line) names a change,
+    /// payment, subtotal, discount or tax amount, not the payable total. «بعد الخصم», «شامل الضريبة» stay payable.
+    /// </summary>
+    static bool NotPayable(IReadOnlyList<string> lines, int index)
+    {
+        var (_, _, next, labelIndex) = LabelFor(lines, index);
+        foreach (int i in next ? new[] { index, labelIndex } : new[] { index })
+        {
+            var l = new Line(lines[i]);
+            string both = l.Fwd + " | " + l.Rev, excl = ForExclude(both);
+            if (ContainsAny(excl, NotPayableWords) || (ContainsAny(excl, TaxWords) && !ContainsAny(both, InclusiveWords))) return true;
+            if (l.Key.Split(' ').Any(w => w.Length >= 4 && NotPayableSkeletons.Any(k => Skeleton(w).Contains(k)))) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// WO-138, OCR confirmations: a learned label as printed, not as the OCR misread it on that one receipt. Each Arabic
+    /// word that is one of the known labels' words on its letter skeleton («الفاثوره» for «الفاتوره») takes that word;
+    /// a total label also loses its currency and short OCR noise («الاجمالي د ا» -> «الاجمالي»). Unchanged when
+    /// nothing is left of it.
+    /// </summary>
+    public static string CanonicalLabel(string key, bool total)
+    {
+        var vocab = (total ? TotalLabels : InvoiceLabels).SelectMany(l => l.Text.Split(' '))
+            .Where(w => w.Length >= 3 && w.All(c => c >= '\u0621' && c <= '\u064A')).SelectMany(w => new[] { w, "ال" + w }).Distinct().ToList();
+        var words = key.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(w => vocab.Contains(w) ? w : vocab.FirstOrDefault(v => v.Length == w.Length && Skeleton(v) == Skeleton(w)) ?? w);
+        var canon = string.Join(" ", words);
+        if (!total) return canon;
+        var core = CoreKey(canon);
+        return core.Count(char.IsLetter) >= 4 ? core : canon;
     }
 
     /// <summary>
@@ -1016,6 +1079,9 @@ public static class ReceiptExtractor
     /// <summary>WO-129: a numeric invoice number may move this far from the device's recent ones.</summary>
     public const long InvoiceDrift = 5000;
 
+    /// <summary>WO-138, OCR: how far below the nearest recent number of the same length an invoice number is taken for a misread.</summary>
+    public const long MisreadBelow = 1000;
+
     /// <summary>WO-129: from this value (8 digits) an invoice number takes no part in the drift check.</summary>
     const long LongInvoice = 10_000_000;
 
@@ -1023,21 +1089,37 @@ public static class ReceiptExtractor
     public const int RecentInvoiceCount = 20;
 
     /// <summary>
-    /// WO-129: a numeric invoice number more than InvoiceDrift from every numeric recent one. False when either has
-    /// letters or there is no numeric recent one.
+    /// WO-129: a numeric invoice number more than InvoiceDrift from every numeric recent one. WO-138, OCR only (a text
+    /// receipt has no digit misreads): also one with fewer digits than every one of them (a lost digit: 2742 read 274), or
+    /// one below every recent number of its length and at most MisreadBelow under the nearest (one digit misread the same
+    /// way in every read: 3094 read 3004 after 3092, 3093). A table paid out of order, the other till's series among its
+    /// own recent numbers, and a reprint of a remembered number are above at least one of them and pass. False when either
+    /// has letters or there is no numeric recent one. A real jump, a daily reset or a reprint is remembered (InvoiceFar)
+    /// and costs one receipt. The recent numbers are those of the receipt's printer route (DeskAgent).
     /// </summary>
-    static bool FarFromRecent(string invoice, IReadOnlyCollection<string>? recent)
+    static bool FarFromRecent(string invoice, IReadOnlyCollection<string>? recent, bool ocr)
     {
-        if (recent == null || !AsNumber(CleanInvoice(invoice), out long n) || n >= LongInvoice) return false;
-        bool any = false;
+        string own = CleanInvoice(invoice);
+        if (recent == null || !AsNumber(own, out long n) || n >= LongInvoice) return false;
+        bool any = false, near = false, shorter = true, belowAll = true;
+        long nearest = long.MaxValue; // the smallest recent number of the same length (all above n when belowAll)
+        int len = own.TrimStart('0').Length;
         foreach (var r in recent)
         {
             // An invoice with 8 digits or more often embeds the date (2026121000xx) and jumps daily: no drift check.
             if (!AsNumber(r, out long m) || m >= LongInvoice) continue;
             any = true;
-            if (Math.Abs(n - m) <= InvoiceDrift) return false;
+            if (Math.Abs(n - m) <= InvoiceDrift) near = true;
+            int rl = r.TrimStart('0').Length;
+            if (len >= rl) shorter = false;
+            if (rl != len) continue;
+            if (m <= n) belowAll = false;
+            else nearest = Math.Min(nearest, m);
         }
-        return any;
+        if (!any) return false;
+        if (!near) return true;
+        if (!ocr) return false;
+        return shorter || (belowAll && nearest != long.MaxValue && nearest - n <= MisreadBelow);
     }
 
     static bool AsNumber(string s, out long n)

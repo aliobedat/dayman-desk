@@ -601,7 +601,17 @@ public static class OcrText
         // was before (labels exactly): it lost them, and the line re-reads below decide.
         if (eb != null && eb.InvoiceNo != null && eb.Total != null
             && (ReceiptExtractor.SameRead(ea, eb) || ReceiptExtractor.Extract(b!.Lines, invoice, total, ocr: true, fuzzy: false) is { InvoiceNo: not null, Total: not null }))
+        {
+            // WO-138: small print (the 3x read) misreads one digit of the invoice number the same way in both page reads
+            // (3094 read 3004 twice): its line read on its own (English digits only) must give the same number, or the
+            // second read is dropped and the receipt goes without a QR.
+            if (small && ReceiptExtractor.SameRead(ea, eb) && !await InvoiceLineAgreesAsync(ocr, b!.Image, num, den, a, ea).ConfigureAwait(false))
+            {
+                log?.Invoke("ocr: small print, the invoice line read on its own gives another number: no qr");
+                return (a.Lines, Array.Empty<string>());
+            }
             return (a.Lines, b!.Lines);
+        }
         int ii = ea.InvoiceLine == null ? -1 : a.Lines.IndexOf(ea.InvoiceLine), ti = ea.TotalLine == null ? -1 : a.Lines.IndexOf(ea.TotalLine);
         if (ea.InvoiceNo == null || ea.Total == null || ii < 0 || ti < 0) return (a.Lines, b?.Lines);
         // The lines are cropped from the page the second read used (its text bars inverted).
@@ -613,6 +623,16 @@ public static class OcrText
             && ReceiptExtractor.InvoiceTokens(ri).Any(t => ReceiptExtractor.CleanInvoice(t) == want)
             && ReceiptExtractor.AmountOf(rt) is decimal v && Math.Round(v, 3) == Math.Round(ea.Total.Value, 3);
         return (a.Lines, same ? a.Lines : b?.Lines);
+    }
+
+    /// <summary>WO-138: the first read's invoice line, read again on its own on the bigger page, holds the same number.</summary>
+    static async Task<bool> InvoiceLineAgreesAsync(IOcr ocr, MonoBitmap big, int num, int den, PageRead a, ExtractResult ea)
+    {
+        int ii = ea.InvoiceLine == null ? -1 : a.Lines.IndexOf(ea.InvoiceLine);
+        if (ii < 0) return false;
+        var read = await ReadLineAtAsync(ocr, big, num, den, a.Kept[ii], InvoiceChars).ConfigureAwait(false);
+        string want = ReceiptExtractor.CleanInvoice(ea.InvoiceNo!);
+        return read != null && ReceiptExtractor.InvoiceTokens(read).Any(t => ReceiptExtractor.CleanInvoice(t) == want);
     }
 
     /// <summary>WO-128: text lines shorter than this many rows are small print (read at 2x, then at 3x).</summary>

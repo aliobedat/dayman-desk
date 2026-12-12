@@ -1924,4 +1924,171 @@ public static class AnyPosTests
         Assert.Equal(9101, store.Current.Printers[0].ListenPort, "saved");
         Assert.Equal(9101, new ConfigStore(path).Current.Printers[0].ListenPort, "on disk");
     }
+
+    // ---- WO-138: no wrong value sent (bench DANGERs) and a safer «تأكيد الحقول» ----
+
+    static MonoBitmap SmallPrint()
+    {
+        var m = new MonoBitmap(576, 200);
+        for (int top = 5; top + 10 < 200; top += 18)
+            for (int y = top; y < top + 10; y++) for (int x = 100; x < 400; x += 3) m.Pixels[y * 576 + x] = 1;
+        return m;
+    }
+
+    /// <summary>WO-138: small print misread one invoice digit the same way twice (3094 -> 3004): its own line read decides.</summary>
+    public static async Task TestSmallPrintInvoiceLineReadMustAgree()
+    {
+        var page = new[] { "رقم الفاتورة 3004", "المجموع الكلي 3.50" };
+        foreach (var (line, agree) in new[] { ("3094", false), ((string?)null, false), ("3004", true) })
+        {
+            var ocr = new FakeOcr { Read = _ => page, ReadLine = (_, chars) => chars.Contains('A') ? line : "3.50" };
+            var (first, second) = await OcrText.ReadTwiceAsync(ocr, SmallPrint(), null, null);
+            bool same = ReceiptExtractor.SameRead(ReceiptExtractor.Extract(first!, ocr: true), ReceiptExtractor.Extract(second!, ocr: true));
+            Assert.Equal(agree, same, "line read " + (line ?? "none"));
+        }
+    }
+
+    /// <summary>WO-138, OCR: an invoice number with fewer digits than every recent one is a lost digit (2742 read 274).</summary>
+    public static void TestInvoiceWithFewerDigitsThanRecentRefused()
+    {
+        string[] Lines(string inv) => new[] { "رقم الفاتورة: " + inv, "المجموع: 0.600" };
+        bool Far(string inv, params string[] recent) => ReceiptExtractor.Extract(Lines(inv), ocr: true, recentInvoices: recent).InvoiceFar;
+        bool Ok(string inv, params string[] recent) => ReceiptExtractor.Extract(Lines(inv), ocr: true, recentInvoices: recent).InvoiceConfidence >= DeskAgent.MinConfidence;
+        var recent = new[] { "2740", "2741" };
+        var e = ReceiptExtractor.Extract(Lines("274"), ocr: true, recentInvoices: recent);
+        Assert.True(e.InvoiceConfidence < DeskAgent.MinConfidence && e.InvoiceFar, "a lost digit is refused (and remembered)");
+        Assert.True(Ok("2742", recent), "the next number passes");
+        Assert.True(Ok("02742", recent), "a leading zero is no digit lost");
+        // A daily order number that resets: one receipt refused, then the remembered one lets the day go on.
+        Assert.True(Far("1", "98", "99"), "reset refused once");
+        Assert.True(Ok("2", "98", "99", "1"), "then accepted");
+        // A digit misread the same way in every read (3094 read 3004): below every recent number of its length, close.
+        Assert.True(Far("3004", "3088", "3092", "3093"), "3094 read 3004 after 3093");
+        Assert.True(Ok("3093", "3092", "3093"), "a second copy");
+        Assert.True(Ok("3094", "3092", "3093", "3095"), "a table paid after a later takeaway");
+        Assert.True(Ok("3088", "3088", "3090", "3092", "3093"), "a reprint of an older invoice");
+        // Long (date-embedded) numbers keep no check.
+        Assert.True(Ok("202612110001", "202612100457"), "long numbers");
+    }
+
+    /// <summary>WO-138: the fewer-digits and misread-below rules are OCR only; a text receipt has no digit misreads.</summary>
+    public static void TestTextReceiptNeverRefusedAsMisread()
+    {
+        string[] Lines(string inv) => new[] { "رقم الفاتورة: " + inv, "المجموع: 0.600" };
+        foreach (var (inv, recent) in new[] { ("274", new[] { "2740", "2741" }), ("3004", new[] { "3092", "3093" }), ("1", new[] { "98", "99" }) })
+            Assert.True(ReceiptExtractor.Extract(Lines(inv), recentInvoices: recent).InvoiceConfidence >= DeskAgent.MinConfidence, "text " + inv);
+        Assert.True(ReceiptExtractor.Extract(Lines("90000"), recentInvoices: new[] { "3093" }).InvoiceFar, "a far jump still is (WO-129)");
+    }
+
+    /// <summary>WO-138, OCR: two tills with close counters on ONE printer route interleave freely.</summary>
+    public static void TestCloseInterleavedSeriesOnOnePrinter()
+    {
+        var seen = new List<string> { "3049", "3019" };
+        foreach (var inv in new[] { "3050", "3020", "3051", "3021", "3052", "3022", "3053" })
+        {
+            var e = ReceiptExtractor.Extract(new[] { "رقم الفاتورة: " + inv, "المجموع: 1.250" }, ocr: true, recentInvoices: seen.ToArray());
+            Assert.True(e.InvoiceConfidence >= DeskAgent.MinConfidence && !e.InvoiceFar, inv + " after " + string.Join(",", seen));
+            seen.Add(inv);
+        }
+    }
+
+    /// <summary>
+    /// WO-138: two tills with their own counters. On one printer, series far apart (5683.., 8120..) interleave freely; on two
+    /// printers, even close series (5683.., 5900..) do, as each printer route keeps its own recent numbers.
+    /// </summary>
+    public static async Task TestTwoTillSeriesBothRegister()
+    {
+        Assert.True(ReceiptExtractor.Extract(new[] { "رقم الفاتورة: 5684", "المجموع: 1.000" }, recentInvoices: new[] { "5683", "8120" }).InvoiceConfidence >= DeskAgent.MinConfidence, "another series is no misread");
+        string[] R(string inv, string total) => new[] { "مطعم الوادي", "رقم الفاتورة: " + inv, "شاورما 1 " + total, "المجموع: " + total };
+        foreach (var (series, printers) in new[] { (new[] { "5683", "8120", "5684", "8121", "5685", "8122" }, new[] { "POS" }),
+                                                   (new[] { "5683", "5900", "5684", "5901", "5685", "5902" }, new[] { "A", "B" }) })
+        {
+            var rig = new Rig(confirmed: false);
+            await rig.Agent.ProcessJobAsync(Receipts.Utf8(R(series[0], "1.000")), 5, 1, printer: printers[0]);
+            Assert.Equal<string?>(null, rig.Agent.ConfirmFields(rig.Asked.Single(), 1, 3), "confirmed");
+            for (int i = 1; i < series.Length; i++)
+            {
+                rig.Now = rig.Now.AddMinutes(2);
+                var rec = await rig.Agent.ProcessJobAsync(Receipts.Utf8(R(series[i], $"{i}.250")), 5, i + 1, printer: printers[i % printers.Length]);
+                Assert.True(rec.QrPrinted, $"{series[i]} on {printers[i % printers.Length]}: {rec.Status}");
+            }
+        }
+    }
+
+    /// <summary>WO-138: «تأكيد الحقول» never learns the change, the payment, a subtotal or a tax line as the total.</summary>
+    public static async Task TestConfirmRefusesChangePaidSubtotalTaxAsTotal()
+    {
+        var lines = new[]
+        {
+            "مطعم الوادي", "رقم الفاتورة: 1001", "المجموع الفرعي: 4.310", "الضريبة 16%: 0.690", "الإجمالي شامل الضريبة: 5.000",
+            "نقداً: 10.000", "الباقي: 5.000", "المدفوع: 10.000", "Cash Tendered 10.000", "الياقي 5.000", "المبلغ", "5.000",
+        };
+        foreach (var bad in new[] { 2, 3, 5, 6, 7, 8, 9 })
+            Assert.True(ReceiptExtractor.TotalLineProblem(lines, bad)?.Contains("ليس المجموع النهائي") == true, "refused: " + lines[bad]);
+        Assert.Equal<string?>(null, ReceiptExtractor.TotalLineProblem(lines, 4), "a tax-inclusive total is the total");
+        Assert.Equal<string?>(null, ReceiptExtractor.TotalLineProblem(lines, 11), "an amount under its label");
+        Assert.True(ReceiptExtractor.TotalLineProblem(new[] { "رقم الفاتورة: 1", "الباقي", "5.000" }, 2) != null, "the label above counts");
+
+        var rig = new Rig(confirmed: false);
+        await rig.Agent.ProcessJobAsync(Receipts.Utf8(lines), 5, 1);
+        var p = rig.Asked.Single();
+        Assert.True(rig.Agent.ConfirmFields(p, 1, Array.IndexOf(p.Lines.ToArray(), "الباقي: 5.000"))?.Contains("ليس المجموع النهائي") == true, "ConfirmFields refuses it");
+        Assert.True(!rig.Cfg.Current.FieldsConfirmed, "nothing stored");
+    }
+
+    /// <summary>WO-138: a bare number whose labelled copy is on the receipt is not the line to learn.</summary>
+    public static void TestConfirmRefusesBareCopyOfLabelledInvoice()
+    {
+        var lines = new[] { "مطعم الوادي", "رقم الفاتورة: 5683", "5683", "المجموع 1.000" };
+        Assert.True(ReceiptExtractor.InvoiceLineProblem(lines, 2)?.Contains("مطبوع مع عنوانه") == true, "bare copy refused");
+        Assert.Equal<string?>(null, ReceiptExtractor.InvoiceLineProblem(lines, 1), "the labelled line is accepted");
+        Assert.Equal<string?>(null, ReceiptExtractor.InvoiceLineProblem(new[] { "رقم الفاتورة:", "5683", "المجموع 1.000" }, 1), "value under its label");
+    }
+
+    /// <summary>WO-138: an invoice number printed on the date line with its own label is learned and found again.</summary>
+    public static async Task TestLabelledInvoiceOnDateLine()
+    {
+        string[] R(string date, string time, string inv, string total) =>
+            new[] { "مطعم الوادي", $"التاريخ: {date} {time}  رقم الفاتورة: {inv}", "شاورما 1 " + total, "المجموع: " + total };
+        var rig = new Rig(confirmed: false);
+        await rig.Agent.ProcessJobAsync(Receipts.Utf8(R("11/12/2026", "09:07", "1234", "5.000")), 5, 1);
+        var p = rig.Asked.Single();
+        Assert.Equal<string?>(null, rig.Agent.ConfirmFields(p, 1, 3), "confirmed");
+        rig.Now = rig.Now.AddMinutes(5);
+        var rec = await rig.Agent.ProcessJobAsync(Receipts.Utf8(R("12/12/2026", "21:45", "1240", "7.250")), 5, 2);
+        Assert.True(rec.QrPrinted, "registers: " + rec.Status);
+        Assert.Equal("1240", JsonDocument.Parse(rig.Calls("/receipt").Single()).RootElement.GetProperty("invoiceNo").GetString(), "the invoice, not the date");
+    }
+
+    /// <summary>
+    /// WO-138: the pilot shop's labels as one OCR read misspelled them («الفاثورة», «الإجمالي 1.15 د.ا») are stored as printed
+    /// and without the currency; later receipts read correctly still register.
+    /// </summary>
+    public static async Task TestOcrConfirmationStoresCanonicalLabels()
+    {
+        Assert.Equal("الفاتوره", ReceiptExtractor.CanonicalLabel("الفاثوره", total: false), "invoice label");
+        Assert.Equal("الاجمالي", ReceiptExtractor.CanonicalLabel("الاجمالي د ا", total: true), "total label");
+        Assert.Equal("رقم الطلب", ReceiptExtractor.CanonicalLabel("رقم الطلب", total: false), "a label as printed is kept");
+        string[] R(string label, string inv, string total, string cur) => new[]
+        {
+            "فاتورة", "FIRE", $"INV-20261211-{inv} :# {label}", "رقم الطلب: " + int.Parse(inv), "التاريخ: 2026/12/11",
+            $"Fries 1 {total} {total}", "المجموع الفرعي " + total, $"الإجمالي {total} {cur}", "المدفوع: " + total,
+        };
+        var rig = new Rig(confirmed: false);
+        var first = R("الفاثورة", "00008", "1.15", "د.ا");
+        rig.Ocr.Read = _ => first;
+        await rig.Agent.ProcessJobAsync(Receipts.Raster(), 5, 1);
+        var p = rig.Asked.Single();
+        Assert.Equal<string?>(null, rig.Agent.ConfirmFields(p, 2, 7), "confirmed");
+        Assert.Equal("الفاتوره", rig.Cfg.Current.LearnedInvoice!.Label, "invoice label as printed");
+        Assert.Equal("الاجمالي", rig.Cfg.Current.LearnedTotal!.Label, "total label without the currency");
+        foreach (var (inv, total, cur) in new[] { ("00009", "2.50", "د.ا"), ("00010", "1.25", "دءا") })
+        {
+            rig.Now = rig.Now.AddMinutes(5);
+            var lines = R("الفاتورة", inv, total, cur);
+            rig.Ocr.Read = _ => lines;
+            var rec = await rig.Agent.ProcessJobAsync(Receipts.Raster(), 5, 2);
+            Assert.True(rec.QrPrinted && rec.InvoiceNo == "INV-20261211-" + inv && rec.Total == decimal.Parse(total), $"{inv}: {rec.Status}");
+        }
+    }
 }

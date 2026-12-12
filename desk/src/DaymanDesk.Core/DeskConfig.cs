@@ -137,6 +137,13 @@ public sealed class DeskConfig
     public List<string> RecentInvoices { get; set; } = new();
 
     /// <summary>
+    /// WO-138: the same memory per printer route (DeskAgent's printer name, "" for one printer), newest last: two tills
+    /// with their own counters on two printers never judge each other's numbers. A route with none yet uses RecentInvoices
+    /// (the confirmed invoice and the numbers read before WO-138).
+    /// </summary>
+    public Dictionary<string, List<string>> RecentInvoicesByPrinter { get; set; } = new();
+
+    /// <summary>
     /// WO-91: «خروج» put every printer back on its own port (confirmed). The watchdog then has nothing to restore and
     /// starts no PowerShell; cleared before any printer is pointed at the program again.
     /// </summary>
@@ -186,6 +193,7 @@ public sealed class DeskConfig
         PrintedCodes ??= new();
         VoidCodes ??= new();
         RecentInvoices ??= new();
+        RecentInvoicesByPrinter ??= new();
         if (Printers.Count == 0 && !string.IsNullOrEmpty(PrinterName))
             Printers.Add(new PrinterRoute
             {
