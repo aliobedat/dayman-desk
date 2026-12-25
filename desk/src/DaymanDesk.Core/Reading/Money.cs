@@ -1,0 +1,249 @@
+using System.Globalization;
+
+namespace DaymanDesk.Core;
+
+/// <summary>How one page prints its money.</summary>
+internal sealed class Habit
+{
+    /// <summary>'.', ',' or '٬'; '\0' when the page prints no decimals.</summary>
+    public char Mark;
+    /// <summary>Digits after the mark: 2, 3 or 0.</summary>
+    public int Decimals;
+    /// <summary>Amounts are printed as short as they get («7.5», «15»): an integer is an amount too.</summary>
+    public bool Short;
+    /// <summary>«12.500» alone may be twelve and a half or twelve thousand, and nothing on the page tells.</summary>
+    public bool Unsure;
+    /// <summary>The page itself shows its habit (a leading zero, a currency, two marks): worth remembering.</summary>
+    public bool Shown;
+}
+
+/// <summary>A number of the page that may be money.</summary>
+internal sealed class Amount
+{
+    public Token Token = null!;
+    public int Row;
+    /// <summary>Place of its token in the row, in reading order.</summary>
+    public int At;
+    /// <summary>The absolute value in thousandths.</summary>
+    public long Units;
+    public bool Negative;
+    public int Decimals;
+    /// <summary>Printed the way this page prints money (the others are quantities, weights, bare integers).</summary>
+    public bool Money;
+    /// <summary>What its label says it is.</summary>
+    public Role Role;
+    /// <summary>The label belongs to an amount before it in the row, or to the row above.</summary>
+    public bool Borrowed;
+    /// <summary>The label says this tax is already inside the prices («INCLUDED», «dont TVA»).</summary>
+    public bool Inside;
+    public long Signed => Negative ? -Units : Units;
+    public decimal Value => Units / 1000m;
+    public override string ToString() => (Negative ? "-" : "") + Value.ToString(CultureInfo.InvariantCulture) + " " + Role + (Borrowed ? "~" : "") + (Money ? "" : "?");
+}
+
+/// <summary>Reads numbers by the page's own habit: which mark is the decimal one, how many decimals, what parts thousands.</summary>
+internal static class Money
+{
+    static readonly char[] Seps = PageText.Seps;
+
+    /// <summary>
+    /// The habit seen on the page. shop: how many decimals this shop's money prints, when the papers before showed it or the
+    /// program knows the shop's currency; it decides only what this page leaves open.
+    /// </summary>
+    public static Habit Learn(List<TextRow> rows, List<Hit>[] hits, Dictionary<string, int> langs, int? shop)
+    {
+        var dec = new Dictionary<char, int>();
+        var thousands = new Dictionary<char, int>();
+        var digits = new Dictionary<int, int>();
+        var open = new Dictionary<char, int>();
+        var zero = new HashSet<char>();
+        int currency = -1, footIntegers = 0;
+        void Add<T>(Dictionary<T, int> d, T k, int n = 1) where T : notnull => d[k] = d.TryGetValue(k, out int c) ? c + n : n;
+        foreach (var row in rows)
+        {
+            bool foot = hits[row.Index].Any(h => h.Role is >= Role.Grand and <= Role.Change && h.Role != Role.Amount);
+            // Rows whose integer would be an amount: a total, a payment, a change. Not a card's last digits, not a count.
+            bool sum = hits[row.Index].Any(h => h.Role is >= Role.Grand and <= Role.Sub or Role.Paid or Role.Cash or Role.Change) && !hits[row.Index].Any(h => h.Role is Role.Qty or Role.Card or Role.Other or Role.Policy or Role.InvoiceWord or Role.Date);
+            for (int i = 0; i < row.Tokens.Count; i++)
+            {
+                var t = row.Tokens[i];
+                if (t.Kind == TokenKind.Word)
+                {
+                    int c = Lexicon.CurrencyDecimals(t.Text);
+                    // A currency counts beside a number or among words of money, not inside a sentence («le», «us», «da»).
+                    bool near = i > 0 && t.Height * 3 > Math.Abs(t.X - row.Tokens[i - 1].Right) && row.Tokens[i - 1].Kind == TokenKind.Number
+                        || i + 1 < row.Tokens.Count && row.Tokens[i + 1].Kind == TokenKind.Number || foot || row.Tokens.Count == 1;
+                    if (c >= 0 && near && (currency < 0 || c == 3 || c == 0)) currency = c;
+                }
+                if (t.Kind != TokenKind.Number || t.Unit) continue;
+                // A size inside an item's name («0.7 مم», «16 x 22») is no money: only the numbers after the last word count.
+                bool inside = !foot && !t.Currency && row.Tokens.Skip(i + 1).Any(x => x.Kind == TokenKind.Word && x.Canon.Length > 1 && !Lexicon.IsCurrency(x.Text))
+                    && row.Tokens.Skip(i + 1).Any(x => x.Kind == TokenKind.Number);
+                if (inside || hits[row.Index].LastOrDefault(h => h.To < i) is { Role: Role.Qty, To: var q } && !row.Tokens.Skip(q + 1).Take(i - q - 1).Any(x => x.Kind == TokenKind.Number)) continue;
+                string s = t.Text.Replace(" ", "").Replace("'", "");
+                int last = s.LastIndexOfAny(Seps);
+                if (last < 0) { if (sum && t.Text.Length < 8 && t.Text[0] != '0' && !row.Tokens.Any(x => x.Kind == TokenKind.Number && x.Text.IndexOfAny(Seps) > 0)) footIntegers++; continue; }
+                char m = s[last];
+                int d = s.Length - last - 1, first = s.IndexOfAny(Seps);
+                if (first == last)
+                {
+                    if (d == 3 && !(s[0] == '0' && last == 1) && (last <= 3 || t.Spaced)) { Add(open, m, foot ? 4 : 2); continue; }
+                    if (d > 4 || d == 0) continue;
+                    if (d == 3) zero.Add(m);
+                    Add(dec, m, foot ? 4 : 2);
+                    if (d <= 3) Add(digits, d, foot ? 2 : 1);
+                    if (t.Spaced || t.Text.IndexOf('\'') > 0) Add(dec, m, 2);
+                }
+                else if (s[first] != m) { Add(dec, m, 4); Add(thousands, s[first], 4); if (d <= 3) Add(digits, d, 2); }
+                else if (d == 3) Add(thousands, m, 4);
+            }
+        }
+        var h = new Habit();
+        char mark = dec.Count == 0 ? '\0' : dec.OrderByDescending(x => x.Value).ThenBy(x => x.Key).First().Key;
+        // A mark that parts thousands somewhere is no decimal mark, whatever a stray number says.
+        if (mark != '\0' && thousands.TryGetValue(mark, out int th) && th >= dec[mark]) mark = '\0';
+        // Mostly «60.000», and a lone «2.00» (a count, a rate): the stray one tells nothing about the money.
+        // «0.850» and «1250.500» do tell: three decimals.
+        if (mark != '\0' && !zero.Contains(mark) && open.TryGetValue(mark, out int many) && many > dec[mark]) { mark = '\0'; digits.Clear(); }
+        h.Shown = mark != '\0' || thousands.Count > 0;
+        if (mark == '\0' && open.Count > 0)
+        {
+            char m = open.OrderByDescending(x => x.Value).First().Key;
+            bool Speaks(string l) => langs.TryGetValue(l, out int n) && n > 0;
+            bool ar = Speaks("ar"), other = langs.Any(l => l.Value > 0 && l.Key != "ar" && l.Key != "en");
+            if (thousands.ContainsKey(m)) { }
+            else if (currency == 3) { mark = m; h.Shown = true; }
+            else if (currency is 0 or 2) h.Shown = true;
+            else if (shop != null) { if (shop == 3) mark = m; }
+            // No currency anywhere: the languages. Three decimals are printed in the Arab world and Tunisia, the others
+            // part thousands. A page in English only may be from Amman or Jakarta: a guess, never sure.
+            else if (m == '.' && ar) mark = m;
+            else if (other && !ar && !(Speaks("fr") && m == ',')) { }
+            else { h.Unsure = true; if (m != '٬') mark = m; }
+            if (mark != '\0') Add(digits, 3, open[m]);
+        }
+        else if (mark != '\0' && open.TryGetValue(mark, out int o)) Add(digits, 3, o);
+        h.Mark = mark;
+        if (mark != '\0' && digits.Count > 0)
+        {
+            h.Decimals = digits.OrderByDescending(x => x.Value).ThenByDescending(x => x.Key).First().Key;
+            int all = digits.Values.Sum();
+            // «7.5» among «12.25»: numbers printed as short as they get. One decimal alone is a habit of its own.
+            if (digits.TryGetValue(1, out int one) && (h.Decimals == 1 || one * 5 >= all)) { h.Short = true; h.Decimals = Math.Max(2, h.Decimals); }
+            else if (h.Decimals == 3 && digits.TryGetValue(2, out int two) && two * 5 >= all) h.Short = true;
+        }
+        // A total or a payment printed as an integer beside decimals elsewhere: the zeros are dropped («253», «30.36»).
+        if (h.Decimals > 0 && footIntegers > 0) h.Short = true;
+        return h;
+    }
+
+    /// <summary>The value in thousandths and the decimals printed, or null when it is no number of this habit.</summary>
+    public static (long units, int decimals)? Parse(string text, Habit h)
+    {
+        string s = text.Replace(" ", "").Replace("'", "");
+        int last = s.LastIndexOfAny(Seps), decimals = 0;
+        string whole = s, frac = "";
+        if (last >= 0)
+        {
+            char m = s[last];
+            int d = s.Length - last - 1, first = s.IndexOfAny(Seps);
+            bool single = first == last, mixed = s[first] != m;
+            bool isDec = mixed || (single && (m == h.Mark || d != 3 || (s[0] == '0' && last == 1)));
+            if (mixed && s.IndexOf(m) != last) return null;            // «1.234,56,78»
+            if (!single && !mixed && d != 3) return null;              // «1.2.3»
+            if (isDec) { whole = s.Substring(0, last); frac = s.Substring(last + 1); decimals = d; }
+            foreach (var g in whole.Split(Seps).Skip(1)) if (g.Length is not (2 or 3)) return null; // 2: «1,25,000»
+            whole = new string(whole.Where(char.IsDigit).ToArray());
+        }
+        if (whole.Length == 0) whole = "0";
+        if (whole.Length > 12 || frac.Length > 6) return null;
+        if (!long.TryParse(whole, NumberStyles.None, CultureInfo.InvariantCulture, out long w)) return null;
+        long f = 0;
+        if (frac.Length > 0)
+        {
+            string f3 = (frac + "000").Substring(0, 3);
+            if (!long.TryParse(f3, NumberStyles.None, CultureInfo.InvariantCulture, out f)) return null;
+            if (frac.Length > 3 && frac[3] >= '5') f++;
+        }
+        return (w * 1000 + f, decimals);
+    }
+
+    /// <summary>A piece like «2 500,00» cut into its two numbers, on a page that does not part thousands with a space.</summary>
+    public static void SplitSpaced(List<TextRow> rows)
+    {
+        foreach (var row in rows)
+            for (int i = 0; i < row.Tokens.Count; i++)
+            {
+                var t = row.Tokens[i];
+                if (!t.Spaced) continue;
+                int cut = t.Text.IndexOf(' ');
+                double step = (t.Right - t.X) / t.Text.Length;
+                // In a right-to-left row a number still runs left to right.
+                var a = new Token { Kind = TokenKind.Number, Text = t.Text.Substring(0, cut), Row = t.Row, PageRow = t.PageRow, X = t.X, Right = t.X + cut * step, Height = t.Height, Bold = t.Bold, Hash = t.Hash };
+                var b = new Token
+                {
+                    Kind = TokenKind.Number, Text = t.Text.Substring(cut + 1), Row = t.Row, PageRow = t.PageRow, X = t.X + (cut + 1) * step, Right = t.Right, Height = t.Height, Bold = t.Bold,
+                    Currency = t.Currency, Unit = t.Unit, Negative = t.Negative, Factor = t.Factor, Spaced = t.Text.IndexOf(' ', cut + 1) > 0,
+                };
+                row.Tokens[i] = a;
+                row.Tokens.Insert(i + 1, b);
+            }
+    }
+
+    /// <summary>The first row with an amount that nothing else looks like: decimals, parted thousands, a currency, or a quantity x price.</summary>
+    static int FirstSure(List<TextRow> rows, Habit h)
+    {
+        foreach (var row in rows)
+        {
+            var n = row.Tokens.Where(t => t.Kind == TokenKind.Number && !t.Unit && !t.Hash).ToList();
+            if (n.Any(t => t.Currency || Parse(t.Text, h) is { } p && (h.Decimals > 0 ? p.decimals > 0 && p.decimals <= h.Decimals : t.Text.IndexOfAny(Seps) > 0))) return row.Index;
+            if (n.Count < 3) continue;
+            var v = n.Select(t => Parse(t.Text, h)?.units ?? 0).Where(u => u > 1000).ToList();
+            foreach (long c in v) foreach (long a in v) foreach (long b in v) if (a < c && b < c && Math.Abs((double)a * b / 1000 - c) < 5) return row.Index;
+        }
+        return 0;
+    }
+
+    /// <summary>Every number of the page that may be money.</summary>
+    public static List<Amount> Read(List<TextRow> rows, List<Hit>[] hits, Habit h)
+    {
+        var r = new List<Amount>();
+        // Above the first sure amount and the paper's own data (date, number, cashier) stands the shop's head.
+        int sure = FirstSure(rows, h), head = 0;
+        for (int i = 0; i < sure; i++) if (hits[i].Any(x => x.Role is Role.Date or Role.InvoiceNo or Role.ReceiptNo or Role.InvoiceWord or Role.Order or Role.Other or Role.Item)) head = i + 1;
+        sure = Math.Min(sure, head);
+        foreach (var row in rows)
+        {
+            int lastNumber = row.Tokens.FindLastIndex(t => t.Kind == TokenKind.Number && !t.Unit);
+            for (int i = 0; i < row.Tokens.Count; i++)
+            {
+                var t = row.Tokens[i];
+                if (t.Kind != TokenKind.Number || t.Hash) continue;
+                if (Parse(t.Text, h) is not { } p) continue;
+                bool money, separated = t.Text.IndexOfAny(Seps) > 0 || t.Spaced;
+                if (p.decimals > 0) money = h.Decimals > 0 && (p.decimals == h.Decimals || (h.Short && p.decimals < h.Decimals) || (p.decimals == 2 && t.Currency));
+                else
+                {
+                    // An integer is money with a currency or parted thousands; on a page that prints integer amounts also as
+                    // the last number of a row, unless its label says it is another number (an invoice, a table, a count).
+                    money = separated || t.Currency && t.Text.Length <= 9;
+                    // Above the first sure amount stands the shop's head, with its street numbers.
+                    if (!money && (h.Decimals == 0 || h.Short) && row.Index >= sure)
+                        money = t.Text.Length <= (h.Decimals == 0 ? 9 : 7) && (i == lastNumber || Labelled(hits[row.Index], i)) && !NumberLabel(hits[row.Index], i) && !(t.Text.Length == 4 && hits[row.Index].LastOrDefault(x => x.To < i).Role == Role.Card && h.Decimals > 0);
+                }
+                if (t.Unit || t.Text.Length > 1 && t.Text[0] == '0' && char.IsDigit(t.Text[1])) money = false;
+                r.Add(new Amount { Token = t, Row = row.Index, At = i, Units = p.units, Decimals = p.decimals, Negative = t.Negative && p.units != 0, Money = money });
+            }
+        }
+        return r;
+    }
+
+    static bool Labelled(List<Hit> hits, int at) => hits.Any(h => h.To < at && h.Role is >= Role.Grand and <= Role.Change);
+
+    /// <summary>The label right before the number names a paper, a person, a place or a date.</summary>
+    static bool NumberLabel(List<Hit> hits, int at)
+    {
+        var last = hits.LastOrDefault(h => h.To < at);
+        return last.Role is Role.InvoiceNo or Role.ReceiptNo or Role.SerialNo or Role.No or Role.Other or Role.Date or Role.PrintTime or Role.InvoiceWord or Role.Points or Role.Qty;
+    }
+}
