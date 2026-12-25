@@ -30,9 +30,10 @@ internal sealed class OutlineShape
     public readonly bool Box;
     readonly double[] _x0, _y0, _x1, _y1;   // the sides of all contours
     readonly double[] _px, _py;             // points along them, in a mixed order so that a wrong shape is refused early
+    readonly IReadOnlyList<IReadOnlyList<OutlinePoint>> _source = Array.Empty<IReadOnlyList<OutlinePoint>>();
     ulong[]? _mask;
     int _ink;
-    OutlineShape? _boxed, _wide;
+    OutlineShape? _boxed, _wide, _seen;
     double _wideBy;
 
     public OutlineShape(IReadOnlyList<IReadOnlyList<OutlinePoint>> contours)
@@ -58,7 +59,20 @@ internal sealed class OutlineShape
         (L, T, R, B) = (l, t, r, b);
         (_x0, _y0, _x1, _y1) = (x0.ToArray(), y0.ToArray(), x1.ToArray(), y1.ToArray());
         Box = Contours == 1 && upright && _x0.Length == 4;
+        (_px, _py) = Along();
+    }
 
+    /// <summary>The sides alone, made wider and moved: enough to measure distances.</summary>
+    OutlineShape(double[] x0, double[] y0, double[] x1, double[] y1, int contours, double width)
+    {
+        (_x0, _y0, _x1, _y1) = (Array.ConvertAll(x0, v => v * width), y0, Array.ConvertAll(x1, v => v * width), y1);
+        if (_x0.Length > 0) (L, T, R, B) = (Math.Min(_x0.Min(), _x1.Min()), Math.Min(y0.Min(), y1.Min()), Math.Max(_x0.Max(), _x1.Max()), Math.Max(y0.Max(), y1.Max()));
+        Contours = contours;
+        (_px, _py) = Along();
+    }
+
+    (double[], double[]) Along()
+    {
         double step = Math.Max(Math.Max(W, H) / 16, 1e-9);
         var pts = new List<(double x, double y)>();
         for (int i = 0; i < _x0.Length; i++)
@@ -67,10 +81,11 @@ internal sealed class OutlineShape
             int n = Math.Max(1, (int)Math.Ceiling(Math.Sqrt(dx * dx + dy * dy) / step));
             for (int k = 0; k < n; k++) pts.Add((_x0[i] + dx * k / n, _y0[i] + dy * k / n));
         }
-        _px = new double[pts.Count]; _py = new double[pts.Count];
+        var (px, py) = (new double[pts.Count], new double[pts.Count]);
         int at = 0;
         for (int start = 0; start < 11; start++)
-            for (int i = start; i < pts.Count; i += 11) { (_px[at], _py[at]) = pts[i]; at++; }
+            for (int i = start; i < pts.Count; i += 11) { (px[at], py[at]) = pts[i]; at++; }
+        return (px, py);
     }
 
     /// <summary>
@@ -89,18 +104,103 @@ internal sealed class OutlineShape
         Distance(o, k, (L + R) / 2 - k * (o.L + o.R) / 2, (T + B) / 2 - k * (o.T + o.B) / 2, limit);
 
     /// <summary>The same shape filling a box of height 1 and width 1: how heavy or narrow a font is no longer matters much.</summary>
-    public OutlineShape Boxed() => _boxed ??= new OutlineShape(Sides((x, y) => ((x - L) / W, (y - T) / H)));
+    public OutlineShape Boxed() => _boxed ??= new OutlineShape(_source.Select(c =>
+        (IReadOnlyList<OutlinePoint>)c.Select(p => new OutlinePoint((p.X - L) / W, (p.Y - T) / H)).ToList()).ToList());
 
-    /// <summary>A boxed shape at another width.</summary>
+    /// <summary>A boxed shape at another width, without the lines nobody sees.</summary>
     public OutlineShape Stretched(double width)
     {
-        if (_wide == null || Math.Abs(_wideBy - width) > 1e-9) (_wide, _wideBy) = (new OutlineShape(Sides((x, y) => (x * width, y))), width);
+        if (_wide == null || Math.Abs(_wideBy - width) > 1e-9) (_wide, _wideBy) = (new OutlineShape(Seen()._x0, Seen()._y0, Seen()._x1, Seen()._y1, Seen().Contours, width), width);
         return _wide;
     }
 
-    readonly IReadOnlyList<IReadOnlyList<OutlinePoint>> _source;
-    IReadOnlyList<IReadOnlyList<OutlinePoint>> Sides(Func<double, double, (double X, double Y)> to) =>
-        _source.Select(c => (IReadOnlyList<OutlinePoint>)c.Select(p => { var q = to(p.X, p.Y); return new OutlinePoint(q.X, q.Y); }).ToList()).ToList();
+    /// <summary>
+    /// Fonts of the new kind (one file for all weights) draw a letter as strokes that lie over each other: their lines inside the ink
+    /// are not seen on paper and are left out here, and Contours counts what the eye sees.
+    /// </summary>
+    public OutlineShape Seen()
+    {
+        if (_seen != null) return _seen;
+        if (!Overlapping()) return _seen = this;
+        double step = Math.Max(W, H) / 40, aside = Math.Max(W, H) / 1000;
+        var x0 = new List<double>(); var y0 = new List<double>(); var x1 = new List<double>(); var y1 = new List<double>();
+        for (int i = 0; i < _x0.Length; i++)
+        {
+            double dx = _x1[i] - _x0[i], dy = _y1[i] - _y0[i], len = Math.Sqrt(dx * dx + dy * dy);
+            int n = Math.Max(1, (int)Math.Ceiling(len / step));
+            for (int k = 0; k < n; k++)
+            {
+                double mx = _x0[i] + dx * (k + 0.5) / n, my = _y0[i] + dy * (k + 0.5) / n, nx = -dy / len * aside, ny = dx / len * aside;
+                if (Inked(mx + nx, my + ny) == Inked(mx - nx, my - ny)) continue;
+                x0.Add(_x0[i] + dx * k / n); y0.Add(_y0[i] + dy * k / n); x1.Add(_x0[i] + dx * (k + 1) / n); y1.Add(_y0[i] + dy * (k + 1) / n);
+            }
+        }
+        return _seen = x0.Count == 0 ? this : new OutlineShape(x0.ToArray(), y0.ToArray(), x1.ToArray(), y1.ToArray(), Loops(), 1);
+    }
+
+    /// <summary>Two contours that both add ink over each other, or one that runs over itself (it turns around more than once).</summary>
+    bool Overlapping()
+    {
+        var c = _source.Where(p => p.Count > 2).Select(p =>
+        {
+            double area = 0, turn = 0, wx = p[0].X - p[p.Count - 1].X, wy = p[0].Y - p[p.Count - 1].Y;
+            for (int i = 0; i < p.Count; i++)
+            {
+                var (a, b) = (p[i], p[(i + 1) % p.Count]);
+                double x = b.X - a.X, y = b.Y - a.Y;
+                area += a.X * b.Y - b.X * a.Y;
+                if (x == 0 && y == 0) continue;
+                if (wx != 0 || wy != 0) turn += Math.Atan2(wx * y - wy * x, wx * x + wy * y);
+                (wx, wy) = (x, y);
+            }
+            return (Way: Math.Sign(area), Turns: Math.Abs(turn) / (2 * Math.PI), L: p.Min(q => q.X), T: p.Min(q => q.Y), R: p.Max(q => q.X), B: p.Max(q => q.Y));
+        }).ToList();
+        if (c.Any(p => p.Turns > 1.5)) return true;
+        for (int i = 0; i < c.Count; i++)
+            for (int j = i + 1; j < c.Count; j++)
+                if (c[i].Way == c[j].Way && Math.Min(c[i].R, c[j].R) > Math.Max(c[i].L, c[j].L) && Math.Min(c[i].B, c[j].B) > Math.Max(c[i].T, c[j].T)) return true;
+        return false;
+    }
+
+    bool Inked(double x, double y)
+    {
+        int wind = 0;
+        for (int i = 0; i < _x0.Length; i++)
+            if (_y0[i] <= y != _y1[i] <= y && _x0[i] + (y - _y0[i]) / (_y1[i] - _y0[i]) * (_x1[i] - _x0[i]) > x) wind += _y0[i] < _y1[i] ? 1 : -1;
+        return wind != 0;
+    }
+
+    /// <summary>The pieces of ink and the holes in them, counted on the mask.</summary>
+    int Loops()
+    {
+        var m = Mask();
+        const int n = Side + 2;
+        var ink = new bool[n * n];
+        for (int y = 0; y < Side; y++) for (int x = 0; x < Side; x++) ink[(y + 1) * n + x + 1] = (m[(y * Side + x) >> 6] >> ((y * Side + x) & 63) & 1) != 0;
+        var done = new bool[n * n];
+        var next = new Stack<int>();
+        int loops = -1;   // the paper around the letter is not a hole
+        for (int s = 0; s < n * n; s++)
+        {
+            if (done[s]) continue;
+            loops++;
+            done[s] = true; next.Push(s);
+            while (next.Count > 0)
+            {
+                int at = next.Pop(), ax = at % n, ay = at / n;
+                for (int dy = -1; dy <= 1; dy++)
+                    for (int dx = -1; dx <= 1; dx++)
+                    {
+                        // Ink is joined over a corner, paper is not.
+                        if (dx != 0 && dy != 0 && !ink[s]) continue;
+                        int x = ax + dx, y = ay + dy, to = y * n + x;
+                        if (x < 0 || y < 0 || x >= n || y >= n || done[to] || ink[to] != ink[s]) continue;
+                        done[to] = true; next.Push(to);
+                    }
+            }
+        }
+        return loops;
+    }
 
     /// <summary>The same after the other shape was moved, by at most a part of a dot, to where the two lines agree best on the whole.</summary>
     public double Settled(OutlineShape o, double k, double dx, double dy, double most, double limit)

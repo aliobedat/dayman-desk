@@ -27,13 +27,14 @@ public static partial class OutlineReader
         public Face Face = null!;
     }
 
-    static int ByConsensus(List<Item> items, OutlineFonts fonts, double usual)
+    static int ByConsensus(List<Item> items, OutlineFonts fonts, OutlineMemory? learned, double usual)
     {
         var open = items.Where(i => i.Letter == null).ToList();
         var kinds = open.Where(i => Tall(i, usual)).Select(i => i.Kind).Distinct().ToList();
         if (kinds.Count == 0 || kinds.Count > 400) return 0;
         var guesses = Guesses(kinds, fonts);
         Company(items, guesses, usual);
+        if (learned?.Face() is { } own) foreach (var g in guesses.Values.Where(g => g.Digit != 0 && !g.Sure)) Known(g, own);
         Exclude(guesses.Values.Where(g => g.Digit != 0).ToList());
 
         // A small round letter is not as high as the digits of its line: there a nought it is, though not a sure one.
@@ -42,54 +43,116 @@ public static partial class OutlineReader
                 && open.Any(o => guesses.TryGetValue(o.Kind, out var d) && d.Sure && SameLine(o.G, i.G)))
             { g.Digit = z.C; g.Ref = z.Ref; g.Face = z.Face; g.Sure = false; g.Rivals = g.All[0].C.ToString(); }
 
-        // The numbers: digits side by side, with the marks between them.
-        var digits = open.Where(i => guesses.TryGetValue(i.Kind, out var g) && g.Digit != 0).OrderBy(i => i.G.X).ToList();
-        var words = new List<List<Item>>();
-        foreach (var i in digits)
-        {
-            var w = words.LastOrDefault(w => w[w.Count - 1] is var p && SameLine(p.G, i.G) && Gap(p.G, i.G) < 0.6 * i.G.Height);
-            if (w == null) words.Add(new List<Item> { i }); else w.Add(i);
-        }
-        var numbers = words.Where(w => w.Count > 1).ToList();
         int read = 0;
-        foreach (var w in words)
+        var numbers = Numbers(open, guesses);
+        // Where a font of this PC reads the numbers of a line, a digit it does not know is not one of its digits.
+        var byFont = items.Where(i => i.Letter is { } l && IsDigit(l.Char)).Select(i => i.G).ToList();
+        var longer = numbers.Where(n => n.Count(x => x.Mark == null) > 1).Select(n => n.First(x => x.Mark == null).Item.G).ToList();
+        foreach (var n in numbers)
         {
-            // Alone and not of the size of a digit beside it: a mark.
-            if (w.Count == 1 && w[0].G is var one && digits.Where(d => d != w[0] && Gap(d.G, one) < 0.6 * d.G.Height && one.Height < 0.7 * d.G.Height
-                && w[0].Mid > d.G.Y && w[0].Mid < d.G.Y + 1.4 * d.G.Height).Any()) continue;
-            foreach (var i in w)
+            var digits = n.Where(x => x.Mark == null).ToList();
+            double h = Middle(digits.Select(x => x.Item.G.Height)), em = h / DigitHeight, foot = Middle(digits.Select(x => x.Item.G.Y + x.Item.G.Height));
+            // One digit alone must stand like the numbers of its row, or it may be a letter that looks like one.
+            bool stands = digits.Count > 1 || longer.Any(o => SameLine(o, digits[0].Item.G)), bold = digits.Count(x => guesses[x.Item.Kind].Face.Bold) * 2 > digits.Count;
+            bool foreign = n.Any(x => x.Item.Broken) || byFont.Any(o => digits.Any(x => Math.Abs(x.Item.Mid - o.Y - o.Height / 2) <= 0.5 * o.Height));
+            for (int i = 0; i < n.Count; i++)
             {
-                var g = guesses[i.Kind];
-                // One digit alone must stand like the numbers of its row, or it may be a letter that looks like one.
-                bool stands = w.Count > 1 || numbers.Any(n => SameLine(n[0].G, i.G));
-                double k = i.G.Height / g.Ref.Shape.H, pen = i.G.X + i.G.Width / 2 - k * (g.Ref.Shape.L + g.Ref.Shape.R) / 2;
-                i.Letter = new OutlineLetter
+                var (item, mark) = n[i];
+                var g = mark == null ? guesses[item.Kind] : null;
+                // How wide the unknown font sets a digit is not known: the letters of one number touch each other half way.
+                double left = i == 0 ? item.G.X - 0.06 * h : (n[i - 1].Item.G.X + n[i - 1].Item.G.Width + item.G.X) / 2;
+                double right = i == n.Count - 1 ? item.G.X + item.G.Width + 0.06 * h : (item.G.X + item.G.Width + n[i + 1].Item.G.X) / 2;
+                item.Letter = new OutlineLetter
                 {
-                    Char = g.Digit, X0 = pen, X1 = pen + k * g.Ref.Advance, Foot = i.G.Y + i.G.Height, Em = k, Bold = g.Face.Bold, Font = ByAgreement,
-                    Score = 0.5, Sure = g.Sure && stands, Rivals = g.Rivals, Shape = i.G,
+                    Char = g?.Digit ?? mark!.Value.C, X0 = left, X1 = right, Foot = foot, Em = em, Bold = bold, Font = ByAgreement, Score = 0.5,
+                    Foreign = foreign, Sure = !foreign && (g != null ? g.Sure && stands : mark!.Value.Sure), Rivals = g != null ? g.Rivals : mark!.Value.Sure ? "" : mark.Value.C == '.' ? "," : ".", Shape = item.G,
                 };
                 read++;
             }
         }
         foreach (var i in open.Where(i => i.Letter == null))
         {
-            var near = digits.Where(d => i.Mid > d.G.Y - 0.2 * d.G.Height && i.Mid < d.G.Y + 1.4 * d.G.Height).OrderBy(d => Gap(d.G, i.G)).FirstOrDefault();
-            if (near?.Letter != null && Gap(near.G, i.G) < 0.6 * near.G.Height && (i.Letter = Mark(i.G, near.G, near.Letter)) != null)
-            {
-                // Old-style figures hang below the line: what is a point there and what a comma cannot be told.
-                if (digits.Any(d => d != near && Gap(d.G, i.G) < 0.6 * d.G.Height && d.Mid > near.G.Y && d.Mid < near.G.Y + near.G.Height && !SameLine(d.G, near.G))) { i.Letter.Sure = false; i.Letter.Rivals = "?"; }
-                read++; continue;
-            }
             if (!guesses.TryGetValue(i.Kind, out var g) || g.All.Count == 0 || g.All[0].D > Good) continue;
             // A letter; it is sure when no digit is near it, so that its word is known to be no number.
             var (c, off, r, f) = g.Letter ? g.All.First(x => !(x.C is >= '0' and <= '9')) : g.All[0];
             bool letter = g.Letter || !g.All.Any(x => x.C is >= '0' and <= '9' && x.D < Ratio * off);
             if (c is >= '0' and <= '9' || off > Possible) continue;
+            // A sign beside a number that was not taken as one of its marks stays unread: the number is then in doubt.
+            if (!char.IsLetter(c) && c != '%' && numbers.Any(n => n.Any(x => SameHeight(x.Item, i) && Gap(x.Item.G, i.G) < 0.35 * x.Item.G.Height))) continue;
             double k = i.G.Height / r.Shape.H, pen = i.G.X + i.G.Width / 2 - k * (r.Shape.L + r.Shape.R) / 2;
             i.Letter = new OutlineLetter { Char = c, X0 = pen, X1 = pen + k * r.Advance, Foot = i.G.Y - k * r.Shape.T, Em = k, Bold = f.Bold, Font = ByAgreement, Score = 0.4, Sure = letter, Rivals = letter && !g.Letter ? "" : "0", Shape = i.G };
             read++;
         }
         return read;
+    }
+
+    /// <summary>A digit the consensus was not sure of, but this shop's own papers have the same shape, proved, for the same digit and near no other.</summary>
+    static void Known(Guess g, Face own)
+    {
+        var fits = new List<Fit>();
+        Lie(g.Kind, own, fits);
+        if (fits.Count == 0 || fits.Any(f => f.Char.C != g.Digit)) return;
+        g.Sure = true; g.Rivals = "";
+    }
+
+    static bool SameHeight(Item digit, Item i) => i.G.Y < digit.G.Y + digit.G.Height && i.G.Y + i.G.Height > digit.G.Y;
+
+    static double Middle(IEnumerable<double> v) { var s = v.OrderBy(x => x).ToList(); return s[s.Count / 2]; }
+
+    /// <summary>
+    /// The numbers: digits side by side with the marks between them. The step from digit to digit is measured on the page itself
+    /// (nearly every font has one for all ten): a space makes it half as long again, a mark is nearer than a digit.
+    /// </summary>
+    static List<List<(Item Item, (char C, bool Sure)? Mark)>> Numbers(List<Item> open, Dictionary<Kind, Guess> guesses)
+    {
+        bool Digit(Item i) => guesses.TryGetValue(i.Kind, out var g) && g.Digit != 0;
+        static double Mid(Item i) => i.G.X + i.G.Width / 2;
+        var digits = open.Where(Digit).OrderBy(i => i.G.X).ToList();
+        var steps = new List<(double Step, bool Clean)>();
+        for (int a = 0; a < digits.Count; a++)
+            for (int b = a + 1; b < digits.Count && digits[b].G.X < digits[a].G.X + 2 * digits[a].G.Height; b++)
+                if (SameLine(digits[a].G, digits[b].G) && Gap(digits[a].G, digits[b].G) < 0.6 * digits[a].G.Height)
+                {
+                    steps.Add(((Mid(digits[b]) - Mid(digits[a])) / digits[b].G.Height, guesses[digits[a].Kind].Digit != '1' && guesses[digits[b].Kind].Digit != '1' && Gap(digits[a].G, digits[b].G) < 0.35 * digits[a].G.Height));
+                    break;
+                }
+        double step = steps.Count(s => s.Clean) >= 3 ? Middle(steps.Where(s => s.Clean).Select(s => s.Step)) : steps.Count > 0 ? Math.Min(0.85, Middle(steps.Select(s => s.Step))) : 0.77;
+
+        var all = new List<List<(Item Item, (char C, bool Sure)? Mark)>>();
+        foreach (var i in open.OrderBy(Mid))
+        {
+            bool digit = Digit(i), taken = false;
+            for (int n = all.Count - 1; n >= 0 && !taken; n--)
+            {
+                var number = all[n];
+                var (last, mark) = number[number.Count - 1];
+                double way = Mid(i) - Mid(last);
+                if (mark == null)
+                {
+                    double h = last.G.Height;
+                    if (digit && SameLine(last.G, i.G) && way <= (step + 0.17) * h) { number.Add((i, null)); taken = true; }
+                    else if (way <= 1.08 * step * h && Mark(i.G, last.G) is { } m) { number.Add((i, m)); taken = true; }
+                }
+                else if (digit && way <= 1.08 * step * i.G.Height && Mark(last.G, i.G) is { } m && (number.Count == 1 || SameLine(number[number.Count - 2].Item.G, i.G)))
+                {
+                    // Old-style figures hang below the line: what is a point for one and a comma for the other is not sure.
+                    number[number.Count - 1] = (last, m.C == mark.Value.C ? (m.C, m.Sure && mark.Value.Sure) : (mark.Value.C, false));
+                    number.Add((i, null));
+                    taken = true;
+                }
+            }
+            if (taken) continue;
+            // Something else close behind a digit: whatever follows, this number is not sure.
+            if (!digit && all.LastOrDefault(n => n[n.Count - 1] is { Mark: null } e && i.Mid > e.Item.G.Y && i.Mid < e.Item.G.Y + 1.1 * e.Item.G.Height && Mid(i) > Mid(e.Item) && Gap(i.G, e.Item.G) < 0.25 * e.Item.G.Height
+                && open.Any(o => Digit(o) && SameLine(o.G, e.Item.G) && Mid(o) > Mid(i) && Gap(o.G, i.G) < 0.25 * o.G.Height)) is { } broken) { broken.Add((i, ('?', false))); continue; }
+            if (digit) all.Add(new() { (i, null) });
+            // A mark before a number (a minus): it waits for its digit.
+            else if (i.G.Contours.Count == 1) all.Add(new() { (i, ('-', true)) });
+        }
+        // A mark without a digit, or after the last one (a full stop, the colon of a label), is not a part of a number.
+        foreach (var n in all) while (n.Count > 0 && n[n.Count - 1].Mark is { } m && (n.Count == 1 || m.C != '-')) n.RemoveAt(n.Count - 1);
+        // Alone and not of the size of the digits around: no digit.
+        return all.Where(n => n.Count > 0).ToList();
     }
 
     static bool Tall(Item i, double usual) => !i.Kind.Shape.Box && i.G.Height >= 0.4 * usual && i.G.Height <= 4 * usual;
@@ -101,21 +164,26 @@ public static partial class OutlineReader
     }
 
     /// <summary>A small shape beside a digit: a point stands on the foot line, a comma hangs below it, a dash is at half height.</summary>
-    static OutlineLetter? Mark(GlyphOutline g, GlyphOutline digit, OutlineLetter by)
+    static (char C, bool Sure)? Mark(GlyphOutline g, GlyphOutline digit)
     {
         double h = digit.Height, foot = digit.Y + h, below = g.Y + g.Height - foot, above = foot - g.Y;
-        char c; bool sure = true;
-        if (g.Contours.Count == 1 && g.Width <= 0.45 * h && above <= 0.36 * h && above > 0 && below < 0.45 * h)
+        if (g.Contours.Count == 1 && g.Width <= 0.45 * h && above <= 0.36 * h && above > 0 && below < 0.45 * h && below > -0.12 * h - 1)
         {
             double point = 0.04 * h + 0.75, comma = 0.09 * h + 0.75;
-            c = below <= (point + comma) / 2 ? '.' : ',';
-            sure = below <= point ? g.Height < 1.6 * g.Width + 1 && g.Width < 1.6 * g.Height + 1 : below >= comma && above > 0.05 * h;
+            return below <= (point + comma) / 2 ? ('.', below <= point && g.Height < 1.6 * g.Width + 1 && g.Width < 1.6 * g.Height + 1) : (',', below >= comma && above > 0.05 * h);
         }
-        else if (g.Contours.Count == 1 && g.Height <= 0.22 * h && g.Width >= 1.4 * g.Height && g.Width >= 0.2 * h && g.Width <= 0.95 * h && above > 0.25 * h && above < 0.65 * h) c = '-';
-        else if (g.Contours.Count == 2 && g.Width <= 0.3 * h && Math.Abs(below) <= 0.04 * h + 0.75 && above > 0.45 * h && above < 0.9 * h && Dots(g)) c = ':';
-        else return null;
-        double em = by.Em, side = 0.09 * em;
-        return new OutlineLetter { Char = c, X0 = g.X - side, X1 = g.X + g.Width + side, Foot = by.Foot, Em = em, Bold = by.Bold, Font = ByAgreement, Score = 0.5, Sure = sure, Rivals = sure ? "" : c == '.' ? "," : ".", Shape = g };
+        if (g.Contours.Count == 1 && g.Height <= 0.22 * h && g.Width >= 1.4 * g.Height && g.Width >= 0.2 * h && g.Width <= 0.95 * h && above > 0.25 * h && above < 0.65 * h) return ('-', true);
+        if (g.Contours.Count == 2 && g.Width <= 0.3 * h && below <= 0.04 * h + 0.75 && below > -0.3 * h && above > 0.45 * h && above < 0.95 * h && Dots(g)) return (':', true);
+        // A stroke as high as a digit or higher, leaning to the right.
+        if (g.Contours.Count == 1 && g.Height >= 0.95 * h && g.Height <= 1.5 * h && g.Width >= 0.25 * h && g.Width <= 0.75 * h && Math.Abs(below) <= 0.3 * h && above >= 0.9 * h && Slash(g)) return ('/', true);
+        return null;
+    }
+
+    static bool Slash(GlyphOutline g)
+    {
+        // Every point is near the line from the lower left to the upper right corner.
+        double w = g.Width, h = g.Height, len = Math.Sqrt(w * w + h * h);
+        return g.Contours[0].All(p => Math.Abs((p.X - g.X) * h + (p.Y - g.Y - h) * w) / len <= 0.22 * h);
     }
 
     static bool Dots(GlyphOutline g)
@@ -218,7 +286,7 @@ public static partial class OutlineReader
         foreach (var (f, c) in refs)
         {
             double w = c.Shape.W / c.Shape.H / wide;
-            if (c.Shape.Contours != s.Contours || w > 1.35 || w < 0.74) continue;
+            if (w > 1.35 || w < 0.74 || c.Shape.Boxed().Seen().Contours != box.Seen().Contours) continue;
             double a = box.Alike(c.Shape.Boxed());
             if (a < 0.4) continue;
             seen.Add((f, c, a));

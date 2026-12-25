@@ -3,9 +3,9 @@ using System.Globalization;
 namespace DaymanDesk.Core;
 
 /// <summary>
-/// This shop's own shapes: the digits and points of a web font that is not on the PC. The consensus read them and the receipt's
-/// arithmetic proved the amounts they stand in, so the next papers of this printer are read by them to the dot. One per printer,
-/// plain properties for JSON, a few kilobytes.
+/// This shop's own shapes: the digits of a web font that is not on the PC. The consensus read them and the receipt's arithmetic
+/// proved the amounts they stand in, so on the next papers of this printer the consensus is sure of them. One per printer, plain
+/// properties for JSON, a few kilobytes.
 /// </summary>
 public sealed class OutlineMemory
 {
@@ -24,7 +24,7 @@ public sealed class OutlineMemory
 
     /// <summary>
     /// The arithmetic of a receipt proved these amounts: the shapes they were printed with are known from now on. True when
-    /// something new was learned (save the memory then).
+    /// something new was learned (save the memory then). A reading that was not exact may teach too: the proof is what counts.
     /// </summary>
     public bool Learn(OutlineReading reading, IEnumerable<decimal> proved)
     {
@@ -32,11 +32,11 @@ public sealed class OutlineMemory
         bool any = false;
         foreach (var word in OutlineReader.Words(reading.Letters))
         {
-            if (word.Count < 3 || !word.All(l => l.Sure && l.Font == OutlineReader.ByAgreement) || !word.All(l => l.Char is >= '0' and <= '9' or '.' or ',')) continue;
+            if (word.Count < 3 || !word.All(l => l.Font == OutlineReader.ByAgreement) || !word.All(l => l.Char is >= '0' and <= '9' or '.' or ',')) continue;
             var digits = word.Where(l => l.Char is >= '0' and <= '9').ToList();
             if (digits.Count < 2 || !decimal.TryParse(string.Concat(word.Select(l => l.Char).Where(c => c != ',')), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var d) || !amounts.Contains(d)) continue;
             double em = Middle(digits.Select(l => l.Shape.Height)) / OutlineReader.DigitHeight, foot = Middle(digits.Select(l => l.Shape.Y + l.Shape.Height));
-            foreach (var l in word) any |= Add(l, em, foot);
+            foreach (var l in digits) any |= Add(l, em, foot);
         }
         return any;
     }
