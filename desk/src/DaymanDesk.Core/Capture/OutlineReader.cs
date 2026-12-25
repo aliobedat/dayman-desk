@@ -72,8 +72,9 @@ public static partial class OutlineReader
 
         var faces = Faces(kinds, fonts, learned, usual);
         if (faces.Count > 0) ByPlace(items, usual);
+        Coherent(items);
         int known = items.Count(i => i.Letter != null);
-        int guessed = ByConsensus(items, kinds, fonts, usual);
+        int guessed = ByConsensus(items, fonts, usual);
 
         var letters = items.Select(i => i.Letter ?? Unread(i)).ToList();
         ByNeighbours(letters);
@@ -248,6 +249,21 @@ public static partial class OutlineReader
         }
     }
 
+    /// <summary>
+    /// The digits of a page are of one family. When the shapes were explained by a patchwork of fonts (the real one is not on this
+    /// PC and each of the others has a few letters like it), only its Arabic letters are kept; the consensus reads the rest.
+    /// </summary>
+    static void Coherent(List<Item> items)
+    {
+        var letters = items.Where(i => i.Letter != null).Select(i => i.Letter!).ToList();
+        var digits = letters.Where(l => IsDigit(l.Char)).ToList();
+        if (digits.Count == 0) return;
+        string main = digits.GroupBy(l => l.Font).OrderByDescending(g => g.Count()).First().Key;
+        bool one = Words(letters).Where(w => w.Any(l => IsDigit(l.Char))).All(w => w.All(l => l.Font == main || !l.Sure && l.Rivals == ""));
+        if (one && !Beside(items.Select(i => i.Letter ?? Unread(i)).ToList()).Any()) return;
+        foreach (var i in items) if (i.Letter is { } l && !(char.IsLetter(l.Char) && l.Char > '\u0600' && l.Sure)) i.Letter = null;
+    }
+
     static double Gap(GlyphOutline a, GlyphOutline b) => Math.Max(0, Math.Max(a.X - (b.X + b.Width), b.X - (a.X + a.Width)));
 
     /// <summary>The character of a face that lies on a shape at this size on this foot line.</summary>
@@ -298,6 +314,9 @@ public static partial class OutlineReader
             if (word.All(l => l.Sure)) continue;
             bool latin = word.Any(l => l.Sure && l.Char is >= '0' and <= '9'), arabic = word.Any(l => l.Sure && IsDigit(l.Char) && l.Char > '9');
             bool text = word.Any(l => l.Sure && char.IsLetter(l.Char));
+            // 0.000: nothing but zeros that look like the letter O, with a point and two or more after it.
+            if (!latin && !arabic && !text && word.Count >= 4 && word.Count(l => l.Sure && l.Char is '.' or ',') == 1 && word[word.Count - 1].Char is >= '0' and <= '9'
+                && word[word.Count - 2].Char is >= '0' and <= '9' && word.All(l => l.Char is '.' or ',' or >= '0' and <= '9')) latin = true;
             if (latin && arabic || (latin || arabic) && text || !(latin || arabic || text)) continue;
             foreach (var l in word.Where(l => !l.Sure && l.Rivals != ""))
             {
@@ -329,13 +348,20 @@ public static partial class OutlineReader
     {
         int digits = letters.Count(l => IsDigit(l.Char));
         if (digits == 0) return "no digits";
-        int unsure = letters.Count(l => !l.Sure && (IsDigit(l.Char) || IsMark(l.Char)));
+        // A mark counts where it touches a digit.
+        var words = Words(letters).Where(w => w.Any(l => IsDigit(l.Char))).ToList();
+        int unsure = words.Sum(w => w.Count(l => !l.Sure && (IsDigit(l.Char) || IsMark(l.Char))));
         if (unsure > 0) return $"{unsure} digits or marks not sure";
-        // An unread shape that touches a number may be a digit or its point.
-        var nums = letters.Where(l => IsDigit(l.Char)).ToList();
-        int beside = letters.Count(l => l.Char == '?' && nums.Any(n => l.Shape.Y < n.Foot + 0.3 * n.Em && l.Shape.Y + l.Shape.Height > n.Foot - 0.9 * n.Em
-            && Gap(l.Shape, n.Shape) < 0.35 * n.Em));
+        int beside = Beside(letters).Count();
         beside += items.Count(i => i.Letter == null && i.Kind.Fits.Any(f => IsDigit(f.Char.C)));
         return beside > 0 ? $"{beside} unread shapes beside numbers" : "";
+    }
+
+    /// <summary>An unread shape that touches a number may be a digit or its point.</summary>
+    static IEnumerable<OutlineLetter> Beside(List<OutlineLetter> letters)
+    {
+        var nums = letters.Where(l => IsDigit(l.Char)).ToList();
+        return letters.Where(l => l.Score == 0 && nums.Any(n => l.Shape.Y < n.Foot + 0.3 * n.Em && l.Shape.Y + l.Shape.Height > n.Foot - 0.9 * n.Em
+            && Gap(l.Shape, n.Shape) < 0.35 * n.Em));
     }
 }

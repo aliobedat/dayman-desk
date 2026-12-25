@@ -32,9 +32,12 @@ internal sealed class OutlineShape
     readonly double[] _px, _py;             // points along them, in a mixed order so that a wrong shape is refused early
     ulong[]? _mask;
     int _ink;
+    OutlineShape? _boxed, _wide;
+    double _wideBy;
 
     public OutlineShape(IReadOnlyList<IReadOnlyList<OutlinePoint>> contours)
     {
+        _source = contours;
         var x0 = new List<double>(); var y0 = new List<double>(); var x1 = new List<double>(); var y1 = new List<double>();
         double l = double.MaxValue, t = double.MaxValue, r = double.MinValue, b = double.MinValue;
         bool upright = true;
@@ -84,6 +87,20 @@ internal sealed class OutlineShape
     /// <summary>The same with the two boxes laid middle on middle.</summary>
     public double Centred(OutlineShape o, double k, double limit) =>
         Distance(o, k, (L + R) / 2 - k * (o.L + o.R) / 2, (T + B) / 2 - k * (o.T + o.B) / 2, limit);
+
+    /// <summary>The same shape filling a box of height 1 and width 1: how heavy or narrow a font is no longer matters much.</summary>
+    public OutlineShape Boxed() => _boxed ??= new OutlineShape(Sides((x, y) => ((x - L) / W, (y - T) / H)));
+
+    /// <summary>A boxed shape at another width.</summary>
+    public OutlineShape Stretched(double width)
+    {
+        if (_wide == null || Math.Abs(_wideBy - width) > 1e-9) (_wide, _wideBy) = (new OutlineShape(Sides((x, y) => (x * width, y))), width);
+        return _wide;
+    }
+
+    readonly IReadOnlyList<IReadOnlyList<OutlinePoint>> _source;
+    IReadOnlyList<IReadOnlyList<OutlinePoint>> Sides(Func<double, double, (double X, double Y)> to) =>
+        _source.Select(c => (IReadOnlyList<OutlinePoint>)c.Select(p => { var q = to(p.X, p.Y); return new OutlinePoint(q.X, q.Y); }).ToList()).ToList();
 
     static double OneWay(double[] px, double[] py, double k, double dx, double dy, OutlineShape to, double limit)
     {
