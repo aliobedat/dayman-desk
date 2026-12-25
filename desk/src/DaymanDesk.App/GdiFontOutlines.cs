@@ -21,7 +21,7 @@ sealed class GdiFontOutlines : IFontOutlines
         var found = new Dictionary<char, FontGlyph>();
         var dc = CreateCompatibleDC(IntPtr.Zero);
         if (dc == IntPtr.Zero) return found;
-        var font = CreateFontIndirectW(new LogFont { Height = -Em, Weight = bold ? 700 : 400, CharSet = DefaultCharset, FaceName = family });
+        var font = CreateFontIndirectW(new LogFont { Height = -Em, Weight = bold ? 700 : 400, Charset = DefaultCharset, FaceName = family });
         var old = SelectObject(dc, font);
         try
         {
@@ -111,10 +111,10 @@ sealed class GdiFontOutlines : IFontOutlines
             {
                 var f = (LogFont)Marshal.PtrToStructure(font, typeof(LogFont));
                 bool outlines = (type & 4) != 0 || (Marshal.ReadInt32(metric, 60) & 0x60000) != 0;
-                if (outlines && f.CharSet != SymbolCharset && !f.FaceName.StartsWith("@") && f.FaceName.Length > 0) names.Add(f.FaceName);
+                if (outlines && f.Charset != SymbolCharset && !f.FaceName.StartsWith("@") && f.FaceName.Length > 0) names.Add(f.FaceName);
                 return 1;
             };
-            EnumFontFamiliesExW(dc, new LogFont { CharSet = DefaultCharset, FaceName = "" }, each, IntPtr.Zero, 0);
+            EnumFontFamiliesExW(dc, new LogFont { Charset = DefaultCharset, FaceName = "" }, each, IntPtr.Zero, 0);
             GC.KeepAlive(each);
         }
         finally { DeleteDC(dc); }
@@ -128,7 +128,7 @@ sealed class GdiFontOutlines : IFontOutlines
     sealed class LogFont
     {
         public int Height, Width, Escapement, Orientation, Weight;
-        public byte Italic, Underline, StrikeOut, CharSet, OutPrecision, ClipPrecision, Quality, PitchAndFamily;
+        public byte Italic, Underline, StrikeOut, Charset, OutPrecision, ClipPrecision, Quality, PitchAndFamily;
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string FaceName = "";
     }
 
