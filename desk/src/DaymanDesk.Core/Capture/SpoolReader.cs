@@ -80,6 +80,8 @@ public sealed class SpoolContent
     public IReadOnlyList<byte[]> Metafiles { get; init; } = Array.Empty<byte[]>();
     /// <summary>The visible filled paths, in drawing order, in the same unit and place as Page.</summary>
     public IReadOnlyList<GlyphOutline> Outlines { get; init; } = Array.Empty<GlyphOutline>();
+    /// <summary>A part of the outlines lies off the paper and was left out: no number of the page is certain.</summary>
+    public bool Cut { get; init; }
     /// <summary>How many bitmaps the pages draw.</summary>
     public int Pictures { get; init; }
     public IReadOnlyList<CodePlace> Codes { get; init; } = Array.Empty<CodePlace>();
@@ -168,8 +170,8 @@ public static class SpoolReader
         var kind = all.IsText ? SpoolKind.Page : SpoolKind.Picture;
         return new SpoolContent
         {
-            Kind = kind, Page = page.Runs.Count > 0 ? page : null, Metafiles = files, Outlines = all.Outlines, Pictures = all.Pictures, Codes = all.Codes,
-            Why = $"{source}: {papers.Count} pages, {all.Letters.Count} letters, {all.Holes} unknown, {all.Hidden} hidden, {all.Outlines.Count} outlines, {all.Pictures} pictures, {all.Codes.Count} codes",
+            Kind = kind, Page = page.Runs.Count > 0 ? page : null, Metafiles = files, Outlines = all.Outlines, Cut = all.Cut, Pictures = all.Pictures, Codes = all.Codes,
+            Why = $"{source}: {papers.Count} pages, {all.Letters.Count} letters, {all.Holes} unknown, {all.Hidden} hidden, {all.Outlines.Count} outlines, {all.Pictures} pictures, {all.Codes.Count} codes" + (all.Cut ? ", cut by the edge of the paper" : ""),
         };
     }
 }

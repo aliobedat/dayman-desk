@@ -94,14 +94,14 @@ static class Receipts
             Row(T((rtl ? "نقداً " : "Cash ") + M(paid)), T((rtl ? "الباقي " : "Change ") + M(paid - total)));
             if (_r.Next(3) == 0) b.Append(Qr());
             b.Append($"<div class=c>{(rtl ? "شكراً لزيارتكم" : "Thank you, visit us again")}</div>");
-            // Prints itself, then opens the next one: a browser is started once for all.
+            // At the left of the page and no wider than 72 mm, so that it fits a receipt printer's paper. Prints itself, then opens the next one: a browser is started once for all.
             string go = next == null ? "" : $"location.href='{next}'";
-            return $@"<!doctype html><html dir={(rtl ? "rtl" : "ltr")}><head><meta charset=utf-8><title>{name}</title><style>
-{faces}@page{{margin:0}} body{{font:{size}px '{font}',sans-serif;width:{(px * 26).ToString(CultureInfo.InvariantCulture)}px;margin:12px;line-height:1.45}}
+            return $@"<!doctype html><html><head><meta charset=utf-8><title>{name}</title><style>
+{faces}@page{{margin:0}} body{{margin:4px}} main{{font:{size}px '{font}',sans-serif;width:{Math.Min(px * 26, 270).ToString(CultureInfo.InvariantCulture)}px;line-height:1.45}}
 .big{{font-weight:700;font-size:1.35em}} .c{{text-align:center}} .r{{display:flex;justify-content:space-between}} table{{width:100%;border-collapse:collapse}} td{{padding:0 .3em}} .n{{text-align:{(rtl ? "left" : "right")}}}
 hr{{border:0;border-top:1px solid #000;margin:.3em 0}} hr.dash{{border-top:1px dashed #000}} .logo{{display:block;margin:auto;width:8em;height:5em}} .qr{{display:block;margin:auto;width:9em;height:9em}}
-</style></head><body>
-{b}<script>onload=async()=>{{await document.fonts.ready;let done=0;const go=()=>{{if(done++)return;setTimeout(()=>{{{go}}},30)}};onafterprint=go;setTimeout(()=>{{print();setTimeout(go,4000)}},30)}}</script></body></html>";
+</style></head><body><main dir={(rtl ? "rtl" : "ltr")}>
+{b}</main><script>onload=async()=>{{await document.fonts.ready;let done=0;const go=()=>{{if(done++)return;setTimeout(()=>{{{go}}},30)}};onafterprint=go;setTimeout(()=>{{print();setTimeout(go,4000)}},30)}}</script></body></html>";
         }
 
         string Qr()

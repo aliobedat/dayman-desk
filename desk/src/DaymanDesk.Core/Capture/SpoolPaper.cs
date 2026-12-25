@@ -77,6 +77,8 @@ internal sealed class SpoolPaper
 
     public int Pictures => _pictures.Count;
     public int Hidden { get; private set; }
+    /// <summary>A part of what a browser drew lies off the paper: a number at the edge may be only its first half.</summary>
+    public bool Cut { get; private set; }
     public int Holes => Letters.Count(l => l.Text == Letter.Hole);
 
     public int NewRun() => ++_run;
@@ -223,7 +225,11 @@ internal sealed class SpoolPaper
         {
             var b = Bounds(s.Contours);
             // Off the paper Windows keeps the letters of a browser but drops its rectangles, the points of numbers among them: 1.750 would be 1750.
-            if (Width > 0 && Height > 0 && ((b.L + b.R) / 2 < 0 || (b.L + b.R) / 2 > Width || (b.T + b.B) / 2 < 0 || (b.T + b.B) / 2 > Height)) { Hidden++; continue; }
+            if (Width > 0 && Height > 0)
+            {
+                if (b.L < -2 || b.T < -2 || b.R > Width + 2 || b.B > Height + 2) Cut = true;
+                if ((b.L + b.R) / 2 < 0 || (b.L + b.R) / 2 > Width || (b.T + b.B) / 2 < 0 || (b.T + b.B) / 2 > Height) { Hidden++; continue; }
+            }
             // The area over the middle of a letter with a hole («0») is its own bounding box: only solid rectangles hide an outline.
             if (Seen((b.L + b.R) / 2, (b.T + b.B) / 2, b.B - b.T, s.Color, s.Order, true) && !(b.Area > 0.25 * Width * Height && Width > 0))
                 Outlines.Add(new GlyphOutline(s.Contours, s.EvenOdd));
@@ -277,6 +283,7 @@ internal sealed class SpoolPaper
             foreach (var o in p.Outlines) b = b.Or(new Box(o.X, o.Y, o.X + o.Width, o.Y + o.Height));
             foreach (var o in p._pictures) b = b.Or(o);
             foreach (var o in p.Codes) b = b.Or(new Box(o.X, o.Y, o.X + o.Width, o.Y + o.Height));
+            all.Cut |= p.Cut;
             if (b.Empty) { all.Hidden += p.Hidden; continue; }
             // The first page keeps its places; the next begins one line under the end of the one before it.
             double line = p.Letters.Count > 0 ? 1.6 * p.Letters.Max(l => l.Height) : 0, dy = all.Width == 0 ? 0 : end + line - b.T;

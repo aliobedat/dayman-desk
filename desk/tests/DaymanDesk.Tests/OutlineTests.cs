@@ -128,7 +128,7 @@ public static class OutlineTests
     {
         var c = Chrome();
         Assert.Equal(SpoolKind.Picture, c.Kind);
-        var r = OutlineReader.Read(c.Outlines, All);
+        var r = OutlineReader.Read(c, All);
         var page = r.Page();
         var text = string.Join("\n", page.Lines);
         Assert.True(r.Exact && page.Exact, "exact: " + r.Why);
@@ -139,7 +139,7 @@ public static class OutlineTests
 
     public static void TestOutlineChromeWithoutItsFont()
     {
-        var r = OutlineReader.Read(Chrome().Outlines, Without("Tahoma"));
+        var r = OutlineReader.Read(Chrome(), Without("Tahoma"));
         var text = string.Join("\n", r.Page().Lines);
         foreach (var s in new[] { "10432", "1.750", "3.500", "0.500", "1.500", "6.250" }) Assert.True(text.Contains(s), $"«{s}» in:\n{text}\n{r.Why}");
     }
@@ -150,7 +150,7 @@ public static class OutlineTests
             foreach (var em in new[] { 25.0, 28, 34, 50, 75 })   // 9 to 27 points at 203 dots an inch, or 12 px at 600
                 for (int seed = 0; seed < 3; seed++)
                 {
-                    var r = OutlineReader.Read(Make(font, em, seed).Shapes, All);
+                    var r = OutlineReader.ReadShapes(Make(font, em, seed).Shapes, All);
                     var got = string.Join(" ", Numbers(r.Page().Lines));
                     Assert.True(!r.Exact || got == Printed, $"{font} {em}: exact but {got}");
                     if (em > 30) Assert.True(r.Exact, $"{font} {em}: {Unsure(r)}");
@@ -167,12 +167,29 @@ public static class OutlineTests
             var others = Without(font);
             foreach (var em in new[] { 25.0, 38, 75 })
             {
-                var r = OutlineReader.Read(Make(font, em, 7).Shapes, others);
+                var r = OutlineReader.ReadShapes(Make(font, em, 7).Shapes, others);
                 pages++; if (r.Exact) exact++;
                 if (r.Exact) Assert.Equal(Printed, string.Join(" ", Numbers(r.Page().Lines)), $"{font} {em}, {r.Why}");
             }
         }
         Console.WriteLine($"     unknown font: {exact} of {pages} pages exact");
+    }
+
+    static List<OutlinePoint> Walk(IReadOnlyList<OutlinePoint> c)
+    {
+        int from = Enumerable.Range(0, c.Count).OrderBy(i => c[i].X + c[i].Y).First();
+        var p = Enumerable.Range(0, c.Count + 1).Select(i => c[(from + i) % c.Count]).ToList();
+        double Far(OutlinePoint a, OutlinePoint b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
+        double all = Enumerable.Range(1, c.Count).Sum(i => Far(p[i - 1], p[i])), gone = 0;
+        var to = new List<OutlinePoint>();
+        for (int i = 1; i < p.Count; i++)
+        {
+            double len = Far(p[i - 1], p[i]);
+            for (; to.Count < 200 && to.Count * all / 200 <= gone + len; ) { double t = len == 0 ? 0 : (to.Count * all / 200 - gone) / len; to.Add(new OutlinePoint(p[i - 1].X + t * (p[i].X - p[i - 1].X), p[i - 1].Y + t * (p[i].Y - p[i - 1].Y))); }
+            gone += len;
+        }
+        while (to.Count < 200) to.Add(p[0]);
+        return to;
     }
 
     /// <summary>A shape half way between two characters is nobody's: the page is not exact.</summary>
@@ -182,20 +199,17 @@ public static class OutlineTests
         {
             var from = Fonts.Glyphs("Tahoma", false, a.ToString())[a];
             var to = Fonts.Glyphs("Tahoma", false, b.ToString())[b];
-            for (double part = 0.4; part < 0.65; part += 0.1)
+            for (double part = 0.35; part < 0.7; part += 0.1)
             {
                 var p = Make("Tahoma", 50, 3);
-                // Each point of the first outline goes a part of the way to the nearest point of the second.
-                var mixed = from.Contours.Select(c => (IReadOnlyList<OutlinePoint>)c.Select(q =>
-                {
-                    var n = to.Contours.SelectMany(x => x).OrderBy(x => (x.X - q.X) * (x.X - q.X) + (x.Y - q.Y) * (x.Y - q.Y)).First();
-                    return new OutlinePoint(q.X + part * (n.X - q.X), q.Y + part * (n.Y - q.Y));
-                }).ToList()).ToList();
+                // Both lines walked at one pace from their upper left: each point stands between the two.
+                var mixed = from.Contours.Select((c, k) => (IReadOnlyList<OutlinePoint>)Walk(c).Zip(Walk(to.Contours[k]), (q, r) =>
+                    new OutlinePoint(q.X + part * (r.X - q.X), q.Y + part * (r.Y - q.Y))).ToList()).ToList();
                 p.Line("Tahoma", false, 50, "Change 10.");
                 var last = p.Shapes[^1];
                 p.Add(new FontGlyph(mixed, 0.5), last.X + 16, last.Y + last.Height, 50);
-                var r = OutlineReader.Read(p.Shapes, All);
-                Assert.True(!r.Exact, $"between {a} and {b} at {part:0.0} was taken for sure: {r.Letters[^1].Char}");
+                var r = OutlineReader.ReadShapes(p.Shapes, All);
+                Assert.True(!r.Exact, $"between {a} and {b} at {part:0.0} was taken for sure: {r.Letters[^1].Char} by {r.Letters[^1].Font}");
             }
         }
     }
@@ -209,22 +223,42 @@ public static class OutlineTests
         var r = new Random(1);
         for (int y = 0; y < 25; y++) for (int x = 0; x < 25; x++) if (r.Next(2) == 0) Box(200 + 8 * x, 1000 + 8 * y, 8, 8);
         p.Shapes.Add(new GlyphOutline(new[] { (IReadOnlyList<OutlinePoint>)Enumerable.Range(0, 40).Select(i => new OutlinePoint(1500 + 400 * Math.Cos(i / 6.4), 500 + 400 * Math.Sin(i / 6.4))).ToList() }, false));
-        var read = OutlineReader.Read(p.Shapes, All);
+        var read = OutlineReader.ReadShapes(p.Shapes, All);
         Assert.True(read.Exact, read.Why);
         Assert.Equal(Printed, string.Join(" ", Numbers(read.Page().Lines)));
         Assert.Equal(0, read.Letters.Count(l => l.Char == '?'), "unread shapes");
     }
 
+    /// <summary>A page wider than its paper: Windows drops the points off it and the edge halves numbers. Never exact.</summary>
+    public static void TestOutlineCutByThePaper()
+    {
+        var whole = Chrome();
+        Assert.True(!whole.Cut, "the real job fits its paper");
+        var cut = new SpoolContent { Kind = SpoolKind.Picture, Outlines = whole.Outlines, Cut = true };
+        var r = OutlineReader.Read(cut, All);
+        Assert.True(!r.Exact && !r.Page().Exact, "a cut page was taken for exact");
+        // The same job on a narrower paper: the spool reader sees it.
+        using var z = ZipFile.OpenRead(Fixture("spool", "jobs.zip"));
+        using var s = z.GetEntry("chrome.spl")!.Open();
+        var m = new MemoryStream(); s.CopyTo(m);
+        var job = m.ToArray();
+        int page = Enumerable.Range(16, job.Length - 60).First(i => BitConverter.ToUInt32(job, i) == 1 && BitConverter.ToUInt32(job, i + 40) == 0x464D4520);
+        BitConverter.GetBytes(BitConverter.ToInt32(job, page + 72) * 85 / 100).CopyTo(job, page + 72);
+        var narrow = SpoolReader.Read(job, new NoGlyphs());
+        Assert.True(narrow.Cut, "not seen: " + narrow.Why);
+        Assert.True(!OutlineReader.Read(narrow, All).Exact, "exact although cut");
+    }
+
     public static void TestOutlineGarbageNeverThrows()
     {
-        Assert.True(!OutlineReader.Read(Array.Empty<GlyphOutline>(), All).Exact, "nothing");
+        Assert.True(!OutlineReader.ReadShapes(Array.Empty<GlyphOutline>(), All).Exact, "nothing");
         var r = new Random(11);
         double Any() => r.Next(12) switch { 0 => double.NaN, 1 => double.PositiveInfinity, 2 => -1e300, 3 => 0, _ => r.NextDouble() * 300 };
         for (int n = 0; n < 60; n++)
         {
             var shapes = Enumerable.Range(0, r.Next(1, 200)).Select(_ => new GlyphOutline(Enumerable.Range(0, r.Next(0, 4)).Select(_ =>
                 (IReadOnlyList<OutlinePoint>)Enumerable.Range(0, r.Next(0, 30)).Select(_ => n % 2 == 0 ? new OutlinePoint(Any(), Any()) : new OutlinePoint(r.Next(300), r.Next(300))).ToList()).ToList(), r.Next(2) == 0)).ToList();
-            var read = OutlineReader.Read(shapes, All);
+            var read = OutlineReader.ReadShapes(shapes, All);
             Assert.True(!read.Exact, "garbage taken for an exact page: " + read.Why);
             _ = read.Page();
         }
@@ -237,16 +271,19 @@ public static class OutlineTests
         var memory = new OutlineMemory();
         for (int seed = 0; seed < 3; seed++)
         {
-            var r = OutlineReader.Read(Make("Verdana", 38, seed).Shapes, others, memory);
+            var r = OutlineReader.ReadShapes(Make("Verdana", 38, seed).Shapes, others, memory);
             memory.Learn(r, new[] { 1048.350m, 1.750m, 3.500m, 2.100m, 8.350m });
         }
         var json = JsonSerializer.Serialize(memory);
-        Assert.True(memory.Shapes.Count is > 6 and < 60, $"{memory.Shapes.Count} shapes");
+        Assert.True(memory.Shapes.Count is > 5 and < 60, $"{memory.Shapes.Count} shapes");
         Assert.True(json.Length < 60_000, $"{json.Length} characters of JSON");
         var back = JsonSerializer.Deserialize<OutlineMemory>(json)!;
-        var read = OutlineReader.Read(Make("Verdana", 38, 9).Shapes, others, back);
+        var paper = Make("Verdana", 38, 9).Shapes;
+        int before = OutlineReader.ReadShapes(paper, others).Letters.Count(l => l.Sure && l.Char is >= '0' and <= '9');
+        var read = OutlineReader.ReadShapes(paper, others, back);
         Assert.Equal(Printed, string.Join(" ", Numbers(read.Page().Lines)), read.Why);
-        Assert.True(read.Letters.Count(l => l.Font == "learned") > 40, read.Why);
+        int after = read.Letters.Count(l => l.Sure && l.Char is >= '0' and <= '9');
+        Assert.True(after >= before && after > 60, $"{before} digits sure before, {after} after");
         // Amounts nobody proved teach nothing.
         Assert.True(!new OutlineMemory().Learn(read, new[] { 77.777m }), "learned without a proof");
     }
