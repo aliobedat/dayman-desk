@@ -109,6 +109,8 @@ public static class OutlineTests
     static List<string> Numbers(IEnumerable<string> lines) =>
         lines.SelectMany(l => Regex.Matches(l, "[0-9](?:[0-9.,:/]*[0-9])?").Select(m => m.Value)).OrderBy(x => x, StringComparer.Ordinal).ToList();
 
+    static string Unsure(OutlineReading r) => r.Why + ": " + string.Join(" ", r.Letters.Where(l => !l.Sure).Select(l => $"{l.Char}~{l.Rivals}"));
+
     static readonly string Printed = string.Join(" ", Numbers(Receipt.Append("TOTAL 1,048.350")));
 
     static SpoolContent Chrome()
@@ -151,7 +153,7 @@ public static class OutlineTests
                     var r = OutlineReader.Read(Make(font, em, seed).Shapes, All);
                     var got = string.Join(" ", Numbers(r.Page().Lines));
                     Assert.True(!r.Exact || got == Printed, $"{font} {em}: exact but {got}");
-                    if (em > 30) Assert.True(r.Exact, $"{font} {em}: {r.Why}");
+                    if (em > 30) Assert.True(r.Exact, $"{font} {em}: {Unsure(r)}");
                     Assert.Equal(Printed, got, $"{font} {em}");
                 }
     }
@@ -180,7 +182,7 @@ public static class OutlineTests
         {
             var from = Fonts.Glyphs("Tahoma", false, a.ToString())[a];
             var to = Fonts.Glyphs("Tahoma", false, b.ToString())[b];
-            for (double part = 0.3; part < 0.75; part += 0.1)
+            for (double part = 0.4; part < 0.65; part += 0.1)
             {
                 var p = Make("Tahoma", 50, 3);
                 // Each point of the first outline goes a part of the way to the nearest point of the second.

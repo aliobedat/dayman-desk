@@ -225,14 +225,11 @@ public static partial class OutlineReader
             if (!faces.TryGetValue(f, out var o) || a > o) faces[f] = a;
         }
         var best = new List<(char C, double D, FaceChar Ref, Face Face)>();
-        double top = seen.Count == 0 ? 0 : seen.Max(x => x.Ink);
-        foreach (var g in seen.GroupBy(x => x.Char.C))
+        foreach (var near in seen.GroupBy(x => x.Char.C).Select(g => g.OrderByDescending(x => x.Ink).Take(3).ToList()).OrderByDescending(n => n[0].Ink).Take(10))
         {
-            var near = g.OrderByDescending(x => x.Ink).Take(3).ToList();
-            if (near[0].Ink < top - 0.25) continue;
             var ds = near.Select(x => (x, D: box.Stretched(wide).Distance(x.Char.Shape.Boxed().Stretched(wide), 1, 0, 0, 0.4))).OrderBy(x => x.D).ToList();
             // One font alone is not an agreement.
-            best.Add((g.Key, ds.Average(x => x.D) + (ds.Count < 3 ? 0.02 : 0), ds[0].x.Char, ds[0].x.Face));
+            best.Add((near[0].Char.C, ds.Average(x => x.D) + (ds.Count < 3 ? 0.02 : 0), ds[0].x.Char, ds[0].x.Face));
         }
         return (best, faces.Select(x => (x.Key, x.Value)).ToList());
     }
