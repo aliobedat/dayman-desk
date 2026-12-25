@@ -946,7 +946,8 @@ public sealed partial class DeskAgent
     /// <summary>Desk 3: a sale whose two fields are sure, from a print job or a paper of the Windows queue, and how its slip prints.</summary>
     sealed class Sale
     {
-        public string InvoiceNo { get; init; } = "";
+        public string InvoiceNo { get => _invoiceNo; init => _invoiceNo = DeskSigner.NormalizeInvoice(value); }
+        readonly string _invoiceNo = "";
         public decimal Total { get; init; }
         /// <summary>"text" or "image", as /receipt wants it.</summary>
         public string Kind { get; init; } = "";

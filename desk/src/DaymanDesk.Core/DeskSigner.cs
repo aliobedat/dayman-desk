@@ -67,9 +67,13 @@ public static class DeskSigner
         return o;
     }
 
-    /// <summary>The invoice as the payload carries it: trimmed, single spaces (the digits are already Latin).</summary>
+    /// <summary>
+    /// The invoice as the server takes it (invoiceNoSchema): trimmed, single spaces, and letters, digits, «-», «/» and «#» only (the
+    /// digits are already Latin). «INV_12» goes as «INV-12»: with the underscore the server refused the receipt and its QR.
+    /// </summary>
     public static string NormalizeInvoice(string invoice) =>
-        string.Join(" ", invoice.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries));
+        string.Join(" ", new string(invoice.Select(c => char.IsLetterOrDigit(c) || char.IsWhiteSpace(c) || c is '-' or '/' or '#' ? c : '-').ToArray())
+            .Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries));
 
     /// <summary>Days since 1970-01-01 of the local (Amman) date of <paramref name="at"/>.</summary>
     public static int Day(DateTimeOffset at)

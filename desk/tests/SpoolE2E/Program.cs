@@ -231,7 +231,7 @@ static partial class Program
         // The program dies: printing goes on, Windows keeps the jobs, the watchdog task brings the program back.
         KillDesk();
         var alone = new[] { Print(Slow), Print(Slow), Print(Slow) };
-        foreach (var i in alone) Printed.Remove(i); // nobody reads them
+        foreach (var i in alone) Printed.TryRemove(i, out _); // nobody reads them
         Settle(slow);
         Expect("three receipts with the program dead", Slow, slow, string.Join(" ", alone.Select(i => "R" + i)));
         Start("schtasks.exe", "/Run /TN \\DaymanDesk\\Watchdog");
@@ -250,7 +250,7 @@ static partial class Program
         Check("nothing of it is recorded any more", !File.ReadAllText(Path.Combine(Data, "config.json")).Contains("\"keptJobs\""));
         KillDesk();
         int last = Print(Slow);
-        Printed.Remove(last);
+        Printed.TryRemove(last, out _);
         Settle(slow);
         Expect("printing without the program", Slow, slow, "R" + last);
         Empty("and Windows keeps nothing");

@@ -78,6 +78,7 @@ public static class SignedTests
         Assert.Equal("01000200000007000030D44FBC3130343332", Convert.ToHexString(p), "big-endian v|num|seq|fils|day|invoice");
         Assert.Equal(20_782, DeskSigner.Day(DateTimeOffset.Parse("2026-11-25T23:30:00+03:00")), "the local (Amman) date");
         Assert.Equal("A 12", DeskSigner.NormalizeInvoice("  A   12 "), "trimmed, single spaces");
+        Assert.Equal("INV-12/3#4 فاتورة", DeskSigner.NormalizeInvoice("INV_12/3#4 فاتورة"), "only what the server takes");
 
         var (priv, spki) = DeskSigner.CreateKey();
         using var key = DeskSigner.Open(priv);
