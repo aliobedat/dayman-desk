@@ -26,8 +26,10 @@ public sealed class SetupSteps
     public ReceiptRecord? LastPaper { get; private set; }
     /// <summary>The last paper was one of the two sales again: the owner is asked for another one.</summary>
     public bool Repeated { get; private set; }
+    /// <summary>So many slips and no word from the owner: they come out (a window he closed answers nothing).</summary>
+    public const int Silence = 5;
     bool _slip, _answered;
-    int _refused;
+    int _refused, _slips;
 
     public bool SalesDone => _sales.Count >= SalesWanted;
     /// <summary>«هل خرجت ورقة عليها كود QR؟»: a slip was sent to the printer and the owner has not said whether it came out.</summary>
@@ -44,7 +46,11 @@ public sealed class SetupSteps
         LastPaper = r;
         Repeated = false;
         if (r.NonReceipt || r.Total is not > 0) return FirstPaper;
-        if (r.QrPrinted) { _slip = true; }
+        if (r.QrPrinted)
+        {
+            _slip = true;
+            if (++_slips >= Silence && _refused == 0) _answered = Finished = true;
+        }
         int same = r.InvoiceNo == null ? -1 : _sales.FindIndex(s => s.InvoiceNo == r.InvoiceNo);
         if (same >= 0)
         {
@@ -58,7 +64,7 @@ public sealed class SetupSteps
     }
 
     /// <summary>«الأرقام غير صحيحة» was corrected: the two papers are printed again.</summary>
-    public void Restart() { _sales.Clear(); LastPaper = null; Repeated = _slip = _answered = false; }
+    public void Restart() { _sales.Clear(); LastPaper = null; Repeated = _slip = _answered = false; _slips = 0; }
 
     /// <summary>The owner's answer. No: false asks the caller to try the other way of printing; the question comes back with its slip.</summary>
     public void Answer(bool came)

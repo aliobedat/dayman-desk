@@ -984,7 +984,9 @@ sealed class MainForm : Form
             Ui.Msg(owner, (ex is SetupException se ? se.Arabic : "لم تكتمل الإزالة.") + "\n\nلم يُحذف شيء. أعد المحاولة بعد لحظات.", "دايماً ديسك", MessageBoxIcon.Error);
             return;
         }
-        Ui.Msg(owner, "أُزيل دايماً ديسك: عادت إعدادات الطابعات كما كانت، وحُذفت مهام البرنامج واختصاره وملفاته. ألغِ هذا الجهاز أيضاً من لوحة التحكم ← الإعدادات ← دايماً ديسك.", "دايماً ديسك", MessageBoxIcon.Information);
+        // «كل شيء جاهز» must not stand behind this message.
+        foreach (var f in Application.OpenForms.Cast<Form>().Where(f => f.Visible).ToList()) f.Hide();
+        Ui.Msg(null, "أُزيل دايماً ديسك: عادت إعدادات الطابعات كما كانت، وحُذفت مهام البرنامج واختصاره وملفاته. ألغِ هذا الجهاز أيضاً من لوحة التحكم ← الإعدادات ← دايماً ديسك.", "دايماً ديسك", MessageBoxIcon.Information);
         Installer.RemoveFiles();
         ExitApp();
     }

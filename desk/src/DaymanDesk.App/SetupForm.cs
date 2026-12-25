@@ -21,13 +21,14 @@ sealed class SetupForm : Form
     readonly Label _today = Ui.Text("", Ui.Large, Ui.Ink2, W - 60);
     readonly Callout _callout = new(W);
     readonly LatinTextBox _code = new() { Width = 260, MaxLength = 12, RightToLeft = RightToLeft.No, CharacterCasing = CharacterCasing.Upper, Font = new Font("Consolas", 16f), Margin = new Padding(4, 8, 4, 4), TextAlign = HorizontalAlignment.Center };
-    readonly RoundButton _usecode = Ui.Primary("ربط"), _retry = Ui.Primary("إعادة المحاولة"), _yes = Ui.Primary("نعم، خرجت"), _no = Ui.Secondary("لا، لم تخرج"), _again = Ui.Secondary("أعد الفحص"), _ok = Ui.Primary("تمام"), _start = Ui.Primary("تشغيل");
+    readonly RoundButton _usecode = Ui.Primary("ربط"), _retry = Ui.Primary("إعادة المحاولة"), _yes = Ui.Primary("نعم، خرجت"), _no = Ui.Secondary("لا، لم تخرج"), _again = Ui.Secondary("أعد الفحص"), _show = Ui.Secondary("حدّد السطرين"), _ok = Ui.Primary("تمام"), _start = Ui.Primary("تشغيل");
     readonly LinkLabel _otherShop = Link("ليس محلك؟"), _wrong = Link("الأرقام غير صحيحة"), _examine = Link("افحص الجهاز"), _copy = Link("انسخ التقرير"), _details = Link("تفاصيل"), _remove = Link("إزالة البرنامج");
-    readonly FlowLayoutPanel _codeRow, _question, _slots;
+    readonly FlowLayoutPanel _codeRow, _question, _slots, _stack;
     readonly SaleSlot _first = new("الفاتورة 1"), _second = new("الفاتورة 2");
-    readonly System.Windows.Forms.Timer _tick = new() { Interval = 1000 }, _hide = new() { Interval = 12_000 };
+    readonly System.Windows.Forms.Timer _hide = new() { Interval = 12_000 };
     AutoSetup.Step? _shown;
     bool _asked, _copied;
+    string _said = "";
 
     static LinkLabel Link(string text) => new()
     {
@@ -42,13 +43,13 @@ sealed class SetupForm : Form
         RightToLeftLayout = true;
         Font = Ui.Body;
         BackColor = Ui.Canvas;
-        ClientSize = new Size(W + 56, 690);
+        ClientSize = new Size(W + 60, 690);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         Icon = AppIcon.Value;
 
-        var stack = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, Dock = DockStyle.Fill, AutoScroll = true, BackColor = Ui.Canvas, Padding = new Padding(20, 16, 20, 8) };
+        var stack = _stack = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, Dock = DockStyle.Fill, AutoScroll = true, BackColor = Ui.Canvas, Padding = new Padding(20, 16, 20, 8) };
         var logo = new PictureBox { Size = new Size(Ui.Px(48), Ui.Px(48)), SizeMode = PictureBoxSizeMode.Zoom, Margin = new Padding(4, 8, 4, 4), BackColor = Ui.Canvas };
         try { logo.Image = new Icon(AppIcon.Value, 48, 48).ToBitmap(); } catch (ArgumentException) { }
         _heading.Margin = new Padding(4, 0, 4, 0);
@@ -62,7 +63,8 @@ sealed class SetupForm : Form
         stack.Controls.Add(head);
 
         _codeRow = Ui.Row(new FieldBox(_code), _usecode);
-        _pair.Add(_codeRow, _retry, _otherShop);
+        _pair.Add(_codeRow, _retry);
+        _pair.Beside(_otherShop);
         _slots = Ui.Row(_first, _second);
         _slots.WrapContents = false;
         _print.Add(_slots, _wrong);
@@ -101,24 +103,39 @@ sealed class SetupForm : Form
         _no.Click += (_, _) => _auto.SlipCame(false);
         _start.Click += (_, _) => _auto.Begin(null);
         _again.Click += (_, _) => Examine();
+        _show.Click += (_, _) => WrongNumbers();
         _examine.LinkClicked += (_, _) => Examine();
         _copy.LinkClicked += async (_, _) => await CopyReport();
         _details.LinkClicked += (_, _) => _main?.ShowDetails();
         _remove.LinkClicked += (_, _) => _main?.Uninstall(this);
         _ok.Click += (_, _) => Hide();
-        _tick.Tick += (_, _) => { if (_auto.Now == AutoSetup.Step.Papers) RefreshSteps(); };
         _hide.Tick += (_, _) => { _hide.Stop(); if (Visible && _auto.Now == AutoSetup.Step.Ready && _auto.Blocker == null) { Hide(); _main?.Balloon("كل شيء جاهز. يعمل دايماً ديسك بجانب الساعة."); } };
         _auto.Changed += () => { if (IsHandleCreated && !IsDisposed) try { BeginInvoke(new Action(RefreshSteps)); } catch (InvalidOperationException) { } };
-        VisibleChanged += (_, _) => { if (Visible) _tick.Start(); else { _tick.Stop(); _hide.Stop(); } };
-        // WO-135: a small screen shows the whole window; what does not fit scrolls.
+        VisibleChanged += (_, _) => { if (!Visible) _hide.Stop(); };
         Load += (_, _) =>
         {
+            Fit();
             var wa = Screen.FromControl(this).WorkingArea;
-            if (Height > wa.Height) { Width += SystemInformation.VerticalScrollBarWidth; Height = wa.Height; }
             Location = new Point(wa.Left + (wa.Width - Width) / 2, wa.Top + (wa.Height - Height) / 2);
         };
         RefreshSteps();
         Ui.LatinDigits(this);
+    }
+
+    /// <summary>
+    /// The setup keeps one height, so nothing jumps while its lines grow; the short windows after it take what they need.
+    /// WO-135: a small screen shows the whole window, what does not fit scrolls.
+    /// </summary>
+    void Fit()
+    {
+        if (!IsHandleCreated) return;
+        var wa = Screen.FromControl(this).WorkingArea;
+        int want = _stack.Padding.Vertical + _stack.Controls.Cast<Control>().Where(c => c.Visible).Sum(c => c.Height + c.Margin.Vertical);
+        if (_pair.Visible) want = Math.Max(want, Ui.Px(690));
+        int frame = Height - ClientSize.Height, height = Math.Min(want + frame, wa.Height);
+        if (height == Height) return;
+        Height = height;
+        if (Bottom > wa.Bottom) Top = Math.Max(wa.Top, wa.Bottom - Height);
     }
 
     /// <summary>The window in front, whatever it was doing.</summary>
@@ -162,22 +179,22 @@ sealed class SetupForm : Form
         // 1. The shop.
         _codeRow.Visible = now == AutoSetup.Step.NeedCode;
         _retry.Visible = now == AutoSetup.Step.InstallFailed;
-        _otherShop.Visible = paired && steps.Sales.Count == 0;
+        _otherShop.Visible = paired && steps.LastPaper == null;
         switch (now)
         {
             case AutoSetup.Step.Installing: _pair.Set(StepState.Working, "نجهّز البرنامج على هذا الجهاز", "لحظات قليلة."); break;
             case AutoSetup.Step.InstallFailed: _pair.Set(StepState.Attention, "لم يكتمل تجهيز البرنامج", _auto.InstallError ?? ""); break;
             case AutoSetup.Step.Pairing: _pair.Set(StepState.Working, "نربط الجهاز بمحلك", "يحتاج هذا إلى الإنترنت."); break;
             case AutoSetup.Step.NeedCode: _pair.Set(StepState.Attention, "اكتب رمز الربط", _auto.CodeText ?? "تجد الرمز في لوحة التحكم ← الإعدادات ← دايماً ديسك."); break;
-            default: _pair.Set(StepState.Done, $"ربط الجهاز بمحل {c.ShopName}", ""); break;
+            default: _pair.Set(StepState.Done, "ربط الجهاز ب" + (c.ShopName?.StartsWith("محل", StringComparison.Ordinal) == true ? "" : "محل ") + c.ShopName, ""); break;
         }
 
         // 2. Two receipts.
         _slots.Visible = paired;
         _first.Set(steps.Sales.Count > 0 ? steps.Sales[0] : null);
         _second.Set(steps.Sales.Count > 1 ? steps.Sales[1] : null);
-        _wrong.Visible = paired && steps.Sales.Count > 0;
         var last = steps.LastPaper;
+        _wrong.Visible = paired && last is { NonReceipt: false };
         string print = !paired ? "أي فاتورتين حقيقيتين، كما تطبع كل يوم."
             : steps.OneMore ? "قرأنا الفاتورتين. اطبع واحدة أخرى لنتأكد من رقم الفاتورة."
             : steps.SalesDone ? "قرأنا الفاتورتين."
@@ -193,13 +210,15 @@ sealed class SetupForm : Form
         if (now == AutoSetup.Step.AskQr) _qr.Set(StepState.Attention, "هل خرجت ورقة عليها كود QR؟", "تخرج من طابعة الفواتير بعد الفاتورة مباشرة.");
         else if (now == AutoSetup.Step.OtherSlip) _qr.Set(StepState.Working, "نجرّب طباعة الورقة بطريقة أخرى", "انتظر خروج الورقة من الطابعة.");
         else if (steps.SlipFailed) _qr.Set(StepState.Attention, "ورقة كود QR", "لم تخرج بالطريقتين.");
-        else _qr.Set(StepState.Waiting, "ورقة كود QR بعد الفاتورة", "نسألك عنها بعد الفاتورتين.");
+        else _qr.Set(StepState.Waiting, "ورقة كود QR بعد الفاتورة", "");
 
         string day = Amman.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         _today.Visible = c.StatsDay == day && c.TodayReceipts > 0;
         _today.Text = Ui.Latin($"اليوم: {c.TodayReceipts} فاتورة، وخرجت {c.TodayQr} ورقة QR.");
-        ShowFindings(c);
+        bool news = ShowFindings(c);
         ResumeLayout(true);
+        if (IsHandleCreated) Fit();
+        if (news && _callout.Visible) _stack.ScrollControlIntoView(_callout); // below the fold on a small screen
 
         if (_shown == now) return;
         // It goes to the tray by itself only right after the setup, never when the owner opened it.
@@ -209,25 +228,31 @@ sealed class SetupForm : Form
     }
 
     /// <summary>The one next step: the doctor's first real cause, what it repaired, or that all is well when it was asked.</summary>
-    void ShowFindings(DeskConfig c)
+    /// <returns>True when it says something new.</returns>
+    bool ShowFindings(DeskConfig c)
     {
         var fixedOnes = _auto.Findings.Where(f => f.State == FindingState.Fixed).ToList();
+        _again.Text = _auto.Examining ? "جارٍ الفحص…" : "أعد الفحص";
+        _again.Enabled = !_auto.Examining;
+        if (_auto.Blocker is { } b) return Say(Glyph.Alert, Ui.Warning, Ui.WarningBg, b.Title, b.Next, b.Id == Doctor.Unreadable ? _show : _again);
+        if (_auto.Examining && _asked) return Say(Glyph.Info, Ui.Ink2, Ui.Surface2, "نفحص الجهاز…", "ثوانٍ قليلة.");
+        if (fixedOnes.Count > 0) return Say(Glyph.Check, Ui.Success, Ui.SuccessBg, "وجدنا مشكلة وأصلحناها", string.Join("\n", fixedOnes.Select(f => f.Title + ".")));
+        if (_auto.Now == AutoSetup.Step.Ready && !string.IsNullOrEmpty(c.LastProblem))
+            return Say(Glyph.Alert, Ui.Warning, Ui.WarningBg, "آخر مشكلة", Problems.Describe(c.LastProblem, c.LastProblemDetail));
+        if (_asked && _auto.Findings.Count > 0) return Say(Glyph.Check, Ui.Success, Ui.SuccessBg, "الجهاز سليم", "فحصنا Windows والإنترنت والطابعات، وكلها تعمل.");
+        _callout.Visible = false;
+        _said = "";
+        return false;
+    }
+
+    bool Say(Glyph glyph, Color fore, Color back, string title, string text, Control? action = null)
+    {
+        _callout.SetAction(action);
         _callout.Visible = true;
-        if (_auto.Blocker is { } b)
-        {
-            _callout.Set(Glyph.Alert, Ui.Warning, Ui.WarningBg, Ui.Latin(b.Title), Ui.Latin(b.Next));
-            _again.Text = _auto.Examining ? "جارٍ الفحص…" : "أعد الفحص";
-            _again.Enabled = !_auto.Examining;
-            _callout.SetAction(_again);
-            return;
-        }
-        _callout.SetAction(null);
-        if (_auto.Examining && _asked) _callout.Set(Glyph.Info, Ui.Ink2, Ui.Surface2, "نفحص الجهاز…", "ثوانٍ قليلة.");
-        else if (fixedOnes.Count > 0) _callout.Set(Glyph.Check, Ui.Success, Ui.SuccessBg, "وجدنا مشكلة وأصلحناها", Ui.Latin(string.Join("\n", fixedOnes.Select(f => f.Title + "."))));
-        else if (_auto.Now == AutoSetup.Step.Ready && !string.IsNullOrEmpty(c.LastProblem))
-            _callout.Set(Glyph.Alert, Ui.Warning, Ui.WarningBg, "آخر مشكلة", Ui.Latin(Problems.Describe(c.LastProblem, c.LastProblemDetail)));
-        else if (_asked && _auto.Findings.Count > 0) _callout.Set(Glyph.Check, Ui.Success, Ui.SuccessBg, "الجهاز سليم", "فحصنا Windows والإنترنت والطابعات، وكلها تعمل.");
-        else _callout.Visible = false;
+        if (_said == title + text) return false;
+        _said = title + text;
+        _callout.Set(glyph, fore, back, Ui.Latin(title), Ui.Latin(text));
+        return true;
     }
 
     // ---------- what the owner can do ----------
@@ -285,7 +310,7 @@ sealed class SetupForm : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { _tick.Dispose(); _hide.Dispose(); }
+        if (disposing) _hide.Dispose();
         base.Dispose(disposing);
     }
 
@@ -299,6 +324,7 @@ sealed class SetupForm : Form
         readonly Mark _mark;
         readonly Label _title = Ui.Text("", Ui.Title, Ui.Ink, TextW), _note = Ui.Text("", Ui.Large, Ui.Muted, TextW);
         readonly FlowLayoutPanel _stack = new() { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, BackColor = Ui.Surface, Margin = new Padding(8, 0, 0, 0) };
+        readonly FlowLayoutPanel _head = Ui.Row();
 
         public StepLine(int number)
         {
@@ -309,7 +335,10 @@ sealed class SetupForm : Form
             _mark = new Mark(number);
             _title.Margin = new Padding(4, 4, 4, 0);
             _note.Margin = new Padding(4, 2, 4, 4);
-            _stack.Controls.Add(_title);
+            _head.WrapContents = false;
+            _head.Margin = Padding.Empty;
+            _head.Controls.Add(_title);
+            _stack.Controls.Add(_head);
             _stack.Controls.Add(_note);
             var row = Ui.Row(_mark, _stack);
             row.WrapContents = false;
@@ -324,6 +353,14 @@ sealed class SetupForm : Form
         }
 
         public void Add(params Control[] c) => _stack.Controls.AddRange(c);
+
+        /// <summary>A quiet link on the title's own row.</summary>
+        public void Beside(Control c)
+        {
+            c.Margin = new Padding(8, 10, 4, 0);
+            _head.Controls.Add(c);
+            _title.MaximumSize = new Size(TextW - 110, 0);
+        }
 
         public void Set(StepState state, string title, string note)
         {

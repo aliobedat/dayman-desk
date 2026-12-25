@@ -86,10 +86,36 @@ static partial class Program
         int last = Print(Till);
         Settle(paper);
         Expect("printing goes on without Desk", paper, "R" + last);
+        Interrupted(setup, code);
         if (_failed > 0 && File.Exists(Path.Combine(Data, "logs", "desk.log"))) foreach (var l in File.ReadLines(Path.Combine(Data, "logs", "desk.log"))) Say(l);
         Ps($"Remove-Printer -Name '{Till}'");
         Say($"===== setup: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// The same PC again, and nothing goes well: our server does not answer, the window says so, the owner restarts the PC.
+    /// The setup goes on by itself with the same code.
+    /// </summary>
+    static void Interrupted(string setup, string code)
+    {
+        Say("== a setup that is interrupted");
+        Directory.CreateDirectory(Data);
+        File.WriteAllText(Path.Combine(Data, "config.json"), JsonSerializer.Serialize(new { serverUrl = "http://127.0.0.1:8198/api/desk" }));
+        Process.Start(new ProcessStartInfo(setup) { UseShellExecute = false });
+        Check("without the server it waits and says why", Until(90, () => Button("الإنترنت يعمل، لكن خادم دايماً لا يُفتح من هذه الشبكة") != IntPtr.Zero));
+        Shot("e2e-no-server");
+        KillDesk();
+        _server = new FakeServer(8198);
+        // As the logon task starts it after the restart.
+        Process.Start(new ProcessStartInfo(Path.Combine(Installed, "DaymanDesk.exe"), "--tray") { UseShellExecute = false });
+        Check("after the restart it pairs with the same code", Until(60, () => _server.Of("/pair").Count > 0) && _server.Of("/pair")[0].GetProperty("code").GetString() == code);
+        Check("and listens", Until(40, () => Stages().Contains("listening")), string.Join(" ", Stages()));
+        Check("the window is there for the owner", Until(20, () => Button("اطبع فاتورتين من برنامج الكاشير") != IntPtr.Zero));
+        Process.Start(new ProcessStartInfo(Path.Combine(Installed, "DaymanDesk.exe"), "--uninstall") { UseShellExecute = false });
+        if (Until(30, () => Button("نعم") != IntPtr.Zero)) Press("نعم");
+        if (Until(60, () => Button("حسناً") != IntPtr.Zero)) Press("حسناً");
+        Check("removed again", Until(40, () => !HasTask("Tray") && !Directory.Exists(Installed) && !Directory.Exists(Data)));
     }
 
     static List<string> Stages() => _server.Of("/heartbeat").Select(b => b.TryGetProperty("setupStage", out var s) ? s.GetString() ?? "" : "").Where(s => s.Length > 0).Distinct().ToList();

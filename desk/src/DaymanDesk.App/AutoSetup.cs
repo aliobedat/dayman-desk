@@ -218,8 +218,6 @@ sealed class AutoSetup : IDisposable
         Changed?.Invoke();
     }
 
-    public int WaitedSeconds => _waitingSince == DateTimeOffset.MaxValue ? 0 : (int)(DateTimeOffset.UtcNow - _waitingSince).TotalSeconds;
-
     void OnPaper(ReceiptRecord r)
     {
         if (!_rt.Cfg.Current.Listen) return;
@@ -236,9 +234,14 @@ sealed class AutoSetup : IDisposable
             StopWaiting();
             if (Blocker != null) _ = ExamineAsync(); // the finding is gone: the server hears it too
         }
+        // Three receipts in a row that are not understood: the owner is shown what to do; one that is clears it.
+        int unread = _hints.Unread;
+        _hints.Unread = r.Unsure || (r.Kind == ReceiptKind.Unknown && !r.NonReceipt) ? unread + 1 : r.NonReceipt ? unread : 0;
+        if (_hints.Unread == Doctor.UnreadLimit || (unread >= Doctor.UnreadLimit && _hints.Unread == 0)) _ = ExamineAsync();
         Reach(Steps.Paper(r));
-        if (Now is Step.Papers or Step.AskQr or Step.OtherSlip) Go(Steps.AskQr ? Step.AskQr : Step.Papers);
-        else Changed?.Invoke();
+        if (Now is not (Step.Papers or Step.AskQr)) { Changed?.Invoke(); return; }
+        if (Steps.Finished) { Reach(SetupSteps.QrPrinted); Go(Step.Ready); }
+        else Go(Steps.AskQr ? Step.AskQr : Step.Papers);
     }
 
     /// <summary>«هل خرجت ورقة عليها كود QR؟»</summary>
@@ -256,11 +259,13 @@ sealed class AutoSetup : IDisposable
         Task.Run(async () =>
         {
             // First the printer itself: paused, out of paper or off, no way of printing helps. Repaired or explained, then asked again.
+            while (Examining) await Task.Delay(200).ConfigureAwait(false); // one that began before the question
             await ExamineAsync().ConfigureAwait(false);
             if (Findings.Any(f => f.State != FindingState.Ok && Doctor.OfPrinter(f.Id))) { Go(Step.AskQr); return; }
             Steps.Answer(false);
             if (!Steps.SlipFailed && _rt.TryOtherSlip()) { Steps.SlipPrinted(); Go(Step.AskQr); return; }
             _hints.SlipFailed = true;
+            _rt.UsualSlip();
             Go(Step.Papers);
             await ExamineAsync().ConfigureAwait(false);
         });
@@ -270,6 +275,8 @@ sealed class AutoSetup : IDisposable
     public void Again()
     {
         Steps.Restart();
+        _hints.Unread = 0;
+        if (Blocker?.Id == Doctor.Unreadable) { Findings = Array.Empty<Finding>(); _rt.Cfg.Update(c => c.Doctor = new List<string>()); Tell(); }
         WaitForPaper();
         Go(Step.Papers);
     }

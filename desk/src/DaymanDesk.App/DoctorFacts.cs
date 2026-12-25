@@ -17,6 +17,8 @@ sealed class DoctorHints
     public string? Blocked { get; set; }
     public string? OcrFailure { get; set; }
     public bool SlipFailed { get; set; }
+    /// <summary>Receipts in a row whose numbers were not certain.</summary>
+    public int Unread { get; set; }
     public List<string> NetworkPrinting { get; set; } = new();
 }
 
@@ -42,7 +44,7 @@ sealed class DoctorPc : IDoctorPc
         var f = new PcFacts
         {
             Installed = _cfg.Listen || _cfg.Active || _cfg.Network.Enabled, Listening = _cfg.Listen, Build = DeskAgent.BuildDate,
-            NoPaper = hints.NoPaper, Blocked = hints.Blocked, OcrFailure = hints.OcrFailure, SlipFailed = hints.SlipFailed,
+            NoPaper = hints.NoPaper, Blocked = hints.Blocked, OcrFailure = hints.OcrFailure, SlipFailed = hints.SlipFailed, Unread = hints.Unread,
             PrintsPictures = _cfg.LastPrintKind == "image", NetworkPrinting = hints.NetworkPrinting,
         };
         // Each probe fills its own part, so one left behind never changes what the doctor already read.
@@ -237,19 +239,19 @@ sealed class DoctorPc : IDoctorPc
                 if (_cfg.Listen && _listening) { Thread.Sleep(6000); return true; }
                 foreach (var p in f.Printers!.Where(p => p.Real && p.Direct)) DoctorPrinters.SpoolJobs(p.Name);
                 return true;
-            case Doctor.PrinterPaused:
+            case Doctor.PrinterError:
                 foreach (var p in f.Printers!.Where(p => p.Real && p.Paused)) DoctorPrinters.Resume(p.Name);
                 return true;
             case Doctor.TasksMissing:
                 if (!File.Exists(Installer.InstalledExe)) return false;
                 ScheduledTasks.Register(_shell, Installer.InstalledExe, $"{Environment.UserDomainName}\\{Environment.UserName}");
                 return true;
-            case Doctor.RootsMissing:
+            case Doctor.Tls:
                 return Roots.Add();
             case Doctor.ClockWrong:
                 Tool("sc.exe", "start W32Time", 4000); // already running is fine
                 return Tool("w32tm.exe", "/resync /force", 9000).Code == 0;
-            case Doctor.OldDesk:
+            case Doctor.TwoDesks:
                 return _shell.Run(ScheduledTasks.OrphanRestoreScript + "\n" + OldDeskScript).Ok;
         }
         return false;

@@ -18,6 +18,12 @@ sealed partial class Runtime
     /// <summary>The last slip sent to a printer, for «لا، لم تخرج».</summary>
     volatile Tuple<string, Slip>? _lastSlip;
 
+    /// <summary>Neither way gave a paper: the usual one again.</summary>
+    public void UsualSlip()
+    {
+        if (_lastSlip is { } last) Cfg.Update(c => c.SlipWay.Remove(last.Item1));
+    }
+
     /// <summary>
     /// The owner saw no paper with the QR: the last slip is printed again the other way (the printer's own bytes against a
     /// page drawn by its driver), and that printer keeps this way. False: no slip was sent yet, or the printer refused it.

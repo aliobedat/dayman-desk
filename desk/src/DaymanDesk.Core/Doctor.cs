@@ -121,6 +121,8 @@ public sealed class PcFacts
     public string? OcrFailure { get; set; }
     /// <summary>The owner said twice that no paper with the QR came out.</summary>
     public bool SlipFailed { get; set; }
+    /// <summary>Receipts in a row whose two numbers were not certain.</summary>
+    public int Unread { get; set; }
 
     /// <summary>The probes that did not answer in time.</summary>
     public List<string> TimedOut { get; set; } = new();
@@ -140,19 +142,22 @@ public interface IDoctorPc
 /// </summary>
 public static class Doctor
 {
-    public const string WindowsOld = "windows_old", WindowsS = "windows_s_mode", NetMissing = "net_missing", NoAdmin = "no_admin", DiskFull = "disk_full",
-        AntivirusBlock = "antivirus_block", TasksMissing = "tasks_missing", ForgetsAll = "forgets_everything",
-        NoNetwork = "no_network", LoginPage = "login_page", NoInternet = "no_internet", DnsBroken = "dns_broken", ProxyNeeded = "proxy_needed",
-        ClockWrong = "clock_wrong", RootsMissing = "roots_missing", TlsIntercepted = "tls_intercepted", ServerBlocked = "server_blocked", ServerDown = "server_down",
-        SpoolerOff = "spooler_off", SpoolerMissing = "spooler_missing", OldDesk = "old_desk", OldDeskPort = "old_desk_port",
-        PrinterDirect = "printer_direct", PrinterPaused = "printer_paused",
-        NoPrinter = "no_printer", OnlyVirtual = "only_virtual_printers", OtherPc = "printer_other_pc", PrinterOffline = "printer_offline", PaperOut = "paper_out",
-        PrinterError = "printer_error", JobsStuck = "jobs_stuck",
-        PosNetwork = "pos_prints_to_network", PosOpos = "pos_prints_with_opos", PosSerial = "pos_prints_to_serial", NoPaper = "no_paper",
-        OcrBroken = "ocr_broken", SlipFailed = "slip_failed";
+    // The ids the server has a text for (docs/desk-api.md v1.6). Several causes may share one: the title, the next step and
+    // the English detail tell them apart.
+    public const string WindowsOld = "windows_old", WindowsS = "windows_s_mode", NoAdmin = "no_admin", DiskFull = "disk_full", Antivirus = "antivirus",
+        NoInternet = "no_internet", LoginPage = "captive_portal", DnsBroken = "dns", ProxyNeeded = "proxy", Tls = "tls", ServerDown = "server_down",
+        ClockWrong = "clock_wrong", SpoolerOff = "spooler_off", TwoDesks = "two_desks", NoPrinter = "no_printer", PrinterShared = "printer_shared",
+        PrinterDirect = "printer_direct", PrinterOffline = "printer_offline", PrinterError = "printer_error", QueueStuck = "queue_stuck",
+        PosBypasses = "pos_bypasses_windows", OcrBroken = "ocr_broken", Unreadable = "unreadable_receipts", QrNotPrinted = "qr_not_printed",
+        ResetOnRestart = "reset_on_restart";
+    // Without a text there: the server says «تواصل معنا» for the first two; NoPaper stays on the till and in a report to us
+    // (the setup's stage tells the owner already that we wait for a receipt).
+    public const string NetMissing = "net_missing", TasksMissing = "tasks_missing", NoPaper = "no_paper";
 
     /// <summary>The heartbeat carries at most this many problem ids.</summary>
     public const int MaxIds = 12;
+    /// <summary>So many uncertain receipts in a row are no accident: the owner shows the rows once.</summary>
+    public const int UnreadLimit = 3;
     /// <summary>The program corrects a smaller clock error by itself (the server's time); a bigger one breaks HTTPS.</summary>
     public static readonly TimeSpan ClockLimit = TimeSpan.FromHours(24);
 
@@ -180,11 +185,12 @@ public static class Doctor
     /// <summary>The first real cause, or null when nothing is wrong.</summary>
     public static Finding? First(IEnumerable<Finding> findings) => findings.FirstOrDefault(x => x.Problem);
 
+    /// <summary>What the heartbeat tells the server.</summary>
     public static List<string> Ids(IEnumerable<Finding> findings) =>
-        findings.Where(x => x.Problem).Select(x => x.Id).Distinct().Take(MaxIds).ToList();
+        findings.Where(x => x.Problem && x.Id != NoPaper).Select(x => x.Id).Distinct().Take(MaxIds).ToList();
 
     /// <summary>The finding explains why nothing comes out of the printer.</summary>
-    public static bool OfPrinter(string id) => id is SpoolerOff or SpoolerMissing or PrinterDirect or PrinterPaused or PrinterOffline or PaperOut or PrinterError or JobsStuck;
+    public static bool OfPrinter(string id) => id is SpoolerOff or PrinterDirect or PrinterOffline or PrinterError or QueueStuck;
 
     /// <summary>A till that was busy before and is quiet now: no paper for more than a day while the PC has been on for hours.</summary>
     public static bool QuietTooLong(DateTimeOffset? lastPaper, DateTimeOffset now, DateTimeOffset startedAt) =>
@@ -204,12 +210,14 @@ public static class Doctor
         if (queue != null) list.Add(queue);
         // A POS seen printing past Windows is the cause; that Windows has no printer is then only its symptom.
         if (pos != null) list.Add(pos);
-        if (printers != null && !(pos != null && (printers.Id is NoPrinter or OnlyVirtual or OtherPc))) list.Add(printers);
+        if (printers != null && !(pos != null && (printers.Id is NoPrinter or PrinterShared))) list.Add(printers);
         if (queue == null && pos == null && printers == null)
             Area("printers", "الطابعات جاهزة", f.NoPaper ? Nothing(f) : !f.SlipFailed ? null
-                : P(SlipFailed, "ورقة كود QR لا تخرج من الطابعة", "انسخ التقرير وأرسله لنا: نضبط طباعتها على طابعتك. تطبع الفواتير كالمعتاد.", "both ways of printing the slip refused by the owner"));
+                : P(QrNotPrinted, "ورقة كود QR لا تخرج من الطابعة", "انسخ التقرير وأرسله لنا: نضبط طباعتها على طابعتك. تطبع الفواتير كالمعتاد.", "both ways of printing the slip refused by the owner"));
         Area("reading", "قراءة الفواتير جاهزة", f.PrintsPictures && f.OcrFailure != null
-            ? P(OcrBroken, "قراءة الفواتير المصوّرة لا تعمل على هذا الجهاز", "أعد تشغيل الجهاز. إن بقيت المشكلة فأرسل لنا التقرير.", f.OcrFailure) : null);
+            ? P(OcrBroken, "قراءة الفواتير المصوّرة لا تعمل على هذا الجهاز", "أعد تشغيل الجهاز. إن بقيت المشكلة فأرسل لنا التقرير.", f.OcrFailure)
+            : f.Unread >= UnreadLimit ? P(Unreadable, "تصل الفواتير، لكن شكلها جديد على دايماً ديسك", "اضغط «حدّد السطرين» واختر سطر المجموع وسطر رقم الفاتورة. مرة واحدة فقط.",
+                $"{f.Unread} receipts in a row not certain") : null);
         Area("restart", "يعمل مع تشغيل الجهاز", Restart(f));
         return list;
     }
@@ -238,7 +246,7 @@ public static class Doctor
     {
         if (f.Blocked == null && !(f.Installed && f.ExeFound == false)) return null;
         string name = Names(f.Antivirus.Where(a => !Defender(a)).DefaultIfEmpty(f.Antivirus.FirstOrDefault()));
-        return P(AntivirusBlock, name.Length > 0 ? $"برنامج الحماية {name} يمنع دايماً ديسك" : "برنامج الحماية يمنع دايماً ديسك",
+        return P(Antivirus, name.Length > 0 ? $"برنامج الحماية {name} يمنع دايماً ديسك" : "برنامج الحماية يمنع دايماً ديسك",
             $@"افتح {(name.Length > 0 ? name : "برنامج الحماية")} وأضف المجلد C:\Program Files\DaymanDesk إلى الاستثناءات (Exclusions)، ثم شغّل ملف التثبيت مرة أخرى.",
             $"{(f.Blocked ?? "installed exe is gone")}; av: {(f.Antivirus.Count > 0 ? string.Join(", ", f.Antivirus) : "unknown")}");
     }
@@ -251,7 +259,7 @@ public static class Doctor
         if (f.ServerOk == true) return clock; // connected: nothing else matters, but such a clock spoils every date
         if (f.ServerOk == null) return clock;
         if (f.NetworkUp == false)
-            return P(NoNetwork, "الجهاز غير متصل بالشبكة", "صِل كابل الإنترنت أو اختر شبكة Wi-Fi من أيقونة الشبكة بجانب الساعة.", "no network adapter with a gateway");
+            return P(NoInternet, "الجهاز غير متصل بالشبكة", "صِل كابل الإنترنت أو اختر شبكة Wi-Fi من أيقونة الشبكة بجانب الساعة.", "no network adapter with a gateway");
         if (clock != null) return clock;
         if (f.LoginPage)
             return P(LoginPage, "الشبكة تطلب تسجيل الدخول", "افتح المتصفح على هذا الجهاز وسجّل الدخول في صفحة الشبكة التي تظهر.", "connection test answered by another page");
@@ -263,18 +271,18 @@ public static class Doctor
         }
         if (f.DnsOk == false) return Dns("server name not resolved, internet works");
         if (f.MissingRoots.Count > 0 && (f.Tls is "root" or "failed"))
-            return P(RootsMissing, "تنقص هذا الجهاز شهادات الاتصال الآمن", "شغّل ملف التثبيت DaymanDeskSetup مرة أخرى، فيضيفها وحده.",
+            return P(Tls, "تنقص هذا الجهاز شهادات الاتصال الآمن", "شغّل ملف التثبيت DaymanDeskSetup مرة أخرى، فيضيفها وحده.",
                 "missing: " + string.Join(", ", f.MissingRoots), "أضفنا شهادات الاتصال الآمن الناقصة");
         if (f.Tls is "other" or "root")
         {
             string who = f.TlsIssuer ?? "";
-            return P(TlsIntercepted, who.Length > 0 ? $"«{who}» يعترض الاتصال الآمن بخادم دايماً" : "برنامج أو شبكة تعترض الاتصال الآمن بخادم دايماً",
+            return P(Tls, who.Length > 0 ? $"«{who}» يعترض الاتصال الآمن بخادم دايماً" : "برنامج أو شبكة تعترض الاتصال الآمن بخادم دايماً",
                 "أضف الموقع daymanjo.com إلى المواقع المستثناة من فحص HTTPS في برنامج الحماية أو عند مسؤول الشبكة.", $"certificate from: {(who.Length > 0 ? who : "unknown")}");
         }
         if (f.ServerStatus >= 500)
             return P(ServerDown, "خادم دايماً متوقف مؤقتاً", "لا تفعل شيئاً: تطبع الفواتير كالمعتاد، ويعود الاتصال وحده.", $"server answered {f.ServerStatus}");
         if (!string.IsNullOrEmpty(f.Proxy)) return Proxy(f);
-        return P(ServerBlocked, "الإنترنت يعمل، لكن خادم دايماً لا يُفتح من هذه الشبكة", "افتح daymanjo.com من هاتفك بلا Wi-Fi. إن فتح فاطلب من مسؤول الشبكة السماح به، وإن لم يفتح فانتظر قليلاً.",
+        return P(ServerDown, "الإنترنت يعمل، لكن خادم دايماً لا يُفتح من هذه الشبكة", "افتح daymanjo.com من هاتفك بلا Wi-Fi. إن فتح فاطلب من مسؤول الشبكة السماح به، وإن لم يفتح فانتظر قليلاً.",
             $"server not reached, tls {(f.Tls.Length > 0 ? f.Tls : "-")}");
     }
 
@@ -299,17 +307,17 @@ public static class Doctor
         if (f.Spooler is "stopped" or "disabled")
             return P(SpoolerOff, "خدمة الطباعة في Windows متوقفة", "أعد تشغيل الجهاز، ثم أعد الفحص.", "spooler " + f.Spooler, "شغّلنا خدمة الطباعة في Windows");
         if (f.Spooler == "missing")
-            return P(SpoolerMissing, "خدمة الطباعة محذوفة من Windows", "يحتاج Windows على هذا الجهاز إلى إصلاح: أرسل لنا التقرير.", "no spooler service");
+            return P(SpoolerOff, "خدمة الطباعة محذوفة من Windows", "يحتاج Windows على هذا الجهاز إلى إصلاح: أرسل لنا التقرير.", "no spooler service");
         if (f.Printers is not { } all) return null;
         if (f.Listening)
         {
             var old = all.Where(p => p.OtherPc == null && (DeskConfig.IsDaymanPort(p.Port) || p.Raw)).ToList();
             var stuck = old.Where(p => !p.Raw && !all.Any(r => r.Raw && !DeskConfig.IsDaymanPort(r.Port) && r.Name.StartsWith($"Dayman Raw ({p.Name})", StringComparison.Ordinal))).ToList();
             if (stuck.Count > 0) // its own port is known to nobody
-                return P(OldDeskPort, $"الطابعة «{stuck[0].Name}» موجّهة إلى نسخة قديمة من دايماً ديسك",
+                return P(TwoDesks, $"الطابعة «{stuck[0].Name}» موجّهة إلى نسخة قديمة من دايماً ديسك",
                     $"افتح خصائص الطابعة «{stuck[0].Name}» ← Ports واختر منفذها الحقيقي (USB أو عنوان الطابعة).", $"{stuck.Count} on a dayman port, original unknown");
             if (old.Count > 0)
-                return P(OldDesk, "بقايا نسخة قديمة من دايماً ديسك على الطابعات", "أعد تشغيل الجهاز، ثم أعد الفحص.", $"{old.Count} old queues or ports", "أزلنا بقايا النسخة القديمة من دايماً ديسك");
+                return P(TwoDesks, "بقايا نسخة قديمة من دايماً ديسك على الطابعات", "أعد تشغيل الجهاز، ثم أعد الفحص.", $"{old.Count} old queues or ports", "أزلنا بقايا النسخة القديمة من دايماً ديسك");
         }
         var direct = all.Where(p => p.Real && p.Direct).ToList();
         if (direct.Count > 0)
@@ -317,7 +325,7 @@ public static class Doctor
                 $"{direct.Count} printer(s) print directly", $"غيّرنا «{direct[0].Name}» من الطباعة المباشرة إلى طابور Windows");
         var paused = all.Where(p => p.Real && p.Paused).ToList();
         if (paused.Count > 0)
-            return P(PrinterPaused, $"الطابعة «{paused[0].Name}» موقوفة مؤقتاً", $"افتح نافذة الطابعة «{paused[0].Name}» وألغِ Pause Printing.",
+            return P(PrinterError, $"الطابعة «{paused[0].Name}» موقوفة مؤقتاً", $"افتح نافذة الطابعة «{paused[0].Name}» وألغِ Pause Printing.",
                 $"{paused.Count} paused", $"أعدنا تشغيل الطابعة «{paused[0].Name}» بعد أن كانت موقوفة");
         return null;
     }
@@ -329,21 +337,21 @@ public static class Doctor
         var other = all.FirstOrDefault(p => p.OtherPc != null);
         // A printer of another PC: its jobs wait in the queue there, so Desk belongs there.
         if (other != null && (real.Count == 0 || (f.NoPaper && other.Default)))
-            return P(OtherPc, $"الطابعة موصولة بجهاز آخر اسمه «{other.OtherPc}»", $"شغّل ملف التثبيت على الجهاز «{other.OtherPc}» بدل هذا الجهاز.", "printer shared by another pc");
+            return P(PrinterShared, $"الطابعة موصولة بجهاز آخر اسمه «{other.OtherPc}»", $"شغّل ملف التثبيت على الجهاز «{other.OtherPc}» بدل هذا الجهاز.", "printer shared by another pc");
         if (real.Count == 0)
             return all.Any(p => p.Virtual)
-                ? P(OnlyVirtual, "لا توجد طابعة فواتير على هذا الجهاز", "الموجود يحفظ ملفات فقط (مثل PDF). ثبّت طابعة الفواتير في Windows وجرّب ورقة منها، ثم أعد الفحص.", $"{all.Count} virtual printers only")
+                ? P(NoPrinter, "لا توجد طابعة فواتير على هذا الجهاز", "الموجود يحفظ ملفات فقط (مثل PDF). ثبّت طابعة الفواتير في Windows وجرّب ورقة منها، ثم أعد الفحص.", $"{all.Count} virtual printers only")
                 : P(NoPrinter, "لا توجد أي طابعة في Windows", "ثبّت طابعة الفواتير في Windows وجرّب ورقة منها، ثم أعد الفحص.", "no printers");
         // Only a printer that matters here: one that printed receipts, else the default one and those with waiting jobs.
         var ours = real.Any(p => p.Used) ? real.Where(p => p.Used).ToList() : real.Where(p => p.Default || p.Waiting > 0 || real.Count == 1).ToList();
         if (ours.FirstOrDefault(p => p.PaperOut) is { } empty)
-            return P(PaperOut, $"لا ورق في الطابعة «{empty.Name}»", "ضع لفّة ورق وأغلق الغطاء جيداً.", "paper out");
+            return P(PrinterError, $"لا ورق في الطابعة «{empty.Name}»", "ضع لفّة ورق وأغلق الغطاء جيداً.", "paper out");
         if (ours.FirstOrDefault(p => p.Offline) is { } off)
             return P(PrinterOffline, $"الطابعة «{off.Name}» غير متصلة", "شغّل الطابعة وتأكد من كابلها، ثم أعد الفحص.", $"offline, {off.Waiting} waiting");
         if (ours.FirstOrDefault(p => p.Error) is { } bad)
             return P(PrinterError, $"الطابعة «{bad.Name}» فيها عطل", "أطفئ الطابعة ثم شغّلها، وتأكد أن الورق غير عالق وأن الغطاء مغلق.", $"error state, {bad.Waiting} waiting");
         if (ours.FirstOrDefault(p => p.Waiting > 0 && p.OldestMinutes >= 2) is { } stuck)
-            return P(JobsStuck, $"أوراق عالقة في طابور الطابعة «{stuck.Name}»", $"أطفئ الطابعة ثم شغّلها. إن لم تطبع فافتح نافذة «{stuck.Name}» واحذف أول ورقة عالقة.",
+            return P(QueueStuck, $"أوراق عالقة في طابور الطابعة «{stuck.Name}»", $"أطفئ الطابعة ثم شغّلها. إن لم تطبع فافتح نافذة «{stuck.Name}» واحذف أول ورقة عالقة.",
                 $"{stuck.Waiting} waiting, oldest {stuck.OldestMinutes:0} min");
         return null;
     }
@@ -355,15 +363,15 @@ public static class Doctor
             ? $"واختر «{printer}» كطابعة Windows، ثم اطبع فاتورة."
             : "واختر طابعة Windows. إن لم تكن الطابعة في Windows فثبّتها أولاً.";
         if (f.NetworkPrinting.Count > 0)
-            return P(PosNetwork, $"البرنامج «{f.NetworkPrinting[0]}» يطبع على عنوان الطابعة في الشبكة، لا عبر Windows",
+            return P(PosBypasses, $"البرنامج «{f.NetworkPrinting[0]}» يطبع على عنوان الطابعة في الشبكة، لا عبر Windows",
                 $"افتح إعدادات الطباعة في «{f.NetworkPrinting[0]}» {choose}", "network printing by: " + string.Join(", ", f.NetworkPrinting));
         // A serial port is only proof when a program holds it and no receipt comes; OPOS programs hold one too.
         var serial = f.Serial.Select(s => s.Split('|')).FirstOrDefault(s => s.Length == 2);
         if (f.Opos.Count > 0)
-            return P(PosOpos, serial != null ? $"البرنامج «{serial[1]}» يطبع بطريقة OPOS، لا عبر Windows" : "برنامج الكاشير يطبع بطريقة OPOS، لا عبر Windows",
+            return P(PosBypasses, serial != null ? $"البرنامج «{serial[1]}» يطبع بطريقة OPOS، لا عبر Windows" : "برنامج الكاشير يطبع بطريقة OPOS، لا عبر Windows",
                 $"افتح إعدادات الطباعة في برنامج الكاشير، وغيّر نوع الطابعة من OPOS إلى Windows {choose}", $"opos printers: {f.Opos.Count}{(serial != null ? ", " + serial[0] + " held" : "")}");
         if (serial != null)
-            return P(PosSerial, $"البرنامج «{serial[1]}» يطبع على المنفذ {serial[0]} مباشرة، لا عبر Windows",
+            return P(PosBypasses, $"البرنامج «{serial[1]}» يطبع على المنفذ {serial[0]} مباشرة، لا عبر Windows",
                 $"افتح إعدادات الطباعة في «{serial[1]}» {choose}", "serial: " + string.Join(", ", f.Serial));
         return null;
     }
@@ -386,7 +394,7 @@ public static class Doctor
             return P(TasksMissing, "لن يعمل دايماً ديسك وحده مع تشغيل الجهاز", "شغّل ملف التثبيت DaymanDeskSetup مرة أخرى.", "tasks: " + string.Join(", ", f.BadTasks),
                 "أعدنا تشغيل دايماً ديسك التلقائي مع الجهاز");
         if (f.Freezers.Count > 0 && !f.SurvivedRestart)
-            return P(ForgetsAll, $"البرنامج «{f.Freezers[0]}» يمسح كل جديد عند إعادة تشغيل الجهاز",
+            return P(ResetOnRestart, $"البرنامج «{f.Freezers[0]}» يمسح كل جديد عند إعادة تشغيل الجهاز",
                 $"أوقف الحماية في «{f.Freezers[0]}»، شغّل ملف التثبيت، ثم أعد الحماية. إن لم تعرف كلمة مروره فاسأل من جهّز الجهاز.", "freezer: " + string.Join(", ", f.Freezers));
         return null;
     }

@@ -118,7 +118,7 @@ static class Program
         _single = single;
         // Desk 3: «--setup [CODE]» from DaymanDeskSetup-<CODE>.exe.
         int setupAt = Array.IndexOf(args, "--setup");
-        string? code = setupAt >= 0 && setupAt + 1 < args.Length && DeskAgent.PairCodeProblem(args[setupAt + 1]) == null ? args[setupAt + 1].ToUpperInvariant() : null;
+        string? code = setupAt >= 0 && setupAt + 1 < args.Length && DeskAgent.PairCodeProblem(args[setupAt + 1]) == null ? DeskAgent.CleanPairCode(args[setupAt + 1]) : null;
         bool uninstall = args.Contains("--uninstall");
         if (!first)
         {

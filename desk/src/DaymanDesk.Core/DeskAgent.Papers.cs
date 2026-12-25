@@ -420,6 +420,7 @@ public sealed partial class DeskAgent
             rec.Status = r.TotalWhy.StartsWith("the two ocr", StringComparison.Ordinal) ? "قراءتا الصورة مختلفتان: بلا QR"
                 : !r.TotalCertain ? "لم يتأكد البرنامج من المجموع: بلا QR" : "لم يتأكد البرنامج من رقم الفاتورة: بلا QR";
             SetProblem(read.Kind == ReceiptKind.Image ? Problems.ImageUnreadable : Problems.ParseFailed);
+            rec.Unsure = true;
             if (++lane.Unsure >= AskAfter) await AskOwnerAsync(read, r, printer).ConfigureAwait(false);
             await ReportAsync("warn", "parse_failed", PaperSummary(read, r), SampleOf(read.Page)).ConfigureAwait(false);
         }

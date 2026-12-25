@@ -152,8 +152,10 @@ static class Screenshots
         Shot("3-code", AutoSetup.Step.NeedCode, null, "انتهت صلاحية رمز هذا الملف. نزّل ملف التثبيت من جديد من لوحة التحكم، أو اكتب هنا رمزاً جديداً.");
         Shot("4-waiting", AutoSetup.Step.Papers);
         Shot("5-pos-past-windows", AutoSetup.Step.Papers, Of(x => { x.NoPaper = true; x.NetworkPrinting.Add("FoodPos"); }));
+        auto.Steps.Paper(new ReceiptRecord { At = Amman.Now, Kind = ReceiptKind.Text, Unsure = true });
+        Shot("5b-unreadable", AutoSetup.Step.Papers, Of(x => x.Unread = 3));
         auto.Steps.Paper(Sale("10432", 6.670m));
-        Shot("6-first", AutoSetup.Step.Papers, new Finding(Doctor.PrinterPaused, FindingState.Fixed, "أعدنا تشغيل الطابعة «XP-80C» بعد أن كانت موقوفة"));
+        Shot("6-first", AutoSetup.Step.Papers, new Finding(Doctor.PrinterError, FindingState.Fixed, "أعدنا تشغيل الطابعة «XP-80C» بعد أن كانت موقوفة"));
         auto.Steps.Paper(Sale("10433", 1250m));
         Shot("7-ask", AutoSetup.Step.AskQr);
         auto.Steps.Answer(true);

@@ -217,7 +217,7 @@ jobs:
           # A runner is healthy, but it has no real printer.
           $r = Examine @()
           if ($r.timedOut.Count) { throw "no answer from: $($r.timedOut)" }
-          if (@($r.problems | Where-Object { $_ -notin 'only_virtual_printers', 'no_printer' }).Count) { throw "a healthy Windows has problems: $($r.problems)" }
+          if (@($r.problems | Where-Object { $_ -ne 'no_printer' }).Count) { throw "a healthy Windows has problems: $($r.problems)" }
           # A till: a printer of its own, set to print directly, paused, and then the spooler switched off.
           Add-PrinterDriver -Name "Generic / Text Only"
           Add-PrinterPort -Name "TILLPORT" -PrinterHostAddress "127.0.0.1" -PortNumber 9
@@ -227,7 +227,7 @@ jobs:
           if (-not (Has $r 'printer_direct' 'problem')) { throw "direct printing not seen" }
           Stop-Service Spooler -Force; Set-Service Spooler -StartupType Disabled
           $r = Examine @('--repair')
-          foreach ($id in 'spooler_off', 'printer_direct', 'printer_paused') { if (-not (Has $r $id 'fixed')) { throw "$id was not repaired" } }
+          foreach ($id in 'spooler_off', 'printer_direct', 'printer_error') { if (-not (Has $r $id 'fixed')) { throw "$id was not repaired" } }
           if ($r.problems.Count) { throw "still wrong: $($r.problems)" }
           $w = Get-WmiObject Win32_Printer -Filter "Name='Till'"
           if ($w.Direct -or $w.PrinterState -eq 1) { throw "Windows says direct $($w.Direct), state $($w.PrinterState)" }
@@ -237,15 +237,15 @@ jobs:
           $c = New-Object Net.Sockets.TcpClient $ip, 9100
           $r = Examine @('--no-paper')
           $c.Close(); $l.Stop()
-          if ($r.problems[0] -ne 'pos_prints_to_network') { throw "the POS was not caught: $($r.problems)" }
+          if ($r.problems[0] -ne 'pos_bypasses_windows') { throw "the POS was not caught: $($r.problems)" }
           # An old Desk's leftovers, on a PC that listens.
           $r = Examine @('--no-paper')
-          if ($r.problems[0] -ne 'no_paper') { throw "expected no_paper: $($r.problems)" }
+          if ($r.problems.Count -or -not (Has $r 'no_paper' 'problem')) { throw "expected no_paper on the till only: $($r.problems)" }
           Add-PrinterPort -Name "DAYMAN_9100" -PrinterHostAddress "127.0.0.1" -PortNumber 9100
           Add-Printer -Name "Dayman Raw (Till)" -DriverName "Generic / Text Only" -PortName "TILLPORT"
           Set-Printer -Name "Till" -PortName "DAYMAN_9100"
           $r = Examine @('--listen', '--repair')
-          if (-not (Has $r 'old_desk' 'fixed')) { throw "old desk not cleaned" }
+          if (-not (Has $r 'two_desks' 'fixed')) { throw "old desk not cleaned" }
           if ((Get-Printer -Name "Till").PortName -ne 'TILLPORT' -or (Get-Printer -Name "Dayman Raw*") -or (Get-PrinterPort -Name "DAYMAN_*")) { throw "old desk left something" }
           Remove-Printer -Name "Till"; Remove-PrinterPort -Name "TILLPORT"
 

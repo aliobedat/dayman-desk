@@ -35,10 +35,12 @@ public static class DoctorTests
     /// <summary>The first problem of a healthy PC with one thing changed.</summary>
     static Finding? First(Action<PcFacts> change) => Doctor.First(Doctor.Examine(Healthy(change)));
 
-    static void Expect(string id, Action<PcFacts> change, string? says = null)
+    /// <param name="cause">Part of the English detail: several causes share one id of the server.</param>
+    static void Expect(string id, Action<PcFacts> change, string? says = null, string? cause = null)
     {
         var f = First(change);
         Assert.Equal(id, f?.Id, id);
+        if (cause != null) Assert.True(f!.Detail.Contains(cause), $"{id} because of «{cause}»: {f.Detail}");
         Assert.True(f!.Next.Length > 0 && f.Title.Length > 0, id + " says what to do");
         Assert.True(Regex.IsMatch(f.Id, "^[a-z_]{1,40}$"), id + " is a wire id");
         Assert.True(!Regex.IsMatch(f.Title + f.Next, "[٠-٩—]"), id + " Latin digits, no dash");
@@ -67,25 +69,25 @@ public static class DoctorTests
         Expect(Doctor.NetMissing, f => f.NetRelease = 461814);
         Expect(Doctor.NoAdmin, f => f.Admin = false);
         Expect(Doctor.DiskFull, f => f.FreeMb = 120);
-        Expect(Doctor.AntivirusBlock, f => { f.ExeFound = false; f.Antivirus.Add("Avast Antivirus"); }, "Avast Antivirus");
-        Expect(Doctor.AntivirusBlock, f => f.Blocked = "copy denied", "Windows Defender");
-        Expect(Doctor.AntivirusBlock, f => { f.Blocked = "copy denied"; f.Antivirus.Clear(); }, "برنامج الحماية");
+        Expect(Doctor.Antivirus, f => { f.ExeFound = false; f.Antivirus.Add("Avast Antivirus"); }, "Avast Antivirus");
+        Expect(Doctor.Antivirus, f => f.Blocked = "copy denied", "Windows Defender");
+        Expect(Doctor.Antivirus, f => { f.Blocked = "copy denied"; f.Antivirus.Clear(); }, "برنامج الحماية");
         Assert.Equal(null, First(f => { f.Installed = false; f.ExeFound = false; }), "not installed yet");
     }
 
     public static void TestInternetToldApart()
     {
-        Expect(Doctor.NoNetwork, f => { Offline(f); f.NetworkUp = false; f.Internet = false; });
+        Expect(Doctor.NoInternet, f => { Offline(f); f.NetworkUp = false; f.Internet = false; }, cause: "no network");
         Expect(Doctor.LoginPage, f => { Offline(f); f.LoginPage = true; f.Internet = null; });
-        Expect(Doctor.NoInternet, f => { Offline(f); f.Internet = false; f.DnsOk = false; f.RawInternet = false; });
+        Expect(Doctor.NoInternet, f => { Offline(f); f.Internet = false; f.DnsOk = false; f.RawInternet = false; }, cause: "no answer");
         Expect(Doctor.DnsBroken, f => { Offline(f); f.Internet = false; f.DnsOk = false; f.RawInternet = true; });
         Expect(Doctor.DnsBroken, f => { Offline(f); f.DnsOk = false; });
         Expect(Doctor.ProxyNeeded, f => { Offline(f); f.Internet = false; f.Proxy = "10.0.0.1:8080"; });
-        Expect(Doctor.RootsMissing, f => { Offline(f); f.Tls = "root"; f.MissingRoots.Add("ISRG Root X1"); });
-        Expect(Doctor.TlsIntercepted, f => { Offline(f); f.Tls = "other"; f.TlsIssuer = "Kaspersky Anti-Virus Personal Root"; f.MissingRoots.Add("ISRG Root X2"); }, "Kaspersky");
-        Expect(Doctor.TlsIntercepted, f => { Offline(f); f.Tls = "root"; });
-        Expect(Doctor.ServerDown, f => { Offline(f); f.ServerStatus = 502; });
-        Expect(Doctor.ServerBlocked, f => { Offline(f); f.Tls = "failed"; });
+        Expect(Doctor.Tls, f => { Offline(f); f.Tls = "root"; f.MissingRoots.Add("ISRG Root X1"); }, cause: "missing: ISRG Root X1");
+        Expect(Doctor.Tls, f => { Offline(f); f.Tls = "other"; f.TlsIssuer = "Kaspersky Anti-Virus Personal Root"; f.MissingRoots.Add("ISRG Root X2"); }, "Kaspersky");
+        Expect(Doctor.Tls, f => { Offline(f); f.Tls = "root"; }, cause: "certificate from");
+        Expect(Doctor.ServerDown, f => { Offline(f); f.ServerStatus = 502; }, cause: "answered 502");
+        Expect(Doctor.ServerDown, f => { Offline(f); f.Tls = "failed"; }, cause: "not reached");
         Assert.True(!Doctor.Examine(Healthy(f => { Offline(f); f.Proxy = "10.0.0.1:8080"; f.Internet = false; })).Any(x => x.Detail.Contains("10.0.0.1")), "no address in the detail");
     }
 
@@ -101,37 +103,38 @@ public static class DoctorTests
     {
         Expect(Doctor.SpoolerOff, f => { f.Spooler = "stopped"; f.Printers = new(); });
         Expect(Doctor.SpoolerOff, f => f.Spooler = "disabled");
-        Expect(Doctor.SpoolerMissing, f => f.Spooler = "missing");
+        Expect(Doctor.SpoolerOff, f => f.Spooler = "missing", cause: "no spooler service");
         Expect(Doctor.PrinterDirect, f => f.Printers![0].Direct = true, "XP-80C");
-        Expect(Doctor.PrinterPaused, f => f.Printers![0].Paused = true, "XP-80C");
+        Expect(Doctor.PrinterError, f => f.Printers![0].Paused = true, "XP-80C", "paused");
         Expect(Doctor.NoPrinter, f => f.Printers = new());
-        Expect(Doctor.OnlyVirtual, f => f.Printers = new() { Pdf(), new PrinterFact { Name = "AnyDesk Printer", Driver = "AnyDesk v4 Printer Driver", Port = "AD_Port" } });
-        Expect(Doctor.OtherPc, f => f.Printers = new() { Pdf(), new PrinterFact { Name = @"\\KASHIER2\XP-80C", OtherPc = "KASHIER2", Default = true } }, "KASHIER2");
-        Expect(Doctor.OtherPc, f => { f.NoPaper = true; f.Printers = new() { Till(p => p.Default = false), new PrinterFact { Name = @"\\KASHIER2\XP-80C", OtherPc = "KASHIER2", Default = true } }; }, "KASHIER2");
-        Expect(Doctor.PaperOut, f => { f.Printers![0].PaperOut = true; f.Printers[0].Offline = true; f.Printers[0].Waiting = 3; });
+        Expect(Doctor.NoPrinter, f => f.Printers = new() { Pdf(), new PrinterFact { Name = "AnyDesk Printer", Driver = "AnyDesk v4 Printer Driver", Port = "AD_Port" } }, "PDF", "virtual");
+        Expect(Doctor.PrinterShared, f => f.Printers = new() { Pdf(), new PrinterFact { Name = @"\\KASHIER2\XP-80C", OtherPc = "KASHIER2", Default = true } }, "KASHIER2");
+        Expect(Doctor.PrinterShared, f => { f.NoPaper = true; f.Printers = new() { Till(p => p.Default = false), new PrinterFact { Name = @"\\KASHIER2\XP-80C", OtherPc = "KASHIER2", Default = true } }; }, "KASHIER2");
+        Expect(Doctor.PrinterError, f => { f.Printers![0].PaperOut = true; f.Printers[0].Offline = true; f.Printers[0].Waiting = 3; }, cause: "paper out");
         Expect(Doctor.PrinterOffline, f => { f.Printers![0].Offline = true; f.Printers[0].Waiting = 3; f.Printers[0].OldestMinutes = 9; });
-        Expect(Doctor.PrinterError, f => f.Printers![0].Error = true);
-        Expect(Doctor.JobsStuck, f => { f.Printers![0].Waiting = 3; f.Printers[0].OldestMinutes = 9; });
+        Expect(Doctor.PrinterError, f => f.Printers![0].Error = true, cause: "error state");
+        Expect(Doctor.QueueStuck, f => { f.Printers![0].Waiting = 3; f.Printers[0].OldestMinutes = 9; });
         Assert.Equal(null, First(f => { f.Printers![0].Waiting = 1; f.Printers[0].OldestMinutes = 0.1; }), "a job that is printing now");
-        Expect(Doctor.SlipFailed, f => f.SlipFailed = true);
+        Expect(Doctor.QrNotPrinted, f => f.SlipFailed = true);
     }
 
     public static void TestOldDesk()
     {
         // Its raw queue knows the printer's own port: repaired. Without it nobody does: explained.
-        Expect(Doctor.OldDesk, f => { f.Printers![0].Port = "DAYMAN_9100"; f.Printers.Add(new PrinterFact { Name = "Dayman Raw (XP-80C) - لا تختر هذه الطابعة", Port = "USB001" }); });
-        Expect(Doctor.OldDesk, f => f.Printers!.Add(new PrinterFact { Name = "Dayman Raw (XP-80C)", Port = "USB001" }));
-        Expect(Doctor.OldDeskPort, f => f.Printers![0].Port = "DAYMAN_9100", "XP-80C");
+        Expect(Doctor.TwoDesks, f => { f.Printers![0].Port = "DAYMAN_9100"; f.Printers.Add(new PrinterFact { Name = "Dayman Raw (XP-80C) - لا تختر هذه الطابعة", Port = "USB001" }); }, cause: "2 old queues");
+        Expect(Doctor.TwoDesks, f => f.Printers!.Add(new PrinterFact { Name = "Dayman Raw (XP-80C)", Port = "USB001" }), cause: "1 old queues");
+        Expect(Doctor.TwoDesks, f => f.Printers![0].Port = "DAYMAN_9100", "XP-80C", "original unknown");
         Assert.Equal(null, First(f => { f.Listening = false; f.Printers![0].Port = "DAYMAN_9100"; }), "a shop on ports works like this");
     }
 
     public static void TestPosPrintsPastWindows()
     {
-        Expect(Doctor.PosNetwork, f => { f.NoPaper = true; f.NetworkPrinting.Add("FoodPos"); }, "XP-80C");
-        Expect(Doctor.PosNetwork, f => { f.NoPaper = true; f.NetworkPrinting.Add("FoodPos"); f.Printers = new(); }, "FoodPos"); // no printer in Windows is the symptom
-        Expect(Doctor.PosOpos, f => { f.NoPaper = true; f.Opos.Add("POSPrinter"); f.Serial.Add("COM3|RetailPos"); }, "RetailPos");
-        Expect(Doctor.PosSerial, f => { f.NoPaper = true; f.Serial.Add("COM3|OldPos"); }, "COM3");
+        Expect(Doctor.PosBypasses, f => { f.NoPaper = true; f.NetworkPrinting.Add("FoodPos"); }, "XP-80C", "network printing by");
+        Expect(Doctor.PosBypasses, f => { f.NoPaper = true; f.NetworkPrinting.Add("FoodPos"); f.Printers = new(); }, "FoodPos"); // no printer in Windows is the symptom
+        Expect(Doctor.PosBypasses, f => { f.NoPaper = true; f.Opos.Add("POSPrinter"); f.Serial.Add("COM3|RetailPos"); }, "RetailPos", "opos");
+        Expect(Doctor.PosBypasses, f => { f.NoPaper = true; f.Serial.Add("COM3|OldPos"); }, "COM3", "serial");
         Expect(Doctor.NoPaper, f => f.NoPaper = true, "XP-80C");
+        Assert.Equal(0, Doctor.Ids(Doctor.Examine(Healthy(f => f.NoPaper = true))).Count, "waiting for a receipt is no fault of the PC: the server hears only the stage");
         Assert.Equal(null, First(f => { f.Opos.Add("POSPrinter"); f.Serial.Add("COM3|Scale"); f.NetworkPrinting.Add("x"); }), "receipts come: a scale on COM3 is no problem");
     }
 
@@ -139,8 +142,10 @@ public static class DoctorTests
     {
         Expect(Doctor.OcrBroken, f => { f.PrintsPictures = true; f.OcrFailure = "dll"; });
         Assert.Equal(null, First(f => f.OcrFailure = "dll"), "a shop that prints text needs no OCR");
+        Expect(Doctor.Unreadable, f => f.Unread = 3);
+        Assert.Equal(null, First(f => f.Unread = 2), "two may be an accident");
         Expect(Doctor.TasksMissing, f => f.BadTasks.Add("Tray"));
-        Expect(Doctor.ForgetsAll, f => f.Freezers.Add("Deep Freeze"), "Deep Freeze");
+        Expect(Doctor.ResetOnRestart, f => f.Freezers.Add("Deep Freeze"), "Deep Freeze");
         Assert.Equal(null, First(f => { f.Freezers.Add("Deep Freeze"); f.SurvivedRestart = true; }), "our files are kept");
     }
 
@@ -152,7 +157,7 @@ public static class DoctorTests
             f.ExeFound = false; Offline(f); f.PcNow = new DateTimeOffset(2010, 1, 1, 0, 0, 0, TimeSpan.Zero); f.Tls = "time";
             f.Spooler = "stopped"; f.Printers = new(); f.NoPaper = true; f.BadTasks.Add("Tray");
         }));
-        Assert.Equal("antivirus_block,clock_wrong,spooler_off,tasks_missing", string.Join(",", Doctor.Ids(all)), "one cause per area, in order");
+        Assert.Equal("antivirus,clock_wrong,spooler_off,tasks_missing", string.Join(",", Doctor.Ids(all)), "one cause per area, in order");
         Assert.Equal(Doctor.WindowsOld, First(f => { f.Windows = new Version(6, 0); Offline(f); f.Printers = new(); })?.Id, "windows first");
         // A stopped queue hides the printers, never the other way round.
         Assert.True(!Doctor.Ids(Doctor.Examine(Healthy(f => { f.Spooler = "stopped"; f.Printers = new(); f.NoPaper = true; }))).Contains(Doctor.NoPrinter), "no symptom");
@@ -171,7 +176,7 @@ public static class DoctorTests
             switch (id)
             {
                 case Doctor.SpoolerOff: facts.Spooler = "running"; facts.Printers = new() { Till(p => p.Paused = true) }; break;
-                case Doctor.PrinterPaused: facts.Printers![0].Paused = false; break;
+                case Doctor.PrinterError: facts.Printers![0].Paused = false; break;
                 case Doctor.TasksMissing: facts.BadTasks.Clear(); break;
                 case Doctor.ClockWrong: facts.PcNow = Now; facts.ServerNow = Now; facts.ServerOk = true; break;
             }
@@ -186,7 +191,7 @@ public static class DoctorTests
         var found = Doctor.Run(pc);
         Assert.Equal(null, Doctor.First(found), "all repaired");
         var done = found.Where(x => x.State == FindingState.Fixed).ToList();
-        Assert.Equal("clock_wrong,printer_paused,spooler_off,tasks_missing", string.Join(",", done.Select(x => x.Id).OrderBy(x => x, StringComparer.Ordinal)), "what it repaired");
+        Assert.Equal("clock_wrong,printer_error,spooler_off,tasks_missing", string.Join(",", done.Select(x => x.Id).OrderBy(x => x, StringComparer.Ordinal)), "what it repaired");
         Assert.True(done.All(x => x.Title.Length > 0 && x.Next.Length == 0), "says what was done, asks nothing");
 
         // A repair that does not help is tried once, then explained.
@@ -204,7 +209,7 @@ public static class DoctorTests
     {
         var found = Doctor.Examine(Healthy(f => { f.NoPaper = true; f.NetworkPrinting.Add("FoodPos"); }));
         var text = Doctor.Report(found, "3.0.0", "Windows 10.0.19045 x64", "محل تجريبي", SetupSteps.Listening, Now);
-        Assert.True(text.Contains("pos_prints_to_network") && text.Contains("3.0.0") && text.Contains("listening") && text.Contains("ok: windows"), text);
+        Assert.True(text.Contains("pos_bypasses_windows: network printing by: FoodPos") && text.Contains("3.0.0") && text.Contains("listening") && text.Contains("ok: windows"), text);
         Assert.True(text.Length < 1500, "short");
     }
 
@@ -245,6 +250,12 @@ public static class DoctorTests
         Assert.True(t.AskQr, "ask");
         t.Answer(true);
         Assert.True(t.Finished && !t.AskQr, "done");
+        // The owner closed the window and works: five slips without a «no» are a yes.
+        var quiet = new SetupSteps();
+        for (int i = 1; i <= 4; i++) quiet.Paper(Sale("" + i, i, qr: true));
+        Assert.True(quiet.AskQr && !quiet.Finished, "four: still asked");
+        quiet.Paper(Sale("5", 5m, qr: true));
+        Assert.True(quiet.Finished && !quiet.AskQr, "the fifth settles it");
     }
 
     public static async Task TestStageAndDoctorOnTheHeartbeat()
@@ -259,20 +270,34 @@ public static class DoctorTests
         Assert.True(!h.Calls[0].body.Contains("setupStage") && !h.Calls[0].body.Contains("doctor"), "a 2.x shop sends neither: " + h.Calls[0].body);
         Assert.True(SetupSteps.Advance(cfg, SetupSteps.FirstSale), "forward");
         Assert.True(!SetupSteps.Advance(cfg, SetupSteps.Listening), "never back");
-        cfg.Update(c => c.Doctor = new List<string> { Doctor.NoPaper });
+        cfg.Update(c => c.Doctor = new List<string> { Doctor.PrinterOffline });
         h.Calls.Clear();
         await agent.HeartbeatAsync();
-        Assert.True(h.Calls[0].body.Contains("\"setupStage\":\"first_sale\"") && h.Calls[0].body.Contains("\"doctor\":[\"no_paper\"]"), h.Calls[0].body);
+        Assert.True(h.Calls[0].body.Contains("\"setupStage\":\"first_sale\"") && h.Calls[0].body.Contains("\"doctor\":[\"printer_offline\"]"), h.Calls[0].body);
         cfg.Update(c => c.Doctor = new List<string>());
         h.Calls.Clear();
         await agent.HeartbeatAsync();
         Assert.True(h.Calls[0].body.Contains("\"doctor\":[]"), "well again clears it");
     }
 
+    /// <summary>The ids of the contract (docs/desk-api.md v1.6): one the server has no text for tells the owner nothing.</summary>
+    public static void TestIdsAreTheContracts()
+    {
+        var known = ("windows_old windows_s_mode no_admin disk_full antivirus no_internet dns captive_portal proxy tls server_down clock_wrong no_printer " +
+            "printer_offline printer_error printer_shared printer_direct spooler_off queue_stuck pos_bypasses_windows reset_on_restart ocr_broken two_desks " +
+            "qr_not_printed unreadable_receipts").Split(' ');
+        var ours = typeof(Doctor).GetFields().Where(f => f.IsLiteral && f.FieldType == typeof(string)).Select(f => (string)f.GetRawConstantValue()!).ToList();
+        Assert.Equal("net_missing,no_paper,tasks_missing", string.Join(",", ours.Except(known).OrderBy(x => x, StringComparer.Ordinal)), "only these are not in the contract");
+        Assert.Equal("", string.Join(",", known.Except(ours)), "every id of the contract is used");
+        Assert.Equal(known.Length + 3, ours.Count, "no id twice");
+    }
+
     public static void TestInstallCodeLength()
     {
         Assert.Equal(null, DeskAgent.PairCodeProblem("abcdef"), "6");
         Assert.Equal(null, DeskAgent.PairCodeProblem("ABCDEFGHJK"), "10");
+        Assert.Equal(null, DeskAgent.PairCodeProblem(" ab2cd-ef3gh "), "as the dashboard shows it");
+        Assert.Equal("AB2CDEF3GH", DeskAgent.CleanPairCode(" ab2cd-ef3 gh "), "sent clean");
         Assert.True(DeskAgent.PairCodeProblem("ABCDEFG") != null && DeskAgent.PairCodeProblem("ABCDE0") != null, "7, or a letter the server never uses");
     }
 }
