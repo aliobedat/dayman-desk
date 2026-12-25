@@ -250,12 +250,21 @@ static class Program
     {
         for (int i = 0; i < Learning; i++) { Print(printer); Thread.Sleep(4000); }
         Settle(paper);
+        if (!_raw) Thread.Sleep(6000); // Windows' print log may be late, and how many slips came is not known
         Say($"   {printer}, its first papers: {string.Join(" ", Order(printer, paper))}");
         paper.Tear();
     }
 
     /// <summary>What came out of a printer since the last question: read from its paper, or (drawn) from Windows' print log.</summary>
     static List<string> Order(string printer, FakePrinter paper) => _raw ? paper.Order() : Documents(printer).Select(Token).OfType<string>().ToList();
+
+    /// <summary>Windows writes its print log a moment after the paper: asks again until so many lines came, 15 s at most. A line that never comes stays missing.</summary>
+    static List<string> Logged(int count, Func<List<string>> more)
+    {
+        var all = more();
+        for (var w = Stopwatch.StartNew(); all.Count < count && w.Elapsed.TotalSeconds < 15; all.AddRange(more())) Thread.Sleep(1000);
+        return all;
+    }
 
     static string? Token(string document) => document.StartsWith("POS ") ? "R" + document[4..] : document == "Dayman QR" ? "Q" : document == "kitchen" ? "K" : null;
 
@@ -307,7 +316,8 @@ static class Program
         Say($"   read from the first papers: {sent.Take(free).Count(Got)} of {free}");
         Settle(t.Paper);
         // The classic driver writes each page's name on it (PostScript); of the others Windows' print log tells.
-        var order = t.V3 ? t.Paper.Order().Where(o => o[0] == 'T').Select(o => o[2..]).ToList() : Documents(t.Name).Where(d => Token(d) != null).ToList();
+        var order = t.V3 ? t.Paper.Order().Where(o => o[0] == 'T').Select(o => o[2..]).ToList()
+            : Logged(sent.Count + sent.Count(Got), () => Documents(t.Name).Where(d => Token(d) != null).ToList());
         Say($"   printed: {string.Join(", ", order)} ({t.Paper.Bytes.Length} B on paper)");
         bool right = order.Count(o => o == "Dayman QR") == sent.Count(Got);
         foreach (var no in sent)
@@ -434,7 +444,7 @@ static class Program
             Check(what + " (registered)", missing.Count == 0, "missing " + string.Join(" ", missing));
             want = string.Join(" ", want.Split(' ').Select(x => x[0] == 'Q' ? "Q" : x));
         }
-        var order = Order(printer, paper);
+        var order = _raw ? Order(printer, paper) : Logged(want.Split(' ').Length, () => Order(printer, paper));
         string got = string.Join(" ", order);
         bool ok = got == want;
         if (!ok && mayMiss)
