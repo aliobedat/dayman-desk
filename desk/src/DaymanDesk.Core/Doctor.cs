@@ -272,7 +272,7 @@ public static class Doctor
             return P(NoInternet, "الإنترنت مقطوع عن هذا الجهاز", "أطفئ الراوتر نصف دقيقة ثم شغّله، وتأكد أن الإنترنت يعمل على جهاز آخر.", "connection test: no answer");
         }
         if (f.DnsOk == false) return Dns("server name not resolved, internet works");
-        if (f.MissingRoots.Count > 0 && (f.Tls is "root" or "failed"))
+        if (f.MissingRoots.Count > 0 && f.Tls == "root") // our own certificate was shown, and Windows does not know who signed it
             return P(Tls, "تنقص هذا الجهاز شهادات الاتصال الآمن", "شغّل ملف التثبيت DaymanDeskSetup مرة أخرى، فيضيفها وحده.",
                 "missing: " + string.Join(", ", f.MissingRoots), "أضفنا شهادات الاتصال الآمن الناقصة");
         if (f.Tls is "other" or "root")

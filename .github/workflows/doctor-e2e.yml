@@ -1,0 +1,39 @@
+name: doctor-e2e
+
+# Desk 3: a real Windows broken in one way after another; the doctor must name each cause in time (desk/tests/SpoolE2E/
+# DoctorRun.cs). Apart from desk.yml: it changes the clock, DNS and the hosts file of the runner.
+on:
+  push:
+    branches: ['desk3-setup', 'desk3']
+    paths: ['desk/src/DaymanDesk.App/Doctor*', 'desk/src/DaymanDesk.App/PosWatch.cs', 'desk/src/DaymanDesk.Core/Doctor.cs', 'desk/tests/SpoolE2E/DoctorRun.cs', '.github/workflows/doctor-e2e.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  doctor:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build
+        shell: pwsh
+        run: |
+          dotnet build desk/src/DaymanDesk.App -c Release
+          if ($LASTEXITCODE) { exit 1 }
+          dotnet build desk/tests/SpoolE2E -c Release -o desk/e2e
+          if ($LASTEXITCODE) { exit 1 }
+      - name: A broken PC
+        shell: pwsh
+        run: |
+          Set-Service Spooler -StartupType Automatic; Start-Service Spooler
+          & desk/e2e/SpoolE2E.exe doctor desk/src/DaymanDesk.App/bin/Release/net48/DaymanDesk.exe
+          exit $LASTEXITCODE

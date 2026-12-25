@@ -29,6 +29,7 @@ static partial class Program
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         if (Environment.GetEnvironmentVariable("CI") != "true") { Console.WriteLine("CI only"); return 2; }
         if (args[0] == "setup") return SetupRun(Path.GetFullPath(args[1]));
+        if (args[0] == "doctor") return DoctorRun(Path.GetFullPath(args[1]));
         _exe = Path.GetFullPath(args[0]);
         _real = args.Contains("real");
         _server = new FakeServer(8199);

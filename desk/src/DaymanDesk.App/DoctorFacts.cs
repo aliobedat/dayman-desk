@@ -285,7 +285,8 @@ sealed class DoctorPc : IDoctorPc
         {
             foreach (var l in limits.Where(l => l.Was != null)) k!.SetValue(l.Name, -1, Microsoft.Win32.RegistryValueKind.DWord); // 0xFFFFFFFF: any
             Tool("w32tm.exe", "/config /update", 4000);
-            return Tool("w32tm.exe", "/resync /force", 10_000).Code == 0;
+            // Just started, the service may not have found its time servers yet: a second try finds them.
+            return Tool("w32tm.exe", "/resync /force", 6000).Code == 0 || Tool("w32tm.exe", "/resync /rediscover", 8000).Code == 0;
         }
         finally
         {
