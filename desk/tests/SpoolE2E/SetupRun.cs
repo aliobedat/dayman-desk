@@ -144,7 +144,7 @@ static partial class Program
         Press("نعم، خرجت");
         var slip = Stopwatch.StartNew();
         Raw(Till, "POS", Lines(Odd(5003, "15.500")));
-        if (_paper && Until(20, () => paper.Order().Contains("Q5003"))) Say($"   from sending a receipt to its slip on paper: {slip.Elapsed.TotalSeconds:0.0} s");
+        if (Until(20, () => paper.Order().Contains("Q5003"))) Say($"   from sending a receipt to its slip on paper: {slip.Elapsed.TotalSeconds:0.0} s");
         Settle(paper);
         Expect("the next receipt by itself", Till, paper, "R5003 Q5003");
         Check("with its own numbers", _server.Of("/receipt").Any(r => r.GetProperty("invoiceNo").GetString() == "5003" && r.GetProperty("amount").GetString() == "15.500"));

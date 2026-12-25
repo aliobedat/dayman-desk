@@ -5,7 +5,7 @@ name: doctor-e2e
 on:
   push:
     branches: ['desk3-setup', 'desk3']
-    paths: ['desk/src/DaymanDesk.App/Doctor*', 'desk/src/DaymanDesk.App/PosWatch.cs', 'desk/src/DaymanDesk.Core/Doctor.cs', 'desk/tests/SpoolE2E/DoctorRun.cs', '.github/workflows/doctor-e2e.yml']
+    paths: ['desk/src/DaymanDesk.App/Doctor*', 'desk/src/DaymanDesk.App/PosWatch.cs', 'desk/src/DaymanDesk.Core/Doctor.cs', 'desk/tests/SpoolE2E/DoctorRun.cs', 'desk/tests/SpoolE2E/Program.cs', '.github/workflows/doctor-e2e.yml']
   workflow_dispatch:
 
 permissions:
