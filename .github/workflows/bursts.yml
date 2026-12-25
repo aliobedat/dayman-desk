@@ -29,7 +29,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-11-arm, windows-2025, windows-2022]
-    timeout-minutes: 55
+        part: [bursts, stress]
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -52,7 +53,7 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           dotnet build desk/tests/SpoolE2E -c Release -o desk/e2e
           if ($LASTEXITCODE) { exit 1 }
-      - name: Bursts
+      - name: Print
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
@@ -61,14 +62,5 @@ jobs:
           Set-Service Spooler -StartupType Automatic; Restart-Service Spooler
           Add-Content "$env:windir\System32\drivers\etc\hosts" "`n127.0.0.1 daymanjo.com"
           [Environment]::SetEnvironmentVariable('CI', 'true', 'Machine')
-          & desk/e2e/SpoolE2E.exe bursts desk/src/DaymanDesk.App/bin/Release/net48/DaymanDesk.exe 24
-          exit $LASTEXITCODE
-
-      - name: Coverage under pressure
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Continue'
-          Remove-Item "$env:ProgramData\DaymanDesk" -Recurse -Force -ErrorAction SilentlyContinue
-          & desk/e2e/SpoolE2E.exe stress desk/src/DaymanDesk.App/bin/Release/net48/DaymanDesk.exe
+          & desk/e2e/SpoolE2E.exe ${{ matrix.part }} desk/src/DaymanDesk.App/bin/Release/net48/DaymanDesk.exe 24
           exit $LASTEXITCODE
