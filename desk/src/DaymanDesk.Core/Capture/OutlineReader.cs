@@ -57,6 +57,8 @@ public static partial class OutlineReader
     {
         public Kind Kind = null!;
         public GlyphOutline G = null!, Source = null!;
+        /// <summary>How much wider the browser made it, to look bold (Thin).</summary>
+        public double Thick;
         public OutlineLetter? Letter;
         OutlineShape? _own;
         /// <summary>Its own points, not those of the first shape of its kind, which were rounded another way.</summary>
@@ -103,7 +105,8 @@ public static partial class OutlineReader
         // From here on everything is counted in dots of the printer: that is what the points were rounded to.
         double dot = Dot(items, usual);
         usual /= dot;
-        foreach (var i in items) i.G = Scaled(i.Source, 1 / dot);
+        Thin(items);
+        foreach (var i in items) i.G = Scaled(i.G, 1 / dot);
         var kinds = Kinds(items);
 
         var faces = Faces(kinds, fonts, learned, usual);
@@ -120,7 +123,7 @@ public static partial class OutlineReader
         for (int i = 0; i < letters.Count; i++)
         {
             var l = letters[i];
-            l.X0 *= dot; l.X1 *= dot; l.Foot *= dot; l.Em *= dot; l.Shape = items[i].Source;
+            l.X0 *= dot; l.X1 *= dot; l.Foot *= dot; l.Em *= dot; l.Shape = items[i].Source; l.Bold |= items[i].Thick > 0;
         }
         return new OutlineReading
         {
@@ -153,6 +156,37 @@ public static partial class OutlineReader
             return step;
         }
         return Math.Max(Math.Max(Common(p => p.X), Common(p => p.Y)), usual / 100);
+    }
+
+    /// <summary>
+    /// A font without a bold face is made bold by the browser: it draws the line of the letter with a pen, and then the letter itself.
+    /// The path then holds two contours of the pen's line for each contour of the letter, and last the letter as it is in the font:
+    /// that is what is read. A point or an alef is only a larger box; it loses what its neighbour gained.
+    /// </summary>
+    static void Thin(List<Item> items)
+    {
+        foreach (var i in items)
+        {
+            int n = i.Source.Contours.Count, k = n / 3;
+            if (n < 3 || n % 3 != 0) continue;
+            var own = new GlyphOutline(i.Source.Contours.Skip(2 * k).ToList(), i.Source.EvenOdd);
+            double l = own.X - i.Source.X, r = i.Source.Width - own.Width - l, t = own.Y - i.Source.Y, b = i.Source.Height - own.Height - t, all = i.Source.Height + i.Source.Width;
+            double least = Math.Min(Math.Min(l, r), Math.Min(t, b)), most = Math.Max(Math.Max(l, r), Math.Max(t, b));
+            if (least < -1e-6 * all || most <= 0 || most > 0.06 * all) continue;
+            (i.G, i.Thick) = (own, (l + r + t + b) / 2);
+        }
+        if (!items.Any(i => i.Thick > 0)) return;
+        var tall = items.Where(i => !IsBox(i.Source)).ToList();
+        foreach (var i in items.Where(i => IsBox(i.Source)))
+        {
+            var g = i.Source;
+            var near = tall.Where(a => i.Mid > a.G.Y - 0.6 * a.G.Height && i.Mid < a.G.Y + 1.6 * a.G.Height).OrderBy(a => Gap(a.G, g)).FirstOrDefault();
+            double e = (near?.Thick ?? 0) / 2;
+            if (e <= 0 || Gap(near!.G, g) > 2 * near.G.Height || g.Width <= 2.5 * e || g.Height <= 2.5 * e) continue;
+            OutlinePoint P(double x, double y) => new(x, y);
+            i.G = new GlyphOutline(new[] { (IReadOnlyList<OutlinePoint>)new[] { P(g.X + e, g.Y + e), P(g.X + g.Width - e, g.Y + e), P(g.X + g.Width - e, g.Y + g.Height - e), P(g.X + e, g.Y + g.Height - e) } }, g.EvenOdd);
+            i.Thick = near.Thick;
+        }
     }
 
     static GlyphOutline Scaled(GlyphOutline g, double k) => Math.Abs(k - 1) < 1e-9 ? g : new GlyphOutline(g.Contours.Select(c =>
