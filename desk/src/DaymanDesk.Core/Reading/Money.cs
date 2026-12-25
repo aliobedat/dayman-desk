@@ -118,7 +118,8 @@ internal static class Money
             // No currency anywhere: the languages. Three decimals are printed in the Arab world and Tunisia, the others
             // part thousands. A page in English only may be from Amman or Jakarta: a guess, never sure.
             else if (m == '.' && ar) mark = m;
-            else if (other && !ar && !(Speaks("fr") && m == ',')) { }
+            // «2,690» in English is 2690. French prints it in Tunis (three decimals), Arabic in Baghdad and in Tunis.
+            else if (m == ',' && !ar && !Speaks("fr") || other && !ar && m != ',') { }
             else { h.Unsure = true; if (m != '٬') mark = m; }
             if (mark != '\0') Add(digits, 3, open[m]);
         }

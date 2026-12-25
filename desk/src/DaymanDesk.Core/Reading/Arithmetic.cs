@@ -186,8 +186,7 @@ internal sealed class Arithmetic
         }
         foreach (var b in bases.Values)
         {
-            // OCR: the same digits misread the same way twice prove nothing; only a sum of different ones does.
-            if (Target(b.V, Foot) && (_s.Exact || b.N > 1)) Add(ProofKind.Items, b.V, Luck(b.V, b.G, b.Tries), b.N + " items", b.Tries <= 1);
+            if (Target(b.V, Foot)) Add(ProofKind.Items, b.V, Luck(b.V, b.G, b.Tries), b.N + " items", b.Tries <= 1);
             if (b.Tries <= 24) Chain(b, mods, ProofKind.Items, b.N + " items", -1);
             if (b.Tries <= 1) _sums.Add(b.V);
         }
@@ -508,7 +507,7 @@ internal sealed class Arithmetic
         {
             foreach (var c in change)
                 if (c.Units > 0 && Is(p.Units - c.Units)) Add(ProofKind.Pay, p.Units - c.Units, Luck(p.Units - c.Units, _s.Step, tries), "paid less change", tries <= 1);
-            if (_s.Exact && Is(p.Units) && (change.Count == 0 || change.Any(c => c.Units == 0) || p.Role == Role.Card)) Add(ProofKind.Pay, p.Units, Math.Min(1.6, Luck(p.Units, _s.Step, tries)), "paid", tries <= 1);
+            if (Is(p.Units) && (change.Count == 0 || change.Any(c => c.Units == 0) || p.Role == Role.Card)) Add(ProofKind.Pay, p.Units, Math.Min(1.6, Luck(p.Units, _s.Step, tries)), "paid", tries <= 1);
             foreach (var q in paid)
             {
                 if (q == p || q.Units < p.Units) continue;

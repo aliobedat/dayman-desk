@@ -67,7 +67,7 @@ internal static class NumberReader
         if (memory.Numbers.FirstOrDefault(n => n.Taught) is { } taught)
         {
             var c = all.FirstOrDefault(x => x.Key == taught.Key);
-            if (c != null) return Found(c, s.Exact || Expected(c, memory) || c.Twice, "the place the shop showed");
+            if (c != null) return Found(c, (s.Exact || Expected(c, memory) || c.Twice) && !(c.Learned is { Changed: 0, Same: >= 1 }), "the place the shop showed");
         }
 
         // By its label.
@@ -91,7 +91,7 @@ internal static class NumberReader
 
         // A barcode or a tax code that is also printed.
         if (!all.Any(c => c.Order) && all.Where(c => c.Rank > -1 && c.Coded).OrderByDescending(c => c.Rank).FirstOrDefault() is { } coded) return Found(coded, true, "printed and in a code");
-        return Made(content, "no number printed", s, total, day, memory.Numbered >= 3);
+        return Made(content, "no number printed", s, total, day, memory.Numbered >= 3 || memory.Numbers.Any(n => n.Taught));
     }
 
     static NumberFound Found(NumberCandidate c, bool certain, string why) => new() { No = Cut(c.Text), Certain = certain, Why = why, Row = c.Token.PageRow };
@@ -104,9 +104,12 @@ internal static class NumberReader
         Certain = !missing && (s.Exact || total.Certain && day.HasTime),
     };
 
-    /// <summary>One more than the last number: what the next sale prints.</summary>
+    /// <summary>
+    /// One more than the last number: what the next sale prints. A till that was seen to skip numbers (its own steps, five at
+    /// most) may skip as many again.
+    /// </summary>
     static bool Expected(NumberCandidate c, ReaderMemory memory) =>
-        c.Learned != null ? NumberCandidate.Growth(c.Learned.Last, c.Text) == 1 : memory.Seen.LastOrDefault(p => !p.Made) is { } last && NumberCandidate.Growth(last.No, c.Text) == 1;
+        c.Learned != null ? NumberCandidate.Growth(c.Learned.Last, c.Text) is { } g && (g == 1 || g > 1 && c.Learned.Grew >= 4 && g <= Math.Min(5, c.Learned.Step)) : memory.Seen.LastOrDefault(p => !p.Made) is { } last && NumberCandidate.Growth(last.No, c.Text) == 1;
 
     // ---- The numbers of the page ----
 

@@ -100,11 +100,11 @@ internal static class TotalReader
             if (fits.Count == 1) { found.Value = fits[0]; found.Certain = true; found.Why = "one digit repaired: items and payment agree"; return found; }
         }
         // A place believed by itself (shown by the owner, or right on paper after paper): it stands unless the arithmetic
-        // of this paper says otherwise. OCR: a place tells nothing about a misread digit.
-        if (place is { } known && !found.Certain && s.Exact && Places.Trust(known.place) is var trust && trust > 0 && all.TryGetValue(known.amount.Units, out var there))
+        // of this paper says otherwise. OCR: the amount must also stand on another row, or in an equation.
+        if (place is { } known && !(found.Certain && best.Learned) && Places.Trust(known.place) is var trust && trust > 0 && all.TryGetValue(known.amount.Units, out var there))
         {
-            bool doubt = s.Habit.Unsure || there.Step || math.PaidOther(there.Value) || Nothing(s, there)
-                || order.Any(c => c != there && !c.Step && (c.Solid >= 2 || c.Solid >= 1 && c.Word >= 2.4)) || trust < 3 && math.Loose(there.Value) && there.Solid == 0;
+            bool doubt = s.Habit.Unsure || found.Certain || Nothing(s, there) || !s.Exact && there.Solid == 0;
+            if (trust < 3) doubt |= there.Step || math.PaidOther(there.Value) || order.Any(c => c != there && !c.Step && (c.Solid >= 2 || c.Solid >= 1 && c.Word >= 2.4)) || math.Loose(there.Value) && there.Solid == 0;
             found.Value = there.Value;
             found.Best = there;
             found.Row = known.amount.Token.PageRow;
@@ -131,9 +131,17 @@ internal static class TotalReader
         return a.Borrowed && w > 0 ? w * 0.5 : w;
     }
 
-    /// <summary>A discount as large as this total, and a total of zero under it.</summary>
-    static bool Nothing(Sheet s, Candidate c) =>
-        s.Amounts.Any(a => a.Units == 0 && a.Role is Role.Grand or Role.Total && !a.Borrowed && a.Row > c.At.Min(x => x.Row)) && s.Amounts.Any(a => a.Role == Role.Discount && a.Units == c.Value);
+    /// <summary>
+    /// A total of zero under this one: a discount took it all, nothing is payable. «BALANCE DUE 0.00» under what was paid is
+    /// only the end of a sale.
+    /// </summary>
+    static bool Nothing(Sheet s, Candidate c)
+    {
+        int row = c.At.Min(x => x.Row);
+        if (s.Amounts.Any(a => a.Role == Role.Discount && a.Units == c.Value) && s.Amounts.Any(a => a.Units == 0 && a.Row > row && a.Role is Role.Grand or Role.Total or Role.Net or Role.Paid or Role.Cash or Role.Card or Role.Balance)) return true;
+        return s.Amounts.Any(a => a.Units == 0 && a.Role is Role.Grand or Role.Total or Role.Net && !a.Borrowed && a.Row > row
+            && !s.Amounts.Any(p => p.Units > 0 && p.Role is Role.Paid or Role.Cash or Role.Card && p.Row > row && p.Row < a.Row));
+    }
 
     static bool Certain(Candidate best, List<Candidate> order, Arithmetic math, Sheet s)
     {

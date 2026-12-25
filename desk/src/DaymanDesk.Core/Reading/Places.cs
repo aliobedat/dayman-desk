@@ -74,7 +74,7 @@ internal static class Places
         Trim(memory);
     }
 
-    static LearnedPlace New(Sheet s, int row, long value) => new() { Nth = NthOf(s, row, value), Key = s.Rows[row].Static, Above = AboveOf(s, row), FromEnd = s.Rows.Count - 1 - row };
+    static LearnedPlace New(Sheet s, int row, long value) => new() { Nth = NthOf(s, row, value), Key = s.Rows[row].Static, Above = AboveOf(s, row), Below = BelowOf(s, row), FromEnd = s.Rows.Count - 1 - row };
 
     static void Trim(ReaderMemory memory)
     {
@@ -88,9 +88,10 @@ internal static class Places
         for (int r = 0; r < s.Rows.Count; r++) if (Pick(s, r, p.Taught, p.Nth) != null && Same(s, s.Rows[r].Static, p.Key)) rows.Add(r);
         if (rows.Count == 0) return null;
         int FromEnd(int r) => s.Rows.Count - 1 - r;
-        // A row of numbers only is told by the row above it, or by how far from the end it stands; a row of lost letters
-        // («???????: 5.600») by its shape, when no other row has it.
-        if (!words && !(rows.Count == 1 && p.Key.Count(c => c != ' ' && c != '9') >= 4)) rows = rows.Where(r => p.Above.Length > 0 && Same(s, AboveOf(s, r), p.Above) || FromEnd(r) == p.FromEnd).ToList();
+        // A row of numbers only is told by the rows around it; without words there too, by how far from the end it stands. A row
+        // of lost letters («???????: 5.600») by its shape, when no other row has it.
+        if (!words && !(rows.Count == 1 && p.Key.Count(c => c != ' ' && c != '9') >= 4))
+            rows = rows.Where(r => p.Above.Length > 0 ? Same(s, AboveOf(s, r), p.Above) : FromEnd(r) == p.FromEnd && Same(s, BelowOf(s, r), p.Below)).ToList();
         else if (rows.Count > 1 && rows.Any(r => Same(s, AboveOf(s, r), p.Above))) rows = rows.Where(r => Same(s, AboveOf(s, r), p.Above)).ToList();
         if (rows.Count == 0) return null;
         return Pick(s, rows.OrderBy(r => Math.Abs(FromEnd(r) - p.FromEnd)).First(), p.Taught, p.Nth);
@@ -121,6 +122,16 @@ internal static class Places
         for (int i = r - 1; i >= 0 && i >= r - 3; i--) if (s.Rows[i].Static.Count(char.IsLetter) >= 2) return s.Rows[i].Static;
         return "";
     }
+
+    static string BelowOf(Sheet s, int r) => r + 1 < s.Rows.Count ? s.Rows[r + 1].Static : "";
+
+    /// <summary>A trusted place that holds a negative amount on this paper, or a zero: no sale.</summary>
+    public static bool Negative(Sheet s, ReaderMemory memory) =>
+        memory.Totals.Any(p => Trust(p) >= 2 && p.Key.Count(char.IsLetter) >= 2 && s.Rows.Any(r => Same(s, r.Static, p.Key) && s.ByRow[r.Index].Any(a => a.Negative) && !s.ByRow[r.Index].Any(a => !a.Negative && a.Units > 0)));
+
+    /// <summary>The amount the owner means by pointing at a row: the one he was shown, else as for any total's row.</summary>
+    public static Amount? Shown(Sheet s, int r, decimal? value) =>
+        value is { } v && s.ByRow[r].LastOrDefault(a => a.Value == v) is { } a0 ? a0 : Pick(s, r, true);
 
     /// <summary>The same static text; read by OCR, one letter in six may differ.</summary>
     public static bool Same(Sheet s, string a, string b) => a == b || !s.Exact && a.Length >= 5 && Distance(a, b, a.Length / 6 + 1) <= a.Length / 6 + 1;
