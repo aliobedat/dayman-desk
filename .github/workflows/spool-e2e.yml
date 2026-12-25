@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+# Only the newest push of a branch matters.
+concurrency:
+  group: spool-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   e2e:
     strategy:

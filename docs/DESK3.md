@@ -70,16 +70,42 @@ total word in any of the lexicon's languages. Against: words for subtotal, tax, 
   read, or repair one digit only when exactly one repair fits all equations; otherwise not certain.
 
 ## D3-2 Capture
-- `SpoolWatcher` (App): every real local printer; sets the attribute through winspool `SetPrinter`, remembers in the
-  config which printers it changed and puts them back on uninstall; waits on printer change notifications plus a slow
-  poll; reads `"<printer>,Job <id>"`; removes only jobs that printed; ignores our own documents; never touches a paused
-  or failed job; clears leftovers at start. A printer set to "print directly" is set to spool.
-- `SpoolReader` (Core): bytes to RAW ESC/POS (today's path), or pages of runs, or "picture needed". Unknown records are
-  skipped, sizes checked: a broken job never throws out of it.
-- Glyph numbers become characters with the same font on the same PC (`GetGlyphIndices`), or the font inside the job.
-- Slip: raw ESC/POS on the same printer with a higher job priority; when the driver is not ESC/POS (found once by
-  letting the driver draw a test page into a file, no paper used), the slip is drawn through the driver.
-- A receipt sent straight to a printer's IP from this PC is read with a raw socket, and its slip sent to the same IP.
+- `DeskConfig.Listen` switches a shop from ports to listening; `Runtime.Listen()` moves it (its printers go back to their own
+  ports first). Off by default: a shop on ports keeps the old path, unchanged.
+- `SpoolWatcher` (App): every local printer that puts ink on paper (`QueueFilter`), also one plugged in later; a printer of
+  another PC is only named («shared from PC X»). How a printer was is saved in the config (`Listened`) before it is changed, and
+  `Disarm` puts back exactly that on «إيقاف», «خروج», uninstall and Windows shutdown. One thread: change notifications and a 1 s
+  poll; it reopens its handles after a spooler restart. It reads `"<printer>,Job <id>"` once the job is spooled and hands jobs on
+  in print order; it removes only jobs that printed with nothing wrong. A shop that keeps its printed documents itself keeps them.
+- «Print directly» is switched off (Windows keeps no job then). «Enable advanced printing features» off (`RAW_ONLY`, as one
+  maker ships it) loses the text before the queue: it is switched on once, only after a drawn job came without its text, and put
+  back for good when the next job is no better or fails. A POS that sends ESC/POS text itself is never touched.
+- `SpoolReader` (Core): bytes to RAW ESC/POS, or pages of runs, or "picture needed" with the outlines and the pages as EMF.
+  Glyph numbers become characters with the same font on the same PC (`GdiGlyphMap`), or the font inside the job.
+- `DeskAgent.Papers` (Core), one lane per printer, strictly in order. RAW text: `EscPosText` puts each character in its column and
+  reads the rows back (Arabic sent turned, shaped or in reading order gives the same paper). Outlines: `OutlineReader`, and only a
+  page it calls exact is text. Anything else is drawn large in black and white (`MetafileRenderer`) and read twice by the OCR;
+  both must give the same sale. A paper that is not certain waits up to 3 s for the next job; the two are read as one only when
+  just the join is a certain sale.
+- Certain: the same registration as the old path (`RegisterAsync`). Three sale-like papers in a row that stay unsure: the
+  owner's dashboard gets the rows (`/fields`), and his choice teaches the reader. Reports carry rows with places of papers that
+  look like a sale, never of another document, never the spool file.
+- Slip: a job of ours begun empty, moved to the place right behind its receipt (`SetJob`, `Position`), then filled; about 25 ms
+  after the receipt was read. A higher priority puts slips before their receipts: never use it. When a newer paper is on the
+  printer already, or Windows did not put the slip there, it is taken back: no slip rather than one under another receipt. ESC/POS
+  bytes when the POS or the driver speaks ESC/POS (`DriverSlip` lets the driver draw a small page into a file, once per printer,
+  no paper); otherwise the slip is drawn through the driver. No disk write comes before a slip: its signed number was reserved on
+  disk before (`SeqReserved`).
+- The watchdog task (SYSTEM, every minute) starts the program again when it died, not after the owner's «خروج»; while it stays
+  dead it removes the printed jobs Windows kept.
+- Shadow: in a shop on ports the new reader also reads each receipt after everything is done and only counts (same, different,
+  only new, only old); one report a day.
+- End to end on real Windows: `desk/tests/SpoolE2E`, `.github/workflows/spool-e2e.yml`.
+- Next, not built: a POS that sends receipts straight to a printer's IP from this PC (`App/PrinterTap.cs`: a raw socket with
+  `SIO_RCVALL` rebuilds each TCP stream to port 9100-9109 as one job, and the slip goes to the same IP before the next stream).
+  The lab saw such bytes on Windows Server.
+- Known limits: a picture inside an XPS job (a v4 driver) is not read; a printer faster than the program (a receipt of a few
+  hundred bytes with the next one right behind it) may leave a receipt without its slip.
 
 ## D3-4 Setup and doctor
 - The owner downloads `DaymanDeskSetup-<CODE>.exe` from his dashboard. The code in the name pairs the till: nothing to
