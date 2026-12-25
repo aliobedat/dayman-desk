@@ -461,7 +461,7 @@ internal sealed class Arithmetic
         }
         // No labels: a value, one or two charges and their result on rows that follow each other.
         var last = new List<Amount>();
-        for (int r = 0; r < _s.Rows.Count; r++) if (_s.ByRow[r].Count > 0 && _s.ByRow[r][_s.ByRow[r].Count - 1] is var a && a.Units != 0) last.Add(a);
+        for (int r = 0; r < _s.Rows.Count; r++) if (!Parts.Contains(r) && _s.ByRow[r].Count > 0 && _s.ByRow[r][_s.ByRow[r].Count - 1] is var a && a.Units != 0) last.Add(a);
         bool Free(Amount a) => a.Role is Role.None;
         int spots = Math.Max(1, last.Count - 2);
         for (int k = 2; k < last.Count; k++)
@@ -472,7 +472,9 @@ internal sealed class Arithmetic
             if (Free(m) && (Free(b) || SumRole(b.Role)) && b.Units > m.Units)
             {
                 bool rate = RateOf(m.Units, b.Units) > 0;
-                if (b.Units + m.Signed == v.Units && (rate || m.Negative)) { double l = Luck(v.Units, _s.Step, spots) - (rate ? 0 : 0.5); Add(ProofKind.Foot, v.Units, l, "charge"); Step(b.Units, v.Units, l); }
+                // («TOTAL 21.050, Stamp 0.100, TOTAL 21.150»: whatever stands between two totals.)
+                bool named = SumRole(b.Role) && v.Role is Role.Grand or Role.Total;
+                if (b.Units + m.Signed == v.Units && (rate || m.Negative || named)) { double l = Luck(v.Units, _s.Step, spots) - (rate ? 0 : 0.5); Add(ProofKind.Foot, v.Units, l, "charge"); Step(b.Units, v.Units, l); }
                 else if (b.Units - m.Units == v.Units && m.Units * 2 < b.Units) { double l = Luck(v.Units, _s.Step, spots * 2) - 0.5; Add(ProofKind.Foot, v.Units, l, "discount"); Step(b.Units, v.Units, l); }
             }
             if (k < 3) continue;

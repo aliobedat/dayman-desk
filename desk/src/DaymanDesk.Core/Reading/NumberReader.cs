@@ -93,6 +93,8 @@ internal static class NumberReader
         if (taught != null)
         {
             var c = all.FirstOrDefault(x => x.Key == taught.Key);
+            // (A tax number's or a phone's label on it: only once it was seen to grow.)
+            if (c is { Rank: -1, Order: false } && taught.Grew == 0) c = null;
             if (c != null) return Found(c, (s.Exact || Expected(c, memory) || c.Twice) && !(c.Learned is { Changed: 0, Same: >= 1 }), "the place the shop showed");
         }
 
@@ -167,8 +169,8 @@ internal static class NumberReader
                 (c.Rank, fromAbove) = Rank(s, i, k);
                 if (c.Rank >= 2 && !fromAbove && t.Kind == TokenKind.Number)
                     for (; k + 1 < row.Tokens.Count && Continues(row.Tokens, k + 1); k++) c.Token = Joined(c.Token, row.Tokens[k + 1]);
-                // «No 7» under an item is its remark.
-                if (c.Rank < 2.5 && c.Text.Length < 3 && s.FirstItem >= 0 && i > s.FirstItem) c.Rank = Math.Min(c.Rank, 1);
+                // «No 7» among the items is a remark. «Gift voucher 95250» under a total of 95250 is an amount.
+                if (c.Rank is > 1 and < 2.5 && c.Text.Length < 3 || c.Rank is > 0 and < 3 && s.Amounts.Any(a => a.Money && a.Token != t && a.Units >= 1000 && a.Token.Text == t.Text)) c.Rank = Math.Min(c.Rank, 1);
                 c.Order = s.Hits[i].LastOrDefault(h => h.To < first).Role == Role.Order;
                 if (codes.Seller != null && Plain(c.Text) == codes.Seller || c.Rank == 3 && fromAbove && c.Text.Length >= 13 && c.Text.All(char.IsDigit)) c.Rank = -1;
                 string at = fromAbove ? "^" + s.Rows[i - 1].Static + "|" + ColumnOf(s, i, first) : own.Count(char.IsLetter) >= 2 ? own + "|" + nth : own + "^" + above + "|" + nth;

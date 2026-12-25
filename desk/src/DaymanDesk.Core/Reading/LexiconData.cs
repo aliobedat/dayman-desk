@@ -14,7 +14,7 @@ en Amount amount|amt|sum|value
 en Sub subtotal|sub total|s total|sub ttl|subttl|sub amount|total before|amount before|taxable|taxable amount|taxable value|taxable supplies|taxable sales|exempt sales|non taxable|nontaxable|items total|total items price|goods value|merchandise|merchandise total|food total|beverage total|goods total|vatable|vatable sales|vat exempt sales|zero rated|zero rated sales|vat exempt|net of tax|net of vat|before discount|before tax|gross sales|total before discount|total before tax|value of supply|amount excl|total excl|total ex|food|beverage|total taxable
 en Tax tax|vat|gst|sst|cgst|sgst|igst|cess|sales tax|service tax|hst|pst|qst|tax amount|tax amt|total tax|total vat|total gst|tax total|vat total|vat amount|gst amount|gst payable|gst amt|output tax|excise|excise tax|city tax|state tax|local tax|county tax|municipality fee|municipality tax|tourism tax|government tax|govt tax|sales service tax|total sst|sst amount
 en Discount discount|disc|discounts|less|total discount|savings|saving|total savings|total saving|you saved|you save|saved|amount saved|your savings|promo|promotion|coupon|offer|voucher discount|markdown|rebate|member discount|loyalty discount|discount amount|disc amt|discount amt|less discount|total discounts|total disc
-en Service service|service charge|svc chg|svc charge|serv charge|srv chg|svc|s charge|service fee|delivery|delivery fee|delivery charge|delivery charges|shipping|packaging|packing|packing charge|bag charge|bag fee|gratuity|tip|tips|container charge|takeaway charge|take away charge|handling|surcharge|cover charge|service chg|eco fee|ser charge|serv chg|fee|fees|admin fee|platform fee|convenience fee
+en Service service|service charge|svc chg|svc charge|serv charge|srv chg|svc|s charge|service fee|delivery|delivery fee|delivery charge|delivery charges|shipping|packaging|packing|packing charge|bag charge|bag fee|gratuity|tip|tips|container charge|takeaway charge|take away charge|handling|surcharge|cover charge|service chg|eco fee|ser charge|serv chg|fee|fees|admin fee|platform fee|convenience fee|stamp duty|stamp fee|stamp
 en Round rounding|round off|roundoff|round|rounding adj|rounding adjustment|rounding amt|rounding amount|rnd adj|adj|adjustment|round adj|bill rounding|cash rounding|total rounding|rounding diff|rounded off|rounding error
 en Paid paid|payment|payments|tendered|tender|amount paid|amount tendered|amt tendered|amt paid|total paid|received|amount received|total payment|total tendered|total received|tendered amount|paid amount|pay|bank transfer|online|deposit|wallet|gift card|gift voucher|voucher|payment amount|amt received|amt tender|payment received|store credit|credit used|prepaid|given|total tender|cheque
 en Cash cash|cash paid|cash tendered|cash received|cash tender|cash payment|cash amount|paid cash|paid in cash|cash given|cash sales
@@ -46,7 +46,7 @@ en Origin original invoice|original invoice no|original invoice number|original 
 en Policy policy|within|exchange|not|exchangeable|refundable|returnable|days|only|strictly|goods sold|cannot|conditions|terms|will be|must|please|original receipt|no refund|no refunds|no return|no returns|no cash refund|non refundable|no exchange|accepted|allowed|may be|thank you|if
 en Report z report|x report|z reading|x reading|z read|x read|end of day|day end|end of shift|shift close|close shift|shift report|shift end|shift summary|closing report|last invoice|first invoice|daily report|sales report|daily sales|day close|daily summary|cash count|opening cash|closing cash|cash in drawer|net sales total|total transactions|no of transactions|number of transactions|sales summary|summary report|cash up|cashier report|sales by category|hourly sales|opening float|gross sales total|number of invoices|no of invoices|no of bills|total bills|report|total invoices|invoice count|transaction count|opening balance|closing balance|daily closing|day closing|shift closing|closing shift|closing summary|expected cash|expected amount|expected in drawer|actual cash|counted cash|cash difference|over short|cash over|cash short|short over|number of receipts|no of receipts|receipts count|receipt count|total receipts|number of sales|no of sales|first receipt|last receipt|total returns|total refunds|refunds total|total cash sales|total card sales|total voids|bills count|bill count|cash expenses|payouts|z no|z count
 en Kitchen kitchen|kot|kitchen order|kitchen copy|order ticket|kitchen ticket|bar order|kitchen print|preparation|prep ticket|bar copy|kds
-en PreBill pre bill|prebill|proforma|pro forma|proforma invoice|unpaid|not paid|quotation|quote|estimate|price quote|provisional|provisional bill|draft|draft invoice|this is not a receipt|not a receipt|not a valid receipt|draft bill|sales order|quotation only|bill preview|check print|training mode|training|test print|delivery note|delivery order|packing slip|packing list|hold bill|suspended|parked sale|layaway|interim bill|not an official receipt|this is not an official receipt|temporary bill|awaiting payment|pending payment
+en PreBill pre bill|prebill|proforma|pro forma|proforma invoice|unpaid|not paid|quotation|quote|estimate|price quote|provisional|provisional bill|draft|draft invoice|this is not a receipt|not a receipt|not a valid receipt|draft bill|sales order|quotation only|bill preview|check print|training mode|training|test print|delivery note|delivery order|packing slip|packing list|hold bill|suspended|parked sale|layaway|interim bill|not an official receipt|this is not an official receipt|temporary bill|awaiting payment|pending payment|not a tax invoice|not a tax receipt|not an invoice|this is not an invoice|this is not a tax invoice|for reference only|non fiscal|non fiscal receipt
 en Check guest check|check|guest bill
 en Slip mid|tid|rrn|stan|approval code|auth code|auth no|authorization code|merchant id|approved|approval|merchant copy|authorization|authorisation|pin verified|no signature required|signature|cardholder|cardholder copy|application label|tvr|tsi|arqc|issuer|acquirer|entry mode|chip read|declined|terminal copy|bank copy|i agree to pay|sale approved
 en Voucher receipt voucher|payment voucher|cash in|cash out|paid in|paid out|petty cash|deposit receipt|gift card balance|top up|account statement|statement of account|statement|cash drop|safe drop|pay in|pay out|no sale|open drawer|top up receipt|balance inquiry
@@ -57,7 +57,7 @@ ar Amount المبلغ|القيمة
 ar Sub المجموع الفرعي|الإجمالي الفرعي|الخاضع للضريبة|المبلغ الخاضع للضريبة|الإجمالي الخاضع للضريبة|إجمالي الأصناف|مجموع الأصناف|مجموع المواد|إجمالي المواد|المجموع الجزئي|الإجمالي الجزئي|الإجمالي الأولي|قيمة الأصناف|قيمة المواد|معفى من الضريبة|قيمة البضاعة|إجمالي المبيعات|مجموع المبيعات|مجموع السلع|إجمالي السلع|الفرعي|غير خاضع للضريبة|المجموع الأولي|المبلغ الفرعي
 ar Tax الضريبة|ضريبة المبيعات|ضريبة القيمة المضافة|القيمة المضافة|ض ق م|ض م|الضرائب|قيمة الضريبة|مبلغ الضريبة|إجمالي الضريبة|مجموع الضريبة|ضريبة خاصة|ضريبة عامة|ضريبة الخدمة|إجمالي ضريبة القيمة المضافة|مجموع ضريبة القيمة المضافة|ضريبة البلدية|رسوم بلدية|الضريبة المضافة|ضريبة الدخل|ضريبه
 ar Discount الخصم|حسم|تخفيض|قيمة الخصم|إجمالي الخصم|مجموع الخصم|الخصومات|إجمالي الخصومات|وفرت|التوفير|لقد وفرت|مبلغ الخصم|قيمة الحسم|كوبون|تنزيل|التنزيلات|كوبون خصم|مجموع الحسم
-ar Service خدمة|رسوم الخدمة|بدل خدمة|التوصيل|رسوم التوصيل|أجور التوصيل|أجرة التوصيل|قيمة التوصيل|خدمة التوصيل|ديليفري|دليفري|بقشيش|إكرامية|رسوم|تغليف|رسوم التغليف|رسوم إضافية|إضافات|الشحن|رسوم الشحن|مصاريف|أجور النقل|النقل|عمولة|العمولة|مصاريف إدارية|رسوم إدارية|رسوم التحصيل
+ar Service خدمة|رسوم الخدمة|بدل خدمة|التوصيل|رسوم التوصيل|أجور التوصيل|أجرة التوصيل|قيمة التوصيل|خدمة التوصيل|ديليفري|دليفري|بقشيش|إكرامية|رسوم|تغليف|رسوم التغليف|رسوم إضافية|إضافات|الشحن|رسوم الشحن|مصاريف|أجور النقل|النقل|عمولة|العمولة|مصاريف إدارية|رسوم إدارية|رسوم التحصيل|دمغة|طابع|رسم طابع|طوابع|رسم دمغة|الطابع الجبائي|طابع جبائي
 ar Round التقريب|جبر الكسر|جبر الكسور|جبر|تدوير|فرق التقريب|قيمة التقريب|كسور|فروقات
 ar Paid المدفوع|المقبوض|الواصل|المستلم|المبلغ المدفوع|المبلغ المستلم|المبلغ المقبوض|الدفع|الدفعة|إجمالي المدفوع|مجموع المدفوع|المدفوعات|طريقة الدفع|المسدد|تحويل بنكي|تحويل|المبلغ الواصل|قسيمة|الدفع بواسطة|دفعات
 ar Cash نقدا|نقدي|كاش|نقد|دفع نقدي|نقدية|المدفوع نقدا|مبلغ نقدي|المبلغ النقدي|دفع كاش|عملة نقدية
@@ -88,7 +88,7 @@ ar Origin الفاتورة الأصلية|رقم الفاتورة الأصلية
 ar Policy سياسة|خلال|يمكن|استبدال|غير|لا يسترد|لا ترد|لا يرد|لا تستبدل|لا يستبدل|لا يمكن|أيام|شرط|شروط|يرجى|الرجاء|لا يوجد|لا|بدون فاتورة|شكرا
 ar Report عدد الحركات|رصيد أول المدة|عدد العمليات|رصيد افتتاحي|المتوقع في الدرج|تقرير|إغلاق|إغلاق الصندوق|نهاية اليوم|نهاية الوردية|من فاتورة رقم|إلى فاتورة رقم|أول فاتورة|آخر فاتورة|عدد الفواتير|كشف حساب يومي|إقفال|تقفيل|جرد|مبيعات اليوم|ملخص المبيعات|حركة الصندوق|رصيد الصندوق|تقرير المبيعات|إغلاق اليوم|إغلاق الشفت|فتح الصندوق|تسليم الصندوق|تسليم وردية|كشف مبيعات|اغلاق وردية|الرصيد الافتتاحي|رصيد الإغلاق|الرصيد الختامي|النقد المتوقع|المتوقع|النقد الفعلي|المبلغ الفعلي|العجز والزيادة|فرق الصندوق|عدد الإيصالات|عدد المبيعات|إجمالي المرتجعات|مجموع المرتجعات|إجمالي النقدي|إغلاق يومي|الإغلاق اليومي|ملخص اليوم|ملخص الوردية|المصروفات|صافي المبيعات|إجمالي مبيعات اليوم
 ar Kitchen مطبخ|تحضير|طلب تحضير|نسخة المطبخ|للمطبخ|طلب مطبخ|نسخة التحضير
-ar PreBill تسعيرة|تسعير|فاتورة مبدئية|مبدئية|مبدئي|غير مدفوعة|غير مدفوع|عرض سعر|عرض أسعار|فاتورة أولية|حساب مبدئي|كشف طاولة|حساب طاولة|غير مسددة|لم تدفع|مسودة|طلبية|سند تسليم|إذن تسليم|مذكرة تسليم|أمر بيع|فاتورة مؤقتة|مؤقتة|ليست فاتورة|هذه ليست فاتورة|بانتظار الدفع|شيك مبدئي|تدريب|طلب شراء|سعر عرض|أسعار عرض
+ar PreBill تسعيرة|تسعير|فاتورة مبدئية|مبدئية|مبدئي|غير مدفوعة|غير مدفوع|عرض سعر|عرض أسعار|فاتورة أولية|حساب مبدئي|كشف طاولة|حساب طاولة|غير مسددة|لم تدفع|مسودة|طلبية|سند تسليم|إذن تسليم|مذكرة تسليم|أمر بيع|فاتورة مؤقتة|مؤقتة|ليست فاتورة|هذه ليست فاتورة|بانتظار الدفع|شيك مبدئي|تدريب|طلب شراء|سعر عرض|أسعار عرض|ليس فاتورة|لا يعتبر فاتورة|لا تعتبر فاتورة|ليس إيصال|غير صالح كفاتورة|هذا ليس إيصالا|هذا ليس إيصال|فاتورة غير نهائية|كشف مبدئي|غير نهائية|للمراجعة فقط
 ar Slip نسخة التاجر|تمت الموافقة|عملية مقبولة|عملية ناجحة|نسخة البنك|توقيع|حامل البطاقة|رمز التفويض
 ar Voucher سند قبض|سند صرف|إيداع|سحب|سند قيد|كشف حساب|دفعة على الحساب|شحن رصيد|إيصال استلام نقدية
 tr Grand genel toplam|ödenecek tutar|ödenecek|toplam tutar|ödenecek toplam|fatura toplamı|vergiler dahil toplam|toplam ödenecek|kdv dahil toplam|genel tutar|fiş toplamı|hesap toplamı|net tutar|son tutar|toplam ödenecek tutar
@@ -98,7 +98,7 @@ tr Amount tutar|tutarı
 tr Sub ara toplam|aratoplam|mal hizmet toplam tutarı|kdv matrahı|matrah|kdv hariç|kdv siz toplam|vergisiz tutar|mal hizmet tutarı|kdv hariç toplam
 tr Tax kdv|topkdv|top kdv|toplam kdv|kdv toplam|kdv tutarı|vergi|kdv toplamı|hesaplanan kdv|ötv|toplam vergi|vergi toplamı
 tr Discount indirim|iskonto|toplam indirim|toplam iskonto|indirim tutarı|kazancınız|kampanya|ind
-tr Service servis ücreti|servis bedeli|servis|kuver|teslimat|gönderim ücreti|kargo|paket ücreti|bahşiş|teslimat ücreti|garsoniye
+tr Service servis ücreti|servis bedeli|servis|kuver|teslimat|gönderim ücreti|kargo|paket ücreti|bahşiş|teslimat ücreti|garsoniye|damga vergisi
 tr Round yuvarlama|küsurat|yuvarlama farkı
 tr Paid ödenen|ödeme|alınan|alınan para|alınan tutar|verilen|tahsilat|ödenen tutar|yemek kartı|sodexo|multinet|ticket restaurant|setcard|havale
 tr Cash nakit|peşin|nakit ödeme|nakit tl
@@ -128,7 +128,7 @@ tr Origin orijinal fiş|orijinal fatura|asıl fiş|iade edilen fiş|iade edilen 
 tr Policy iade edilmez|değişim|gün içinde|içinde|yapılmaz|kabul edilmez|iade ve değişim|içerisinde
 tr Report kapanış|günlük kapanış|kasadaki nakit|açılış bakiyesi|işlem adedi|fiş sayısı|fiş adedi|işlem sayısı|satış raporu|z raporu|x raporu|gün sonu|gün sonu raporu|rapor|raporu|kasa raporu|günlük rapor|kasa kapanış|brüt satış|net satış|toplam satış|açılış kasası|kapanış kasası|müşteri sayısı|kasa farkı|x okuma|z okuma
 tr Kitchen mutfak|mutfak fişi|hazırlık|mutfak siparişi
-tr PreBill ön hesap|proforma fatura|teklif|fiyat teklifi|taslak
+tr PreBill ön hesap|proforma fatura|teklif|fiyat teklifi|taslak|mali değeri yoktur|mali değeri yok|bilgi fişi|fiş yerine geçmez|fatura yerine geçmez|hesap özeti|ön fiş
 tr Check adisyon|hesap pusulası|hesap fişi
 fr Grand total ttc|net à payer|à payer|total à payer|montant ttc|montant à payer|total général|montant total|net ttc|reste à payer|montant dû|total dû|total net|montant total ttc|total facture|total ticket|ttc|total ttc à payer|total net à payer
 fr Grand total tva comprise|total tva incluse
@@ -137,7 +137,7 @@ fr Amount montant|prix total
 fr Sub sous total|soustotal|s total|total ht|montant ht|ht|total hors taxe|total hors taxes|hors taxe|hors taxes|base ht|net ht|total net ht|s t|base|sous total ht
 fr Tax tva|taxe|taxes|total tva|montant tva|total taxes|tps|tvq
 fr Discount remise|remises|réduction|réductions|rabais|total remise|escompte|avantage|économie|vous économisez|total remises|bon de réduction
-fr Service service compris|pourboire|livraison|frais de livraison|frais de service|emballage|frais de port|frais
+fr Service service compris|pourboire|livraison|frais de livraison|frais de service|emballage|frais de port|frais|timbre fiscal|timbre|droit de timbre
 fr Round arrondi|arrondis|ajustement
 fr Paid payé|règlement|versé|montant reçu|montant payé|paiement|titre restaurant|chèque|tickets restaurant|encaissé|donné|montant versé|réglé|virement|regle
 fr Cash espèces|espèce|comptant|en espèces
@@ -168,7 +168,7 @@ fr Origin ticket d origine|facture d origine|ticket initial|facture initiale|tic
 fr Policy échange|échangé|ni repris ni échangé|sous|jours|ne sont|délai|conserver|échangeable|remboursable|merci
 fr Report rapport z|rapport x|rapport|clôture|ticket z|ticket x|clôture de caisse|fin de journée|z de caisse|x de caisse|bande z|synthèse|z caisse|nombre de tickets|fond de caisse|clôture journalière|lecture x|lecture z|x lecture|entrée de caisse|sortie de caisse|ventes brutes|ventes nettes|ca net|ca brut|ca ttc|ca ht|chiffre d affaires|nb clients|nb tickets|nombre de clients|nombre de ventes|solde caisse|total espèces|total cb|écart de caisse|recette du jour|total des ventes
 fr Kitchen cuisine|bon de cuisine|bon cuisine|bon de commande cuisine|bon de fabrication|bon de préparation
-fr PreBill devis|facture proforma|note provisoire|provisoire|ceci n est pas une facture|non payé|bon de livraison|bon de commande|non réglé|ticket provisoire|en attente|offre de prix|offre de|offre commerciale|estimation|simulation
+fr PreBill devis|facture proforma|note provisoire|provisoire|ceci n est pas une facture|non payé|bon de livraison|bon de commande|non réglé|ticket provisoire|en attente|offre de prix|offre de|offre commerciale|estimation|simulation|ceci n est pas un ticket|ceci n est pas un ticket de caisse|pas un ticket de caisse|pré note|prénote|addition provisoire|document non fiscal|sans valeur fiscale|n est pas une facture
 fr Check addition|l addition
 es Grand total a pagar|a pagar|importe total|total factura|valor a pagar|total general|monto total|total a cancelar|importe a pagar|monto a pagar|total final|neto a pagar|total pagar|valor total|total ticket|total venta|total cuenta|total de la venta|total compra
 es Grand total iva incluido|total iva incl|total iva inc|total impuestos incluidos
@@ -210,7 +210,7 @@ es Origin ticket original|factura original|ticket origen|ticket de origen|factur
 es Policy no se aceptan|plazo|días|dentro de|no se admiten|cambios y devoluciones|admiten|presentar|para cambios|para cualquier|conserve|indispensable|imprescindible|sin ticket|no hay|válido|para devoluciones|aceptan|garantía|solo|gracias
 es Report corte z|corte x|corte de caja|cierre de caja|cierre|cierre z|cierre x|reporte|informe|informe z|informe x|informe diario|arqueo|arqueo de caja|corte|cuadre de caja|total ventas|cierre de turno|fin de día|corte parcial|reporte z|reporte x|cierre diario|resumen de ventas|ventas del día|comprobante de informe diario|fondo de caja|ventas brutas|ventas netas|número de tickets|no de tickets|número de ventas|saldo inicial|saldo final|efectivo en caja|efectivo esperado|apertura de caja|lectura x|lectura z|diferencia de caja|total efectivo|total tarjetas
 es Kitchen cocina|comanda cocina|comanda de cocina|barra pedido|ticket de cocina
-es PreBill precuenta|pre cuenta|presupuesto|cotización|factura proforma|estado de cuenta|cuenta provisional|albarán|nota de entrega|cuenta parcial|prefactura|pre factura|por pagar|pendiente de pago|orden de venta|cuenta preliminar
+es PreBill precuenta|pre cuenta|presupuesto|cotización|factura proforma|estado de cuenta|cuenta provisional|albarán|nota de entrega|cuenta parcial|prefactura|pre factura|por pagar|pendiente de pago|orden de venta|cuenta preliminar|no es un ticket|esto no es un ticket|no es factura|esto no es una factura|no válido como factura|no válido como ticket|documento no válido|sin valor fiscal|documento no fiscal|nota previa
 es Check la cuenta|cuenta
 pt Grand total a pagar|valor a pagar|valor total|total geral|total final|valor total r|valor a pagar r|total líquido|valor líquido|total da compra|total da conta|valor da compra
 pt Total total r|total eur|total iva incluído|total com iva
@@ -247,7 +247,7 @@ pt Origin fatura original|documento original|talão original|documento de origem
 pt Policy troca|trocas|no prazo|prazo|dias|mediante|apresentação|trocas e devoluções|até|trocas somente|não efetuamos|não aceitamos|obrigado
 pt Report redução z|leitura x|leitura z|fecho de caixa|fechamento de caixa|fechamento|fecho|relatório|relatório z|fecho do dia|fecho de turno|resumo do dia|abertura de caixa|suprimento|sangria|vendas brutas|vendas líquidas|número de vendas|número de talões|saldo inicial|saldo final|dinheiro em caixa|total de vendas|total vendas
 pt Kitchen cozinha|pedido de cozinha|pedido cozinha|produção|via cozinha|copa
-pt PreBill orçamento|consulta de mesa|pré conta|preconta|não serve de fatura|este documento não serve de fatura|conferência de mesa|conferência|guia de remessa|guia de transporte|fatura proforma|encomenda|parcial de mesa
+pt PreBill orçamento|consulta de mesa|pré conta|preconta|não serve de fatura|este documento não serve de fatura|conferência de mesa|conferência|guia de remessa|guia de transporte|fatura proforma|encomenda|parcial de mesa|não é fatura|não é um recibo|documento não fiscal|não fiscal|sem valor fiscal
 pt Check conta
 de Grand gesamtbetrag|gesamtsumme|zu zahlen|zahlbetrag|endbetrag|rechnungsbetrag|gesamt|summe brutto|gesamt brutto|bruttobetrag|total brutto|zu bezahlen|endsumme|summe eur|gesamt eur|betrag gesamt|brutto gesamt|bruttosumme|rechnungssumme|gesamtpreis
 de Total summe|brutto|total chf|total fr|total eur
@@ -284,7 +284,7 @@ de Origin originalbeleg|originalrechnung|ursprungsbeleg|originalbon|original bel
 de Policy umtausch|innerhalb|tagen|tage|gegen vorlage|vom umtausch|ausgeschlossen|nur mit|kassenbon aufbewahren|bei umtausch|umtausch nur|danke|vielen dank
 de Report tagesabschluss|z bericht|x bericht|z abschlag|x abschlag|kassenbericht|bericht|kassenabschluss|schichtabschluss|tagesumsatz|z bon|x bon|tagesbericht|bedienerabschluss|kassensturz|bruttoumsatz|nettoumsatz|anzahl belege|anzahl bons|anzahl kunden|anfangsbestand|endbestand|bargeldbestand|kassenbestand|kassendifferenz|gesamtumsatz|umsatz gesamt|x abfrage|z abfrage
 de Kitchen küche|küchenbon|bestellbon|küchenbeleg|theke|thekenbon|ausschank
-de PreBill angebot|proforma rechnung|zwischenrechnung|vorläufige rechnung|kostenvoranschlag|lieferschein|keine rechnung|dies ist keine rechnung|auftrag|auftragsbestätigung|unbezahlt|offen|vorabrechnung
+de PreBill angebot|proforma rechnung|zwischenrechnung|vorläufige rechnung|kostenvoranschlag|lieferschein|keine rechnung|dies ist keine rechnung|auftrag|auftragsbestätigung|unbezahlt|offen|vorabrechnung|kein kassenbon|kein beleg|kein kassenbeleg|zwischenbeleg|dies ist kein beleg|gästerechnung vorläufig|informationsbon
 it Grand totale complessivo|totale dovuto|totale da pagare|importo dovuto|totale euro|importo totale|da pagare|totale documento|totale fattura|totale a pagare|totale generale|totale scontrino|tot complessivo|totale eur|totale conto
 it Grand totale iva inclusa|totale iva compresa|totale iva incl
 it Total totale|tot|tot euro|tot eur
@@ -292,7 +292,7 @@ it Amount importo
 it Sub subtotale|sub totale|imponibile|totale imponibile|totale senza iva|totale parziale|parziale|tot imponibile
 it Tax iva|totale iva|imposta|importo iva|imposte|iva totale|tot iva
 it Discount sconto|sconti|totale sconti|risparmio|totale sconto|sconto cliente|hai risparmiato|buono sconto|abbuono
-it Service servizio|coperto|coperti|mancia|consegna|spese di consegna|spedizione|spese di spedizione|supplemento
+it Service servizio|coperto|coperti|mancia|consegna|spese di consegna|spedizione|spese di spedizione|supplemento|marca da bollo|bollo|imposta di bollo
 it Round arrotondamento|arrot
 it Paid pagato|importo pagato|totale pagato|ricevuto|pagamento|buoni pasto|non riscosso|bonifico|importo ricevuto|versato|acconto
 it Cash contanti|contante|pagamento contante|pagamento contanti|in contanti|pagato contanti
@@ -319,7 +319,7 @@ it Origin scontrino originale|documento originale|scontrino di riferimento|docum
 it Policy cambio merce|entro|giorni|presentare|non si effettuano|si effettuano|conservare|esibire|grazie
 it Report chiusura giornaliera|chiusura|rapporto|chiusura cassa|chiusura fiscale|lettura giornaliera|lettura x|chiusura z|rapporto finanziario|rapporto z|incasso giornaliero|corrispettivi|fondo cassa|vendite lorde|vendite nette|numero scontrini|n scontrini|saldo iniziale|saldo finale|contanti in cassa|totale vendite|totale incasso|differenza cassa
 it Kitchen cucina|comanda cucina|ordine cucina
-it PreBill offerta|preventivo|preconto|pre conto|proforma|estratto conto|bolla|ddt
+it PreBill offerta|preventivo|preconto|pre conto|proforma|estratto conto|bolla|ddt|non fiscale|documento non fiscale|scontrino non fiscale|non valido ai fini fiscali|non è uno scontrino|conto provvisorio|pre scontrino
 it Check conto
 fa Grand قابل پرداخت|مبلغ قابل پرداخت|جمع کل فاکتور|مبلغ نهایی|خالص پرداختی|جمع نهایی|مبلغ کل فاکتور|جمع قابل پرداخت|خالص فاکتور|مبلغ خالص|قیمت نهایی|مبلغ کل قابل پرداخت|جمع کل قابل پرداخت|خالص قابل پرداخت|مبلغ پرداختی
 fa Total جمع کل|جمع|مبلغ کل|مجموع کل|جمع فاکتور|کل مبلغ|جمع مبلغ|قیمت کل
@@ -356,7 +356,7 @@ fa Origin فاکتور اصلی|شماره فاکتور اصلی
 fa Policy تعویض|پس گرفته|پس گرفته نمی شود|روز|ظرف|مهلت
 fa Report گزارش|بستن صندوق|پایان روز|گزارش روزانه|گزارش فروش|گزارش صندوق|پایان شیفت|بستن شیفت|فروش ناخالص|فروش خالص|تعداد فاکتور|موجودی اول|موجودی صندوق|کل فروش
 fa Kitchen آشپزخانه|سفارش آشپزخانه|فیش آشپزخانه|فیش آشپز
-fa PreBill پیش فاکتور|پیشفاکتور|تسویه نشده|پرداخت نشده|موقت|فاکتور موقت
+fa PreBill پیش فاکتور|پیشفاکتور|تسویه نشده|پرداخت نشده|موقت|فاکتور موقت|این فاکتور نیست|پیش صورتحساب
 ur Grand قابل ادائیگی|واجب الادا|کل قابل ادائیگی|مجموعی رقم|قابل ادا رقم|کل واجب الادا|حتمی رقم|صافی رقم|بل کی رقم|کل بل
 ur Total کل|کل رقم|کل میزان|میزان|ٹوٹل|ٹوٹل رقم|گرینڈ ٹوٹل|مجموعی|کل قیمت|ٹوٹل بل
 ur Sub ذیلی کل|سب ٹوٹل|ذیلی میزان
@@ -445,7 +445,7 @@ id Origin struk asli|struk asal|nota asal|resit asal|faktur asal|no struk asal|i
 id Policy ditukar|dikembalikan|tidak dapat|hari|tukar|barang yang sudah|yang dijual|tidak boleh|dalam tempoh|pemulangan|sahaja|ditukarkan|komplain|terima kasih
 id Report laporan|tutup kasir|tutup shift|laporan harian|rekap|laporan penjualan|laporan jualan|tutup kaunter|tutup hari|rekap penjualan|modal awal|kas awal|setoran|laporan z|penjualan kotor|penjualan bersih|total penjualan|jumlah transaksi|jumlah struk|saldo awal|saldo akhir|uang di laci|selisih kas|jualan kasar|jualan bersih|jumlah jualan
 id Kitchen dapur|pesanan dapur|order dapur|tiket dapur|bagian dapur
-id PreBill belum bayar|belum lunas|sebut harga|bill sementara|belum dibayar|surat jalan|nota pesanan|penawaran|tagihan sementara|bil sementara|bukan bukti pembayaran|nota sementara|pre struk
+id PreBill belum bayar|belum lunas|sebut harga|bill sementara|belum dibayar|surat jalan|nota pesanan|penawaran|tagihan sementara|bil sementara|bukan bukti pembayaran|nota sementara|pre struk|bukan struk|bukan nota|bukan bukti bayar|bukan resit|bukan resit rasmi
 hi Grand कुल राशि|कुल योग|देय राशि|भुगतान योग्य|कुल देय|अंतिम राशि|शुद्ध राशि|कुल देय राशि|कुल बिल|भुगतान योग्य राशि|बिल राशि|शुद्ध देय|नेट राशि|महायोग
 hi Total कुल|योग|टोटल|जोड़|कुल जोड़|कुल मूल्य|कुल रकम
 hi Amount राशि|रकम
@@ -512,7 +512,7 @@ ru Origin исходный чек|чек продажи|чек основани�
 ru Policy обмен|обмен и возврат|в течение|дней|подлежит|при наличии|возврату и обмену|не подлежит|сохраняйте|спасибо
 ru Report z отчет|x отчет|отчет|отчет о закрытии смены|закрытие смены|открытие смены|отчет об открытии смены|суточный отчет|отчет кассира|снятие кассы|инкассация|внесение|количество чеков|чеков продаж|выручка|наличные в кассе|необнуляемая сумма|сменный итог|итого продаж|остаток в кассе
 ru Kitchen кухня|бар заказ|заказ на кухню|марка|кухонный чек
-ru PreBill предчек|пречек|предварительный счет|не оплачен|гостевой счет|счет гостя|накладная|коммерческое предложение|пред чек
+ru PreBill предчек|пречек|предварительный счет|не оплачен|гостевой счет|счет гостя|накладная|коммерческое предложение|пред чек|не является чеком|не является кассовым чеком|нефискальный|нефискальный документ|не чек
 ";
 
     /// <summary>
