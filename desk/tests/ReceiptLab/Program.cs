@@ -10,6 +10,7 @@ using DaymanDesk.ReceiptLab;
 //   -show N        print N wrong papers (8); -unsure N prints N unsure sales
 //   -way W, -country XX, -family F   only such shops
 //   -noise X       OCR: mistakes per digit (0.004)
+//   -owner N       the owner looks at the first N sales at setup and points at the two rows; counted from then on
 //   -hidden, -hidden-only            with, or only, the families of the file a build took with -p:Hidden=<file>
 //   -print N       print N papers as text with their truth, no reading
 //   -shop N        one shop's day with what the reader said
@@ -40,6 +41,7 @@ try
             case "family": bench.Family = Next(); break;
             case "noise": bench.Noise = Real(); break;
             case "threads": bench.Threads = int.Parse(Next()); break;
+            case "owner": bench.Owner = int.Parse(Next()); break;
             case "hidden": bench.Hidden = 1; break;
             case "hidden-only": bench.Hidden = 2; break;
             case "print": print = int.Parse(Next()); break;

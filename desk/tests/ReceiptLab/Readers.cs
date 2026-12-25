@@ -8,6 +8,7 @@ public interface IReader
     object NewMemory();
     ReadResult Read(Paper p, object m);
     void Remember(Paper p, ReadResult r, object m);
+    bool Teach(Paper p, int invoiceRow, int totalRow, object m) => false;
 }
 
 public sealed class RealReader : IReader
@@ -15,6 +16,7 @@ public sealed class RealReader : IReader
     public object NewMemory() => new ReaderMemory();
     public ReadResult Read(Paper p, object m) => SmartReader.Read(p.Page, (ReaderMemory)m, p.Now);
     public void Remember(Paper p, ReadResult r, object m) => SmartReader.Remember(p.Page, r, (ReaderMemory)m, p.Now);
+    public bool Teach(Paper p, int invoiceRow, int totalRow, object m) => SmartReader.Teach(p.Page, invoiceRow, totalRow, (ReaderMemory)m, p.Now);
 }
 
 public sealed class FakeMemory { public int Papers { get; set; } }

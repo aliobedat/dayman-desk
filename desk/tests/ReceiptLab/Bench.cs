@@ -34,6 +34,41 @@ public sealed class ShopResult
     public List<string> Features = new();
     public List<Verdict> Papers = new();
     public long ReadTicks, WorstTicks, MemoryBytes;
+    public bool Taught;
+}
+
+/// <summary>What a shop owner does at setup: he points at the row of the total and the row of the number.</summary>
+public static class OwnerEye
+{
+    public static bool Teach(List<Paper> papers, IReader reader, object memory)
+    {
+        // The same row on every paper: its words are the same and it holds that paper's total (or number).
+        var totals = papers.Select(p => Rows(p, r => Pieces(r).Any(x => x == Amount(p)))).ToList();
+        var numbers = papers.Select(p => p.Truth.Numbers.Count == 0 ? new() : Rows(p, r => p.Truth.Numbers.Take(1).Any(n => Bench.Norm(r).Contains(Bench.Norm(n))))).ToList();
+        // Several rows may show the amount (total, cash, card): he points at the biggest, then at the first.
+        double Size(string k) => papers[0].Page.Rows[totals[0][k]].Max(r => r.Height);
+        string? total = Common(totals, k => -Size(k)), number = Common(numbers, _ => 0);
+        bool any = false;
+        for (int i = 0; i < papers.Count && total != null; i++)
+            any |= reader.Teach(papers[i], number == null ? -1 : numbers[i][number], totals[i][total], memory);
+        return any;
+    }
+
+    static string? Common(List<Dictionary<string, int>> of, Func<string, double> by) =>
+        of[0].Keys.Where(k => of.All(o => o.ContainsKey(k))).OrderByDescending(k => k.Length > 0).ThenBy(k => Math.Round(by(k), 1)).ThenBy(k => of[0][k]).FirstOrDefault();
+
+    static Dictionary<string, int> Rows(Paper p, Func<string, bool> holds)
+    {
+        var found = new Dictionary<string, int>();
+        for (int i = 0; i < p.Page.Lines.Count; i++)
+            if (holds(p.Page.Lines[i])) found[new string(p.Page.Lines[i].Where(char.IsLetter).ToArray())] = i;
+        return found;
+    }
+
+    static IEnumerable<string> Pieces(string row) =>
+        System.Text.RegularExpressions.Regex.Matches(MoneyStyle.ToLatin(row), @"\d[\d.,'٫٬ ]*").Select(m => new string(m.Value.Where(char.IsDigit).ToArray()));
+
+    static string Amount(Paper p) => new(MoneyStyle.ToLatin(p.Style.M.Plain(p.Truth.Total)).Where(char.IsDigit).ToArray());
 }
 
 public sealed class Bench
@@ -44,6 +79,11 @@ public sealed class Bench
     public string? Country, Family;
     /// <summary>0 public families, 1 public and hidden, 2 hidden only.</summary>
     public int Hidden;
+    /// <summary>
+    /// The owner looks at the first papers of his setup (the program shows him the numbers it read): when this many sales have
+    /// come he has pointed at the two rows, and from then on the bench counts. A wrong number before that he sees himself.
+    /// </summary>
+    public int Owner;
     public IReader Reader = new RealReader();
     public TextWriter Out = Console.Out;
 
@@ -64,6 +104,7 @@ public sealed class Bench
         var memory = Reader.NewMemory();
         var given = new Dictionary<string, Verdict>();   // day and number: the paper it was given to
         var numbers = new Dictionary<int, string>();     // sale: the number it was given
+        var setup = new List<Paper>();                   // the sales the owner saw at setup
         for (int i = 0; i < Papers; i++)
         {
             var paper = shop.Next();
@@ -80,6 +121,16 @@ public sealed class Bench
             if (v.Bad == Bad.None) Judge(v, given, numbers);
             try { Reader.Remember(paper, v.Read, memory); }
             catch (Exception e) { v.Bad = Bad.Threw; v.Error = "Remember: " + e.GetType().Name + " " + e.Message + " " + e.StackTrace?.Split('\n').FirstOrDefault()?.Trim(); }
+            if (setup.Count < Owner)
+            {
+                if (v.Bad is not (Bad.None or Bad.Threw or Bad.Mutated)) v.Bad = Bad.None;
+                v.TotalLie = v.NumberLie = false;
+                if (paper.Truth is { Kind: Kind.Sale, Old: false, Reprint: false })
+                {
+                    setup.Add(paper);
+                    if (setup.Count == Owner) res.Taught = OwnerEye.Teach(setup, Reader, memory);
+                }
+            }
             // The program starts again now and then: the memory lives in config.json.
             if (i is 3 or 11) memory = JsonSerializer.Deserialize(Json(memory), memory.GetType())!;
             if (v.Bad != Bad.None || v.TotalLie || v.NumberLie || (ShowUnsure > 0 && !v.Read.Certain && v.Truth is { Kind: Kind.Sale, Old: false } && i >= 6)) v.Paper = paper;
