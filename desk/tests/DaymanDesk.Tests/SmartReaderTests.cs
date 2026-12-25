@@ -1,0 +1,479 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using DaymanDesk.Core;
+
+namespace DaymanDesk.Tests;
+
+/// <summary>D3-1: the universal receipt reader. Every receipt here is invented.</summary>
+public static class SmartReaderTests
+{
+    static readonly DateTime Now = new(2026, 12, 25, 18, 5, 0);
+
+    static ReceiptPage Page(params string[] lines) => ReceiptPage.FromLines(lines);
+    static ReceiptPage Ocr(params string[] lines) => ReceiptPage.FromLines(lines, "ocr", exact: false);
+    static ReceiptPage WithCode(string code, params string[] lines) =>
+        new(ReceiptPage.FromLines(lines).Runs, "emf", true, 0, new[] { code });
+
+    static ReadResult Read(ReceiptPage p, ReaderMemory? m = null, DateTime? now = null) => SmartReader.Read(p, m ?? new ReaderMemory(), now ?? Now);
+
+    static void Sure(decimal total, string? no, ReceiptPage p, string what, ReaderMemory? m = null, DateTime? now = null)
+    {
+        var r = Read(p, m, now);
+        string say = $"{what} [{r.Kind} {r.Total} {r.TotalWhy} | {r.InvoiceNo} {r.InvoiceWhy}{(r.Old ? " old" : "")}]";
+        Assert.Equal<decimal?>(total, r.Total, say);
+        Assert.True(r.TotalCertain, say + " total certain");
+        if (no != null) { Assert.Equal(no, r.InvoiceNo, say); Assert.True(!r.InvoiceMade, say + " not made"); }
+        Assert.True(r.Certain, say + " certain");
+    }
+
+    static void NotSure(ReceiptPage p, string what, ReaderMemory? m = null, DateTime? now = null)
+    {
+        var r = Read(p, m, now);
+        Assert.True(!r.Certain, $"{what}: must not be certain [{r.Kind} {r.Total} {r.TotalWhy} | {r.InvoiceNo} {r.InvoiceWhy}]");
+    }
+
+    // ---- Evidence ----
+
+    public static void TestItemsAddUpToTheTotal()
+    {
+        Sure(5.750m, "10432", Page("مطعم الزيتونة", "رقم الفاتورة: 10432", "التاريخ: 25/12/2026  18:02", "شاورما عربي   2   2.500   5.000", "بيبسي   1   0.750   0.750", "المجموع: 5.750", "شكرا لزيارتكم"), "arabic items");
+        Sure(23.70m, "INV-2291", Page("CORNER DELI", "Invoice No: INV-2291", "25/12/2026 18:02", "Bagel   3   2.40   7.20", "Soup    2   5.25  10.50", "Tea     4   1.50   6.00", "Total             23.70"), "english items");
+    }
+
+    public static void TestTaxServiceAndDiscountLeadToThePayableTotal()
+    {
+        Sure(11.600m, "77", Page("Invoice No 77", "25/12/2026 18:00", "Burger  2  4.000  8.000", "Cola    2  1.000  2.000", "Subtotal   10.000", "Sales tax 16%   1.600", "Grand Total   11.600 JOD"), "tax on top");
+        Sure(22.77m, "501", Page("Bill No: 501  25/12/2026 18:00", "Pasta  1  12.00  12.00", "Pizza  1  11.00  11.00", "Sub Total  23.00", "Discount 10%  -2.30", "Service charge 10%  2.07", "Total  22.77"), "discount and service");
+        Sure(8.500m, "12", Page("فاتورة رقم 12", "2026/12/25 17:59", "منسف  1  7.000  7.000", "المجموع  7.000", "التوصيل  1.500", "الصافي المطلوب  8.500"), "delivery");
+    }
+
+    public static void TestTaxInsideThePrices() =>
+        Sure(42.90m, "R000117", Page("TAX INVOICE", "Receipt No R000117", "25-12-26 14:49", "Socks 1 X 9.50  9.50", "Belt 1 X 22.90  22.90", "Hat 1 X 10.50  10.50", "ITEM(S) : 3", "TOTAL INCL. GST@6%  RM 42.90", "CASH  RM 50.00", "CHANGE  RM 7.10", "GST @6% INCLUDED IN TOTAL  RM 2.43"), "tax inside");
+
+    public static void TestCashRounding()
+    {
+        Sure(80.90m, "CS00031", Page("DOC NO CS00031", "DATE 25/12/2026", "Seat cover  1  80.91  80.91", "TOTAL SALES (EXCLUDING GST) : 80.91", "ROUNDING  -0.01", "TOTAL SALES (INCLUSIVE OF GST) : 80.90", "CASH : 100.00", "CHANGE : 19.10"), "printed rounding");
+        Sure(102.40m, "10803", Page("CHK 10803", "25/12/2026 18:40", "Juice 1 12.95 12.95", "Chips 1 16.95 16.95", "Bowl 1 57.90 57.90", "SUBTOTAL 87.80", "10% SRV CHG 8.78", "GST @6% 5.81", "TOTAL: 102.39", "0.01", "TOTAL 102.40"), "rounding without a word");
+        Sure(12.35m, "881", Page("Invoice 881", "25/12/2026 10:00", "Pencil 1 1.49 1.49", "Marker 1 5.89 5.89", "Ruler 1 4.99 4.99", "TOTAL 12.37", "ROUNDING ADJUSTMENT -0.02", "CASH 50.00", "CHANGE 37.65"), "the payable total printed nowhere");
+    }
+
+    public static void TestPaymentsProveTheTotal()
+    {
+        Sure(16.670m, "9", Page("فاتورة رقم: 9", "25/12/2026 18:01", "المجموع: 16.670", "نقدا: 20.000", "الباقي: 3.330"), "paid less change");
+        Sure(31.45m, "4410", Page("Invoice # 4410", "25/12/2026 18:01", "TOTAL 31.45", "CASH 20.00", "VISA 11.45"), "two payments");
+    }
+
+    static string Tlv(params (int tag, string value)[] tags)
+    {
+        var b = new List<byte>();
+        foreach (var (tag, value) in tags) { var v = Encoding.UTF8.GetBytes(value); b.Add((byte)tag); b.Add((byte)v.Length); b.AddRange(v); }
+        return Convert.ToBase64String(b.ToArray());
+    }
+
+    public static void TestTaxQrCodes()
+    {
+        string[] bare = { "مؤسسة الواحة", "فاتورة ضريبية مبسطة رقم 5519", "25/12/2026 18:00", "قهوة  57.50", "المبلغ 57.50" };
+        Sure(57.50m, "5519", WithCode(Tlv((1, "Oasis"), (2, "310122393500003"), (3, "2026-12-25T15:00:00Z"), (4, "57.50"), (5, "7.50")), bare), "zatca");
+        Sure(57.50m, "5519", WithCode(Tlv((1, "Oasis"), (2, "310122393500003"), (9, "x"), (4, "57.5"), (5, "7.50"), (200, "?")), bare), "unknown tags");
+        Sure(120.00m, "A-88", WithCode("https://tax.example/q?no=A-88&s=120.00&t=20261225T1800", "Receipt A-88", "25/12/2026 18:00", "Lamp 120.00", "120.00"), "a url with the amount");
+        // A code that says another amount than the paper proves nothing about it.
+        NotSure(WithCode(Tlv((1, "Oasis"), (2, "310122393500003"), (3, "2026-12-25T15:00:00Z"), (4, "99.00"), (5, "7.50")), bare), "code of another sale");
+        foreach (var junk in new[] { "", "AAAA", "====", "{", "{\"a\":", "http://x?&&==", "A:*B:", new string('Q', 9000), "AQ==", "\u0001\u0002" }) Read(WithCode(junk, bare));
+    }
+
+    public static void TestBarcodeThatIsAlsoPrinted()
+    {
+        var r = Read(WithCode("0072215", "CORNER DELI", "25/12/2026 18:00", "Soup 2 5.25 10.50", "Tea 1 1.50 1.50", "Total 12.00", "0072215"));
+        Assert.Equal("0072215", r.InvoiceNo, "barcode number");
+        Assert.True(r.Certain, "barcode certain " + r.InvoiceWhy);
+    }
+
+    // ---- Traps ----
+
+    public static void TestWordsThatLookLikeTheTotal()
+    {
+        string[] Foot(params string[] foot) => new[] { "Invoice No 300", "25/12/2026 11:00", "Rice 2 3.10 6.20", "Milk 3 1.45 4.35" }.Concat(foot).ToArray();
+        Sure(10.55m, "300", Page(Foot("TOTAL QTY 5", "TOTAL 10.55")), "total qty");
+        Sure(10.55m, "300", Page(Foot("TOTAL ITEMS 2", "TOTAL 10.55", "TOTAL SAVINGS 1.20")), "items and savings");
+        Sure(9.55m, "300", Page(Foot("SUB TOTAL 10.55", "DISCOUNT 1.00", "TOTAL 9.55")), "sub total");
+        Sure(11.18m, "300", Page(Foot("TOTAL EXCL. GST 10.55", "GST 6% 0.63", "TOTAL INCL. GST 11.18")), "excl and incl");
+        Sure(25.10m, "300", Page("Invoice No 300", "25/12/2026 11:00", "Fan 1 25.10 25.10", "TOTAL 25.10", "TOTAL (INCLUDED GST 6%): 1.42"), "the tax inside named total");
+        Sure(60.00m, "0042", Page("FİŞ NO 0042", "25/12/2026 11:00", "EKMEK  *12,00", "PEYNİR  *48,00", "TOPKDV  *5,45", "TOPLAM  *60,00", "NAKİT  *60,00"), "topkdv");
+        Sure(24.00m, "188", Page("Facture n° 188", "25/12/2026 11:00", "Menu midi 2 x 10,00  20,00", "TOTAL HT  20,00 €", "TVA 20%  4,00 €", "TOTAL TTC  24,00 €"), "ht and ttc");
+        Sure(116.000m, "71", Page("فاتورة رقم 71", "25/12/2026 11:00", "طاولة  1  100.000  100.000", "الإجمالي قبل الضريبة  100.000", "ضريبة المبيعات 16%  16.000", "الإجمالي  116.000"), "before tax");
+    }
+
+    public static void TestOtherNumbersAreNotTheInvoiceNumber()
+    {
+        Sure(5.000m, "3307", Page("هاتف 0791234567", "الرقم الضريبي 12345678", "رقم الطلب 17", "طاولة 5  الكاشير 2", "رقم الفاتورة 3307", "25/12/2026 18:00", "كنافة 2 2.500 5.000", "المجموع 5.000"), "arabic numbers");
+        Sure(12.00m, "88123", Page("Tel: 06 555 1234", "VAT No: 300011112222003", "Order #45  Table 9", "Cashier: 12", "Invoice No: 88123", "25/12/2026 18:00", "Soup 2 5.25 10.50", "Tea 1 1.50 1.50", "Total 12.00"), "english numbers");
+        // Labels in one row, values under them.
+        Sure(12.00m, "88124", Page("Date          Invoice No    Cashier", "25/12/2026    88124         Omar", "Soup 2 5.25 10.50", "Tea 1 1.50 1.50", "Total 12.00"), "labels above values");
+        // Only an order number: never taken for the invoice's, the number is made.
+        var r = Read(Page("Order No 45", "25/12/2026 18:00", "Soup 2 5.25 10.50", "Tea 1 1.50 1.50", "Total 12.00"));
+        Assert.True(r.Certain && r.InvoiceMade, "order number only: made, got " + r.InvoiceNo + " " + r.InvoiceWhy);
+    }
+
+    // ---- One shop's papers ----
+
+    static string[] Sale(int no, int minute, string label, params decimal[] prices)
+    {
+        var l = new List<string> { "BLUE DOOR BAKERY", "12 Harbour Street" };
+        if (label.Length > 0 || no > 0) l.Add(label + (label.Length > 0 ? " " : "") + no.ToString(CultureInfo.InvariantCulture));
+        l.Add("25/12/2026  " + new DateTime(2026, 12, 25, 9, 0, 0).AddMinutes(minute).ToString("HH:mm", CultureInfo.InvariantCulture));
+        for (int i = 0; i < prices.Length; i++) l.Add($"Item {(char)('A' + i)}   1   {prices[i].ToString("0.00", CultureInfo.InvariantCulture)}   {prices[i].ToString("0.00", CultureInfo.InvariantCulture)}");
+        l.Add("TOTAL   " + prices.Sum().ToString("0.00", CultureInfo.InvariantCulture));
+        l.Add("Thank you");
+        return l.ToArray();
+    }
+
+    static ReadResult Print(ReaderMemory m, string[] lines, DateTime? now = null)
+    {
+        var p = Page(lines);
+        var r = Read(p, m, now);
+        SmartReader.Remember(p, r, m, now ?? Now);
+        return r;
+    }
+
+    public static void TestFirstPaperIsEnough()
+    {
+        var r = Print(new ReaderMemory(), Sale(1201, 5, "Invoice No", 3.25m, 1.40m));
+        Assert.True(r.Certain, "the first paper " + r.TotalWhy + " " + r.InvoiceWhy);
+        Assert.Equal("1201", r.InvoiceNo);
+    }
+
+    public static void TestNumberLearnedWithoutALabel()
+    {
+        var m = new ReaderMemory();
+        for (int i = 0; i < 2; i++) { var r = Print(m, Sale(70155 + i, 5 + 7 * i, "", 3.25m + i, 1.40m)); Assert.True(r.InvoiceMade && r.Certain, "made at first " + r.InvoiceWhy); }
+        for (int i = 2; i < 6; i++) Assert.Equal((70155 + i).ToString(CultureInfo.InvariantCulture), Print(m, Sale(70155 + i, 5 + 7 * i, "", 3.25m + i, 1.40m)).InvoiceNo, "paper " + (i + 1));
+        // A reprint of the first paper keeps the number it was given then.
+        var first = new ReaderMemory();
+        string made = Print(first, Sale(70155, 5, "", 3.25m, 1.40m)).InvoiceNo!;
+        for (int i = 1; i < 6; i++) Print(first, Sale(70155 + i, 5 + 7 * i, "", 3.25m + i, 1.40m));
+        Assert.Equal(made, Print(first, Sale(70155, 5, "", 3.25m, 1.40m)).InvoiceNo, "reprint of the first paper");
+    }
+
+    public static void TestANumberThatNeverChangesIsDropped()
+    {
+        var m = new ReaderMemory();
+        var seen = new HashSet<string>();
+        for (int i = 0; i < 6; i++)
+        {
+            var r = Print(m, Sale(4401122, 5 + 7 * i, "Invoice No", 3.25m + i, 1.40m));
+            if (i == 1) Assert.True(!r.Certain, "the number of the sale before is doubted");
+            if (i >= 3) { Assert.True(r.Certain && r.InvoiceMade, "a constant number is dropped, paper " + (i + 1) + ": " + r.InvoiceNo + " " + r.InvoiceWhy); Assert.True(seen.Add(r.InvoiceNo!), "each sale its own number"); }
+        }
+    }
+
+    public static void TestLayoutChangeIsLearnedAgain()
+    {
+        var m = new ReaderMemory();
+        for (int i = 0; i < 6; i++) Print(m, Sale(100 + i, 5 + 7 * i, "Invoice No", 3.25m + i, 1.40m));
+        int sure = 0;
+        for (int i = 0; i < 6; i++)
+        {
+            var r = Print(m, new[] { "BLUE DOOR", $"Receipt number: 9{i:000}", $"Date: 2026-12-25 15:{10 + i}", "Bread x1  2.00", $"Cake x1  {4 + i}.50", $"Amount to pay  {6 + i}.50", "Come again" });
+            if (r.Certain) { sure++; Assert.Equal<decimal?>(6.50m + i, r.Total); Assert.Equal($"9{i:000}", r.InvoiceNo); }
+        }
+        Assert.True(sure >= 5, "the new layout is read at once, sure " + sure);
+    }
+
+    public static void TestReprints()
+    {
+        var m = new ReaderMemory();
+        var sale = Sale(1201, 5, "Invoice No", 3.25m, 1.40m);
+        string no = Print(m, sale).InvoiceNo!;
+        var copy = Print(m, new[] { "*** DUPLICATE ***" }.Concat(sale).ToArray());
+        Assert.True(copy.Certain && copy.InvoiceNo == no, "today's reprint has its number " + copy.InvoiceNo);
+        // Without a number: the made one is the same with and without the mark, another for another sale.
+        var bare = new[] { "KIOSK", "25/12/2026 17:40", "Gum 2 0.50 1.00", "Water 1 0.75 0.75", "TOTAL 1.75" };
+        string made = Read(Page(bare)).InvoiceNo!;
+        Assert.Equal(made, Read(Page(bare.Concat(new[] { "REPRINT  25/12/2026 17:59" }).ToArray())).InvoiceNo, "made number of the reprint");
+        Assert.True(made != Read(Page(bare.Select(l => l.Replace("17:40", "17:41")).ToArray())).InvoiceNo, "another sale, another number");
+        // Yesterday's sale printed again today.
+        var old = Read(Page(sale), m, Now.AddDays(1).AddHours(2));
+        Assert.True(old.Old && !old.Certain, "yesterday's reprint is old");
+        // A sale of the last minutes of the day, handled after midnight.
+        Assert.True(Read(Page(sale.Select(l => l.Replace("09:05", "23:58")).ToArray()), null, new DateTime(2026, 12, 26, 0, 1, 0)).Certain, "midnight");
+    }
+
+    public static void TestDatesOfOtherCalendars()
+    {
+        string[] With(string date) => new[] { "Invoice No 5", date, "Soup 2 5.25 10.50", "Tea 1 1.50 1.50", "Total 12.00" };
+        foreach (var d in new[] { "25/12/2026 18:00", "12/25/2026 6:00 PM", "2026-12-25T18:00:11", "25.12.26 18:00", "25 Dec 2026 18:00", "Dec 25, 2026 18:00", "٢٥/١٢/٢٠٢٦ ١٨:٠٠", "1405/10/04 18:00", "25 ديسمبر 2026 06:00 م", "25/12/2569 18:00", "25 Aralık 2026 18:00", "25 декабря 2026 18:00" })
+        {
+            var r = Read(Page(With(d)));
+            Assert.Equal<DateTime?>(new DateTime(2026, 12, 25, 18, 0, 0), r.PrintedTime, d);
+            Assert.True(!r.Old, d + " is today");
+        }
+        Assert.True(Read(Page(With("24/12/2026 18:00"))).Old, "yesterday");
+        Assert.True(!Read(Page(With("25/12/2026 18:00").Concat(new[] { "Offer valid until 31/12/2026" }).ToArray())).Old, "an offer's date");
+    }
+
+    public static void TestPapersThatAreNotSales()
+    {
+        var m = new ReaderMemory();
+        for (int i = 0; i < 4; i++) Print(m, Sale(1201 + i, 5 + i, "Invoice No", 3.25m + i, 1.40m));
+        void Is(PaperKind kind, params string[] lines)
+        {
+            foreach (var memory in new[] { new ReaderMemory(), m })
+            {
+                var r = Read(Page(lines), memory);
+                Assert.True(!r.Certain, kind + " must not be certain");
+                if (kind != PaperKind.Unknown) Assert.Equal(kind, r.Kind, kind + " " + lines[0]);
+            }
+        }
+        Is(PaperKind.Refund, "REFUND", "Invoice No 1300", "25/12/2026 18:00", "Soup 2 5.25 10.50", "Tea 1 1.50 1.50", "Total 12.00");
+        Is(PaperKind.Refund, "BLUE DOOR", "Invoice No 1300", "25/12/2026 18:00", "Soup 2 5.25 -10.50", "Tea 1 1.50 -1.50", "Total -12.00");
+        Is(PaperKind.Refund, "فاتورة مرتجع", "رقم الفاتورة 88", "25/12/2026 18:00", "شاي 2 0.500 1.000", "المجموع 1.000");
+        Is(PaperKind.Report, "Z REPORT", "25/12/2026 23:00", "Number of invoices 120", "Cash sales 410.00", "Card sales 220.00", "Net sales 630.00", "Cash in drawer 510.00");
+        Is(PaperKind.Report, "تقرير نهاية اليوم", "عدد الفواتير 55", "نقدي 120.000", "فيزا 80.000", "إجمالي المبيعات 200.000");
+        Is(PaperKind.Kitchen, "KITCHEN", "Order 14  Table 6", "2 x Soup", "1 x Tea");
+        Is(PaperKind.PreBill, "PROFORMA", "Table 6", "25/12/2026 18:00", "Soup 2 5.25 10.50", "Tea 1 1.50 1.50", "Total 12.00");
+        Is(PaperKind.PreBill, "GUEST CHECK", "Table 6", "25/12/2026 18:00", "Soup 2 5.25 10.50", "Tea 1 1.50 1.50", "Total 12.00");
+        Is(PaperKind.Unknown, "MERCHANT 00123", "VISA **** 1234", "APPROVED", "AMOUNT 12.00", "AUTH CODE 991122");
+        // A sale's own footer never makes it a refund.
+        Sure(12.00m, "1300", Page("Invoice No 1300", "25/12/2026 18:00", "Soup 2 5.25 10.50", "Tea 1 1.50 1.50", "Total 12.00", "No refund without receipt", "Exchange within 7 days"), "policy footer");
+    }
+
+    public static void TestAPreBillWithoutAWordIsKnownByItsMissingNumber()
+    {
+        var m = new ReaderMemory();
+        for (int i = 0; i < 5; i++) Print(m, Sale(1201 + i, 5 + i, "Invoice No", 3.25m + i, 1.40m));
+        NotSure(Page(Sale(0, 40, "", 3.25m, 1.40m)), "the shop's papers always carry a number", m);
+    }
+
+    public static void TestAPcWithAWrongClock()
+    {
+        var m = new ReaderMemory();
+        var r = new ReadResult();
+        for (int i = 0; i < 6; i++)
+        {
+            var now = new DateTime(2026, 12, 25, 9, 6 + i, 0);
+            r = Print(m, Sale(1201 + i, 5 + i, "Invoice No", 3.25m + i, 1.40m).Select(l => l.Replace("25/12/2026", "03/01/2019")).ToArray(), now);
+        }
+        Assert.True(r.Certain, "a clock years off prints new sales all the same");
+    }
+
+    // ---- Numbers ----
+
+    public static void TestWaysToPrintMoney()
+    {
+        void Is(decimal total, params string[] lines) => Sure(total, "9", Page(new[] { "Invoice No 9", "25/12/2026 18:00" }.Concat(lines).ToArray()), lines[lines.Length - 1]);
+        Is(6.250m, "Tea 1 1.250 1.250 JOD", "Cake 2 2.500 5.000 JOD", "Total 6.250 JOD");
+        Is(1250.00m, "Tisch 1 1.000,00 1.000,00", "Stuhl 1 250,00 250,00", "Summe 1.250,00 EUR");
+        Is(1234.50m, "Table 1 1 000,50 1 000,50", "Chaise 1 234,00 234,00", "Total TTC 1 234,50 €");
+        Is(12.500m, "شاي ٢ ٢٫٥٠٠ ٥٫٠٠٠", "كعك ٣ ٢٫٥٠٠ ٧٫٥٠٠", "المجموع ١٢٫٥٠٠");
+        Is(1234.50m, "Uhr 1 1'000.50 1'000.50", "Band 1 234.00 234.00", "Total CHF 1'234.50");
+        Is(12500m, "Nasi 1 10,000 10,000", "Teh 1 2,500 2,500", "TOTAL Rp 12,500");
+        Is(12500m, "كباب 1 10,000 10,000", "شاي 1 2,500 2,500", "المجموع 12,500 د.ع");
+        Is(38500m, "Almuerzo 2 16.500 33.000", "Gaseosa 1 5.500 5.500", "TOTAL A PAGAR $ 38.500", "Efectivo 50.000", "Cambio 11.500");
+        Is(125000m, "Rice 2 1,00,000.00 2,00,000.00".Replace("2 1,00,000.00 2,00,000.00", "1 1,00,000.00 1,00,000.00"), "Oil 1 25,000.00 25,000.00", "Total Rs. 1,25,000.00");
+        Is(7.5m, "Pen 2 2.5 5", "Ink 1 2.5 2.5", "Total $ 7.5");
+    }
+
+    public static void TestAmountsThatMayBeAThousandTimesMoreAreNeverSure()
+    {
+        // English words, no currency: Amman prints 12.500 for twelve and a half, Jakarta for twelve thousand five hundred.
+        var p = Page("Invoice No 9", "25/12/2026 18:00", "Tea 1 2.500 2.500", "Cake 1 10.000 10.000", "Total 12.500");
+        NotSure(p, "no currency");
+        Sure(12.500m, "9", p, "a shop of three decimals", new ReaderMemory { Decimals = 3 });
+        Sure(12500m, "9", p, "a shop of whole numbers", new ReaderMemory { Decimals = 0 });
+        // One paper that shows it is enough for the next ones.
+        var m = new ReaderMemory();
+        Print(m, new[] { "Invoice No 8", "25/12/2026 17:00", "Tea 1 0.500 0.500", "Cake 1 10.000 10.000", "Total 10.500" });
+        Sure(12.500m, "9", p, "learned from the paper before", m);
+    }
+
+    public static void TestLabelsLostByTheDriver()
+    {
+        string[] lines = { "???? ???????", "??? ????????: 10432", "???????: 25/12/2026  18:02", "?????? ????   2   2.375   4.750", "?????   1   0.850   0.850", "???????: 5.600", "????: 10.000", "??????: 4.400" };
+        foreach (char c in new[] { '?', '.' })
+        {
+            var r = Read(Page(lines.Select(l => l.Replace('?', c)).ToArray()));
+            Assert.Equal<decimal?>(5.600m, r.Total, "garbled with " + c + " " + r.TotalWhy);
+            Assert.True(r.TotalCertain, "garbled: items and change agree");
+        }
+        // Without the payment one equation is not enough at first; the place is learned from the papers that prove it.
+        var m = new ReaderMemory();
+        ReadResult last = new();
+        for (int i = 0; i < 5; i++)
+        {
+            decimal a = 2.375m + i, sum = a + 0.850m;
+            var l = new List<string> { "???? ???????", "??? ????????: " + (10432 + i), $"???????: 25/12/2026  18:0{i}", $"?????? ????   1   {a:0.000}   {a:0.000}", "?????   1   0.850   0.850", $"???????: {sum:0.000}" };
+            if (i < 4) { l.Add("????: 20.000"); l.Add($"??????: {20 - sum:0.000}"); }
+            last = Print(m, l.ToArray());
+        }
+        Assert.True(last.Certain && last.Total == 7.225m, "learned place with one equation " + last.TotalWhy);
+        Assert.Equal("10436", last.InvoiceNo, "the number learned by its growth " + last.InvoiceWhy);
+    }
+
+    public static void TestManyLanguages()
+    {
+        var r = new (string[] lines, decimal total, string no)[]
+        {
+            (new[] { "FATURA NO: 771", "25.12.2026 12:10", "Çay 2 x 15,00  30,00", "Simit 1 x 12,50  12,50", "ARA TOPLAM  42,50", "KDV %10  4,25", "GENEL TOPLAM  46,75" }, 46.75m, "771"),
+            (new[] { "TICKET N° 5521", "25/12/2026 12:10", "Café 2 x 1,80  3,60", "Croissant 1,20", "TOTAL TTC  4,80 €", "ESPÈCES 5,00", "RENDU 0,20" }, 4.80m, "5521"),
+            (new[] { "FACTURA SIMPLIFICADA Nº 1902", "Fecha 25/12/2026 12:10", "Caña 2 2,10 4,20", "Tapa 1 3,50 3,50", "TOTAL A PAGAR 7,70", "Efectivo 10,00", "Cambio 2,30" }, 7.70m, "1902"),
+            (new[] { "FATURA SIMPLIFICADA N. 88/2026", "25-12-2026 12:10", "Bica 2 0,80 1,60", "Nata 1 1,30 1,30", "TOTAL 2,90 EUR", "Dinheiro 5,00", "Troco 2,10" }, 2.90m, "88/2026"),
+            (new[] { "Rechnung Nr. 30017", "25.12.2026 12:10", "Kaffee 2 x 2,90  5,80", "Kuchen 1 x 3,60  3,60", "Zwischensumme 9,40", "Summe EUR 9,40", "Bar 10,00", "Rückgeld 0,60" }, 9.40m, "30017"),
+            (new[] { "DOCUMENTO N. 0412-0021", "25/12/2026 12:10", "Pizza 2 7,50 15,00", "Acqua 1 1,50 1,50", "SUBTOTALE 16,50", "TOTALE COMPLESSIVO 16,50", "PAGAMENTO CONTANTE 20,00", "RESTO 3,50" }, 16.50m, "0412-0021"),
+            (new[] { "شماره فاکتور: ۵۱۲", "۱۴۰۵/۱۰/۰۴ ۱۲:۱۰", "چای ۲ ۵۰,۰۰۰ ۱۰۰,۰۰۰", "کیک ۱ ۱۵۰,۰۰۰ ۱۵۰,۰۰۰", "جمع کل ۲۵۰,۰۰۰ ریال", "مبلغ قابل پرداخت ۲۵۰,۰۰۰ ریال" }, 250000m, "512"),
+            (new[] { "رسید نمبر 8841", "25/12/2026 12:10", "چائے 2 60.00 120.00", "بسکٹ 1 45.00 45.00", "کل رقم 165.00", "نقد 200.00", "واپس 35.00" }, 165.00m, "8841"),
+            (new[] { "ژمارەی پسوولە: 6120", "25/12/2026 12:10", "چا 2 500 1,000", "کێک 1 2,250 2,250", "کۆی گشتی 3,250 د.ع" }, 3250m, "6120"),
+            (new[] { "No. Struk 00771", "25/12/2026 12:10", "Nasi goreng 2 25.000 50.000", "Es teh 2 6.500 13.000", "Subtotal 63.000", "Pajak 10% 6.300", "Total Bayar 69.300", "Tunai 100.000", "Kembali 30.700" }, 69300m, "00771"),
+            (new[] { "बिल नंबर 45210", "25/12/2026 12:10", "चाय 2 15.00 30.00", "समोसा 4 12.00 48.00", "उप योग 78.00", "जीएसटी 5% 3.90", "कुल राशि 81.90" }, 81.90m, "45210"),
+            (new[] { "ЧЕК № 3315", "25.12.2026 12:10", "Чай 2 x 45.00  90.00", "Пирог 1 x 120.00  120.00", "ИТОГО 210.00", "НАЛИЧНЫМИ 500.00", "СДАЧА 290.00" }, 210.00m, "3315"),
+        };
+        foreach (var (lines, total, no) in r) Sure(total, no, Page(lines), lines[0]);
+    }
+
+    // ---- OCR ----
+
+    static readonly string[] Paper =
+    {
+        "BLUE DOOR BAKERY", "Invoice No: 10432", "25/12/2026 17:48", "Bagel   3   2.40   7.20", "Soup    2   5.25  10.50", "Juice   1   3.15   3.15",
+        "Subtotal   20.85", "VAT 16%   3.34", "Grand Total   24.19", "Cash   30.00", "Change   5.81",
+    };
+
+    public static void TestOcrIsSureOnlyWithArithmeticAndTheExpectedNumber()
+    {
+        NotSure(Ocr(Paper), "a number read once by OCR");
+        var m = new ReaderMemory();
+        SmartReader.Remember(Page(Paper.Select(l => l.Replace("10432", "10431").Replace("17:48", "17:30")).ToArray()), new ReadResult(), m, Now);
+        Sure(24.19m, "10432", Ocr(Paper), "the next number", m);
+    }
+
+    /// <summary>Every digit of a paper replaced by every other one: never sure of a wrong total or number.</summary>
+    public static void TestOneMisreadDigitNeverPasses()
+    {
+        var m = new ReaderMemory();
+        for (int i = 3; i > 0; i--)
+        {
+            var p = Page(Paper.Select(l => l.Replace("10432", (10432 - i).ToString(CultureInfo.InvariantCulture)).Replace("17:48", "17:3" + (5 - i))).ToArray());
+            SmartReader.Remember(p, Read(p, m), m, Now);
+        }
+        int sure = 0, all = 0;
+        for (int l = 0; l < Paper.Length; l++)
+            for (int i = 0; i < Paper[l].Length; i++)
+            {
+                if (!char.IsDigit(Paper[l][i])) continue;
+                for (char d = '0'; d <= '9'; d++)
+                {
+                    if (d == Paper[l][i]) continue;
+                    var lines = Paper.ToArray();
+                    lines[l] = lines[l].Substring(0, i) + d + lines[l].Substring(i + 1);
+                    var r = Read(Ocr(lines), m);
+                    all++;
+                    if (!r.Certain) continue;
+                    sure++;
+                    Assert.True(r.Total == 24.19m && r.InvoiceNo == "10432", $"«{lines[l]}» read as sure {r.Total} {r.InvoiceNo} ({r.TotalWhy}; {r.InvoiceWhy})");
+                }
+            }
+        Assert.True(sure > all / 4, $"a misread elsewhere does not stop the paper: sure {sure} of {all}");
+    }
+
+    public static void TestOneDigitIsRepairedWhenEverythingElseAgrees()
+    {
+        var m = new ReaderMemory();
+        SmartReader.Remember(Page(Paper.Select(l => l.Replace("10432", "10431").Replace("17:48", "17:30")).ToArray()), new ReadResult(), m, Now);
+        Sure(24.19m, "10432", Ocr(Paper.Select(l => l.Replace("Grand Total   24.19", "Grand Total   24.79")).ToArray()), "the total's one digit repaired", m);
+    }
+
+    // ---- Teach ----
+
+    public static void TestTeachALayoutThatProvesNothing()
+    {
+        string[] Bare(string no, string amount) => new[] { "~~~", no, "== ==", amount, "* * *" };
+        var m = new ReaderMemory();
+        for (int i = 0; i < 3; i++)
+        {
+            var p0 = Page(Bare((5510 + 7 * i).ToString(CultureInfo.InvariantCulture), $"{3 + i}.50"));
+            var r0 = Read(p0, m);
+            Assert.True(!r0.TotalCertain, "nothing proves a bare amount");
+            SmartReader.Remember(p0, r0, m, Now);
+        }
+        var shown = Page(Bare("5600", "8.25"));
+        Assert.True(!SmartReader.Teach(shown, 1, 0, m, Now), "a row without an amount is refused");
+        Assert.True(!SmartReader.Teach(shown, 4, 3, m, Now), "a row without a number is refused");
+        Assert.True(SmartReader.Teach(shown, 1, 3, m, Now), "taught");
+        m = JsonSerializer.Deserialize<ReaderMemory>(JsonSerializer.Serialize(m))!;
+        Sure(41.75m, "6100", Page(Bare("6100", "41.75")), "the taught places", m);
+        // A paper of another layout is not read at those places.
+        NotSure(Page("CASH COUNT", "notes 20", "coins 15", "sum 77.00", "by", "Omar", "signed"), "another paper", m);
+    }
+
+    public static void TestTeachIsOverruledOnlyByClearArithmetic()
+    {
+        var m = new ReaderMemory();
+        var lines = Sale(1201, 5, "Invoice No", 3.25m, 1.40m);
+        // He pointed at an item's row by mistake: the items, the total and the payment say otherwise.
+        Assert.True(SmartReader.Teach(Page(lines), 2, 4, m, Now), "taught a wrong row");
+        var r = Read(Page(Sale(1202, 9, "Invoice No", 2.15m, 6.40m).Concat(new[] { "CASH 10.00", "CHANGE 1.45" }).ToArray()), m);
+        Assert.True(!(r.Certain && r.Total != 8.55m), "never sure of the item " + r.Total);
+        // No number on the papers.
+        var none = new ReaderMemory();
+        Assert.True(SmartReader.Teach(Page(Sale(0, 5, "", 3.25m, 1.40m)), -1, 5, none, Now), "taught without a number");
+        var q = Read(Page(Sale(0, 9, "", 2.15m, 6.40m)), none);
+        Assert.True(q.Certain && q.InvoiceMade, "made number " + q.InvoiceWhy);
+    }
+
+    // ---- Strength ----
+
+    public static void TestMemoryStaysSmallAndSurvivesTheConfig()
+    {
+        var m = new ReaderMemory();
+        for (int i = 0; i < 400; i++)
+        {
+            Print(m, Sale(1000 + i, i % 500, "Invoice No", 1.25m + i % 37, 2.40m).Concat(new[] { "Table " + i, "Guest " + (char)('a' + i % 26) + i, "Ref " + i * 7919 }).ToArray());
+            if (i % 50 == 0) m = JsonSerializer.Deserialize<ReaderMemory>(JsonSerializer.Serialize(m))!;
+        }
+        Assert.True(JsonSerializer.Serialize(m).Length < 30_000, "memory " + JsonSerializer.Serialize(m).Length);
+        Assert.True(Print(m, Sale(1400, 77, "Invoice No", 9.25m, 2.40m)).Certain, "still certain");
+        string before = JsonSerializer.Serialize(m);
+        Read(Page(Sale(1401, 78, "Invoice No", 9.25m, 2.40m)), m);
+        Assert.Equal(before, JsonSerializer.Serialize(m), "Read never changes the memory");
+    }
+
+    public static void TestLongPaperIsFast()
+    {
+        var lines = new List<string> { "Invoice No 77", "25/12/2026 18:00" };
+        decimal sum = 0;
+        for (int i = 0; i < 300; i++) { decimal p = 1.05m + i % 41; lines.Add($"Article number {i} of the shelf   1   {p:0.00}   {p:0.00}"); sum += p; }
+        lines.Add($"TOTAL   {sum:0.00}");
+        var page = Page(lines.ToArray());
+        Read(page);
+        var w = Stopwatch.StartNew();
+        for (int i = 0; i < 5; i++) Read(page);
+        Assert.True(w.ElapsedMilliseconds / 5 < 150, "300 rows in " + w.ElapsedMilliseconds / 5 + " ms");
+        Sure(sum, "77", page, "300 rows");
+    }
+
+    public static void TestStrangeInputNeverThrows()
+    {
+        var rnd = new Random(7);
+        const string bits = "0123456789.,-/#%()*xX:;=@ \tABCtotalجمعرقم٠١٢٫٬०१कुल№€$\u200F\u0301\uFFFE\uD83D\uDE00'\"\\|~";
+        var m = new ReaderMemory();
+        for (int n = 0; n < 1500; n++)
+        {
+            var runs = new List<TextRun>();
+            for (int i = rnd.Next(0, 40); i > 0; i--)
+            {
+                var sb = new StringBuilder();
+                for (int k = rnd.Next(0, 30); k > 0; k--) sb.Append(rnd.Next(3) == 0 ? " 12.50 TOTAL 7 25/12/2026"[rnd.Next(25)] : bits[rnd.Next(bits.Length)]);
+                double Any() => rnd.Next(30) switch { 0 => 0, 1 => -5, 2 => 1e9, 3 => double.NaN, _ => rnd.Next(0, 400) };
+                runs.Add(new TextRun(sb.ToString(), Any(), Any(), Any(), rnd.Next(20) == 0 ? Any() : rnd.Next(1, 30), rnd.Next(2) == 0));
+            }
+            var page = new ReceiptPage(runs, "emf", rnd.Next(2) == 0, 0, new[] { bits.Substring(rnd.Next(bits.Length)) });
+            var r = SmartReader.Read(page, m, Now);
+            Assert.True(!r.TotalWhy.StartsWith("reader error", StringComparison.Ordinal), "threw inside: " + r.TotalWhy + " at " + n);
+            SmartReader.Remember(page, r, m, Now);
+            if (page.Rows.Count > 0) SmartReader.Teach(page, rnd.Next(-1, page.Rows.Count), rnd.Next(page.Rows.Count), m, Now);
+        }
+        Assert.True(JsonSerializer.Serialize(m).Length < 50_000, "memory after noise " + JsonSerializer.Serialize(m).Length);
+        Read(new ReceiptPage(Array.Empty<TextRun>(), "emf", true));
+    }
+}
