@@ -52,6 +52,8 @@ public static partial class OutlineReader
     /// <summary>The foot line and the middle of a shape are known to about half a dot.</summary>
     const double Half = 0.6;
     const int MostFaces = 6;
+    /// <summary>The height of the digits, in dots, from which a page may be exact: 11 pixels of a web page on a receipt printer.</summary>
+    const double Least = 15.5;
 
     sealed class Kind { public OutlineShape Shape = null!; public GlyphOutline First = null!; public int Count; public List<Fit> Fits = new(); }
     /// <summary>One shape of the page: G is it in dots, Source as it was given.</summary>
@@ -121,6 +123,8 @@ public static partial class OutlineReader
         // From here on everything is counted in dots of the printer: that is what the points were rounded to.
         double dot = Dot(items, usual);
         usual /= dot;
+        // Far below Least: it could not be exact, and tiny shapes look like everything and take seconds.
+        if (usual < 9) return new OutlineReading { Why = $"{items.Count} shapes, too small to read: letters {usual:0} dots high" };
         Thin(items);
         foreach (var i in items) i.G = Scaled(i.G, 1 / dot);
         var kinds = Kinds(items);
@@ -134,7 +138,7 @@ public static partial class OutlineReader
         items.RemoveAll(Ruled(items).Contains);
         var letters = items.Select(i => i.Letter ?? Unread(i)).ToList();
         ByNeighbours(items, letters);
-        string doubt = Doubt(items, letters);
+        string doubt = Doubt(items, letters, fonts);
         Sizes(letters);
         for (int i = 0; i < letters.Count; i++)
         {
@@ -517,6 +521,8 @@ public static partial class OutlineReader
         var settled = new HashSet<OutlineLetter>();
         foreach (var word in Words(letters))
         {
+            // The Arabic one is the bar of a Latin I.
+            if (word.Count(l => l.Sure && l.Char < '\u0250' && char.IsLetter(l.Char)) >= 2) foreach (var l in word.Where(l => l.Char is '\u0661' or '\u06F1')) l.Char = 'I';
             if (word.All(l => l.Sure)) continue;
             bool latin = word.Any(l => l.Sure && l.Char is >= '0' and <= '9'), arabic = word.Any(l => l.Sure && IsDigit(l.Char) && l.Char > '9');
             bool text = word.Any(l => l.Sure && char.IsLetter(l.Char));
@@ -564,10 +570,13 @@ public static partial class OutlineReader
     static bool IsDigit(char c) => c is (>= '0' and <= '9') or (>= '\u0660' and <= '\u0669') or (>= '\u06F0' and <= '\u06F9');
     static bool IsMark(char c) => c is '.' or ',' or '-' or ':' or '/' or '\'' or '\u066B' or '\u066C';
 
-    static string Doubt(List<Item> items, List<OutlineLetter> letters)
+    static string Doubt(List<Item> items, List<OutlineLetter> letters, OutlineFonts fonts)
     {
         int digits = letters.Count(l => IsDigit(l.Char));
         if (digits == 0) return "no digits";
+        // In very small print a wrong font passes for the right one: no page is exact there.
+        double tall = Middle(items.Where(i => i.Letter is { } l && IsDigit(l.Char)).Select(i => i.G.Height));
+        if (tall < Least) return $"digits only {tall:0} dots high";
         // A mark counts where it touches a digit.
         var words = Words(letters).Where(w => w.Any(l => IsDigit(l.Char))).ToList();
         int unsure = words.Sum(w => w.Count(l => l.Sure ? l.Rivals != "" : (l.Char + l.Rivals).Any(c => IsDigit(c) || IsMark(c))));
@@ -578,7 +587,61 @@ public static partial class OutlineReader
         // Unread shapes side by side, as wide and high as digits and on one line: perhaps a number in another font.
         var blind = items.Where(i => i.Letter == null && !i.Kind.Shape.Box && i.G.Width > 0.35 * i.G.Height && i.G.Width < i.G.Height).OrderBy(i => i.G.X).ToList();
         int side = blind.Count(a => blind.Any(b => b != a && SameLine(a.G, b.G) && Gap(a.G, b.G) < 0.5 * a.G.Height));
-        return side > 1 ? $"{side} unread shapes that may be digits" : "";
+        if (side > 1) return $"{side} unread shapes that may be digits";
+        int odd = Steps(words);
+        if (odd > 0) return $"{odd} gaps between digits that are neither none nor a space";
+        int other = Otherwise(items, words, fonts);
+        return other > 0 ? $"{other} shapes that another font has for another digit" : "";
+    }
+
+    /// <summary>
+    /// The steps of the right font put digits side by side or a space apart. A gap between the two says that the letters are of
+    /// another font: then a number may fall in two, or two become one.
+    /// </summary>
+    static int Steps(List<List<OutlineLetter>> words)
+    {
+        var all = words.SelectMany(w => w).Where(l => (IsDigit(l.Char) || IsMark(l.Char)) && l.Font != ByAgreement).OrderBy(l => l.X0).ToList();
+        int odd = 0;
+        for (int a = 0; a < all.Count; a++)
+        {
+            var next = all.Skip(a + 1).FirstOrDefault(l => Math.Abs(l.Foot - all[a].Foot) < 0.15 * l.Em);
+            if (next != null && next.X0 - all[a].X1 is var gap && gap > 0.04 * next.Em + 1 && gap < 0.17 * next.Em) odd++;
+        }
+        return odd;
+    }
+
+    /// <summary>
+    /// Digits that lie nearer to another digit of some font than to what they were read as, and letters alone or beside a number, as
+    /// high as its digits, that some font has as a digit (its 1 is the l of another).
+    /// </summary>
+    static int Otherwise(List<Item> items, List<List<OutlineLetter>> words, OutlineFonts fonts)
+    {
+        var digits = fonts.Probes().SelectMany(f => f.Chars.Where(c => c.C is >= '0' and <= '9')).ToList();
+        var inNumber = new HashSet<OutlineLetter>(words.SelectMany(w => w));
+        var letters = items.Where(i => i.Letter is { } l && l.Font != ByAgreement && !i.Kind.Shape.Box).ToList();
+        var figures = letters.Where(i => i.Letter!.Char is >= '0' and <= '9').ToList();
+        var alone = new HashSet<OutlineLetter>(Words(letters.Select(i => i.Letter!)).Where(w => w.Count(l => char.IsLetter(l.Char)) < 2).SelectMany(w => w));
+        var seen = new Dictionary<(Kind, char), bool>();
+        int count = 0;
+        foreach (var i in letters)
+        {
+            char c = i.Letter!.Char;
+            bool figure = c is >= '0' and <= '9';
+            if (!figure && (c > '\u0250' || !(alone.Contains(i.Letter) || inNumber.Contains(i.Letter)) || !figures.Any(f => SameLine(f.G, i.G)))) continue;
+            if (!seen.TryGetValue((i.Kind, c), out bool may))
+            {
+                double near = figure ? digits.Where(d => d.C == c).Select(d => Far(i.Kind.Shape, d.Shape)).DefaultIfEmpty(9).Min() : Near(i.G.Height);
+                seen[(i.Kind, c)] = may = digits.Any(d => d.C != c && Far(i.Kind.Shape, d.Shape) < near);
+            }
+            if (may) count++;
+        }
+        return count;
+    }
+
+    static double Far(OutlineShape s, OutlineShape r)
+    {
+        double near = Near(s.H), z = Size(s, r);
+        return z == 0 || s.Centred(r, z, near) is var d && d >= near ? 9 : d;
     }
 
     /// <summary>

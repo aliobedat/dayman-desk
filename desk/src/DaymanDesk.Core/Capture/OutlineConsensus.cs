@@ -130,8 +130,13 @@ public static partial class OutlineReader
                 if (mark == null)
                 {
                     double h = last.G.Height;
-                    if (digit && SameLine(last.G, i.G) && way <= (step + 0.17) * h) { number.Add((i, null)); taken = true; }
-                    else if (way <= 1.08 * step * h && Mark(i.G, last.G) is { } m) { number.Add((i, m)); taken = true; }
+                    if (digit && SameLine(last.G, i.G))
+                    {
+                        // Between a step and a step with a space: nobody knows whether it is one number.
+                        if (way > (step + 0.12) * h && way < (step + 0.23) * h) last.Broken = i.Broken = true;
+                        if (way <= (step + 0.17) * h) { number.Add((i, null)); taken = true; }
+                    }
+                    if (!taken && way <= 1.08 * step * h && Mark(i.G, last.G) is { } m) { number.Add((i, m)); taken = true; }
                 }
                 else if (digit && way <= 1.08 * step * i.G.Height && Mark(last.G, i.G) is { } m && (number.Count == 1 || SameLine(number[number.Count - 2].Item.G, i.G)))
                 {
