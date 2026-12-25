@@ -72,7 +72,7 @@ internal static class Money
                     int c = Lexicon.CurrencyDecimals(t.Text);
                     // A currency counts beside a number or among words of money, not inside a sentence («le», «us», «da»).
                     bool near = i > 0 && t.Height * 3 > Math.Abs(t.X - row.Tokens[i - 1].Right) && row.Tokens[i - 1].Kind == TokenKind.Number
-                        || i + 1 < row.Tokens.Count && row.Tokens[i + 1].Kind == TokenKind.Number || foot;
+                        || i + 1 < row.Tokens.Count && row.Tokens[i + 1].Kind == TokenKind.Number || foot || row.Tokens.Count == 1;
                     if (c >= 0 && near && (currency < 0 || c == 3 || c == 0)) currency = c;
                 }
                 if (t.Kind != TokenKind.Number || t.Unit) continue;
@@ -118,7 +118,8 @@ internal static class Money
             // No currency anywhere: the languages. Three decimals are printed in the Arab world and Tunisia, the others
             // part thousands. A page in English only may be from Amman or Jakarta: a guess, never sure.
             else if (m == '.' && ar) mark = m;
-            else if (other && !ar && !(Speaks("fr") && m == ',')) { }
+            // «2,690» in English is 2690. French prints it in Tunis (three decimals), Arabic in Baghdad and in Tunis.
+            else if (m == ',' && !ar && !Speaks("fr") || other && !ar && m != ',') { }
             else { h.Unsure = true; if (m != '٬') mark = m; }
             if (mark != '\0') Add(digits, 3, open[m]);
         }
@@ -168,6 +169,38 @@ internal static class Money
         return (w * 1000 + f, decimals);
     }
 
+    /// <summary>
+    /// «x 1 110,00  110,00»: an item's row where only the cut makes quantity x price = amount. The other rows of the page may
+    /// well part their thousands with a space («NET A PAYER 1 532,42»).
+    /// </summary>
+    public static void SplitItems(List<TextRow> rows)
+    {
+        foreach (var row in rows)
+        {
+            if (!row.Tokens.Any(t => t.Spaced)) continue;
+            var whole = Values(row.Tokens);
+            var cut = Values(row.Tokens.SelectMany(t => t.Spaced ? t.Text.Split(new[] { ' ' }, 2).Select(x => new Token { Kind = TokenKind.Number, Text = x }) : new[] { t }));
+            if (Multiplies(cut) && !Multiplies(whole)) SplitSpaced(new List<TextRow> { row });
+        }
+    }
+
+    static List<double> Values(IEnumerable<Token> tokens) =>
+        tokens.Where(t => t.Kind == TokenKind.Number && !t.Unit).Select(t => t.Text.Replace(" ", "").Replace("'", "")).Select(t =>
+        {
+            int last = t.LastIndexOfAny(Seps);
+            string d = last < 0 ? t : new string(t.Substring(0, last).Where(char.IsDigit).ToArray()) + "." + t.Substring(last + 1);
+            return double.TryParse(d, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double v) ? v : 0;
+        }).Where(v => v > 0).ToList();
+
+    static bool Multiplies(List<double> v)
+    {
+        for (int c = 0; c < v.Count; c++)
+            for (int a = 0; a < v.Count; a++)
+                for (int b = a + 1; b < v.Count; b++)
+                    if (a != c && b != c && Math.Abs(v[a] * v[b] - v[c]) < 0.006) return true;
+        return false;
+    }
+
     /// <summary>A piece like «2 500,00» cut into its two numbers, on a page that does not part thousands with a space.</summary>
     public static void SplitSpaced(List<TextRow> rows)
     {
@@ -190,10 +223,28 @@ internal static class Money
             }
     }
 
+    /// <summary>The first row with an amount that nothing else looks like: decimals, parted thousands, a currency, or a quantity x price.</summary>
+    static int FirstSure(List<TextRow> rows, Habit h)
+    {
+        foreach (var row in rows)
+        {
+            var n = row.Tokens.Where(t => t.Kind == TokenKind.Number && !t.Unit && !t.Hash).ToList();
+            if (n.Any(t => t.Currency || Parse(t.Text, h) is { } p && (h.Decimals > 0 ? p.decimals > 0 && p.decimals <= h.Decimals : t.Text.IndexOfAny(Seps) > 0))) return row.Index;
+            if (n.Count < 3) continue;
+            var v = n.Select(t => Parse(t.Text, h)?.units ?? 0).Where(u => u > 1000).ToList();
+            foreach (long c in v) foreach (long a in v) foreach (long b in v) if (a < c && b < c && Math.Abs((double)a * b / 1000 - c) < 5) return row.Index;
+        }
+        return 0;
+    }
+
     /// <summary>Every number of the page that may be money.</summary>
     public static List<Amount> Read(List<TextRow> rows, List<Hit>[] hits, Habit h)
     {
         var r = new List<Amount>();
+        // Above the first sure amount and the paper's own data (date, number, cashier) stands the shop's head.
+        int sure = FirstSure(rows, h), head = 0;
+        for (int i = 0; i < sure; i++) if (hits[i].Any(x => x.Role is Role.Date or Role.InvoiceNo or Role.ReceiptNo or Role.InvoiceWord or Role.Order or Role.Other or Role.Item)) head = i + 1;
+        sure = Math.Min(sure, head);
         foreach (var row in rows)
         {
             int lastNumber = row.Tokens.FindLastIndex(t => t.Kind == TokenKind.Number && !t.Unit);
@@ -209,7 +260,8 @@ internal static class Money
                     // An integer is money with a currency or parted thousands; on a page that prints integer amounts also as
                     // the last number of a row, unless its label says it is another number (an invoice, a table, a count).
                     money = separated || t.Currency && t.Text.Length <= 9;
-                    if (!money && (h.Decimals == 0 || h.Short))
+                    // Above the first sure amount stands the shop's head, with its street numbers.
+                    if (!money && (h.Decimals == 0 || h.Short) && row.Index >= sure)
                         money = t.Text.Length <= (h.Decimals == 0 ? 9 : 7) && (i == lastNumber || Labelled(hits[row.Index], i)) && !NumberLabel(hits[row.Index], i) && !(t.Text.Length == 4 && hits[row.Index].LastOrDefault(x => x.To < i).Role == Role.Card && h.Decimals > 0);
                 }
                 if (t.Unit || t.Text.Length > 1 && t.Text[0] == '0' && char.IsDigit(t.Text[1])) money = false;

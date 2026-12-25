@@ -5,11 +5,11 @@ internal enum Role
 {
     None,
     // Amounts.
-    Grand, Total, Net, Amount, Sub, Tax, Discount, Service, Round, Paid, Cash, Card, Change, Balance, Tip, Points,
+    Grand, Total, Net, Amount, Sub, Tax, Discount, Service, Round, Paid, Cash, Card, Change, Balance, Debt, Tip, Points,
     // Around amounts.
     Qty, Item, Incl, Excl, Summary,
     // Numbers of papers, and other numbers.
-    InvoiceNo, ReceiptNo, SerialNo, InvoiceWord, ReceiptWord, No, Other, Date, PrintTime,
+    InvoiceNo, ReceiptNo, SerialNo, InvoiceWord, ReceiptWord, No, Order, Other, Date, PrintTime,
     // The kind of paper.
     Copy, CustomerCopy, Refund, Policy, Report, Kitchen, PreBill, Check, Slip, Voucher,
 }
@@ -39,9 +39,9 @@ internal static class Lexicon
     const int MaxWords = 7;
 
     // Currencies by how many decimals they print (0: 12.500 is twelve thousand; 3: 12.500 is twelve and a half).
-    static readonly HashSet<string> Money0 = Set("idr|rp|iqd|دع|لل|krw|jpy|vnd|clp|cop|pyg|irr|toman|تومان|lbp|syp|ugx|tzs|rwf|xof|xaf|fcfa|cfa|gnf|mga|uzs|won|yen|khr|lak|mmk|dong|gs|تومن");
-    static readonly HashSet<string> Money3 = Set("jod|jd|jds|kwd|kd|bhd|bd|omr|tnd|dt|lyd|دينار|دا|فلس|fils");
-    static readonly HashSet<string> Money2 = Set("usd|eur|euro|euros|gbp|sar|sr|aed|dhs|dh|qar|qr|egp|le|mad|dzd|da|try|tl|inr|rs|pkr|npr|lkr|bdt|tk|myr|rm|sgd|php|thb|cny|rmb|hkd|twd|nt|aud|cad|nzd|zar|r|ngn|kes|ksh|ghs|mxn|brl|ars|pen|uyu|chf|sek|nok|dkk|pln|czk|huf|ron|bgn|rub|руб|р|uah|kzt|azn|gel|amd|ريال|درهم|جنيه|ليره|روپيه|روپے|रु|रुपये|us|jm|bs|etb|ils|nis|شيكل|يورو|دولار|جم|رس|دك|دب|رع|رق|دت|دل|دج|دم|لس|ls|bam|rsd|mkd|mdl|byn|birr|soles|pesos");
+    static readonly HashSet<string> Money0 = Set("idr|rp|iqd|دع|لل|krw|jpy|vnd|clp|cop|pyg|irr|toman|تومان|lbp|syp|ugx|tzs|rwf|xof|xaf|fcfa|cfa|gnf|mga|uzs|won|yen|khr|lak|mmk|dong|gs|crc|mnt|تومن");
+    static readonly HashSet<string> Money3 = Set("jod|jd|jds|kwd|kd|bhd|bd|omr|tnd|dt|lyd|دينار|دا|دك|دب|رع|دت|دل|فلس|fils");
+    static readonly HashSet<string> Money2 = Set("usd|eur|euro|euros|gbp|sar|sr|aed|dhs|dh|qar|qr|egp|le|mad|dzd|da|try|tl|inr|rs|pkr|npr|lkr|bdt|tk|myr|rm|sgd|php|thb|cny|rmb|hkd|twd|nt|aud|cad|nzd|zar|r|ngn|kes|ksh|ghs|mxn|brl|ars|pen|uyu|chf|sek|nok|dkk|pln|czk|huf|ron|bgn|rub|руб|р|uah|kzt|azn|gel|amd|ريال|درهم|جنيه|ليره|روپيه|روپے|रु|रुपये|us|jm|bs|etb|ils|nis|شيكل|يورو|دولار|جم|رس|رق|دج|دم|لس|ls|bam|rsd|mkd|mdl|byn|birr|soles|pesos");
 
     static HashSet<string> Set(string s) => new(s.Split('|'), StringComparer.Ordinal);
 

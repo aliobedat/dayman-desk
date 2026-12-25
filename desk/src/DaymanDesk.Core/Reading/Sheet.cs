@@ -16,6 +16,10 @@ internal sealed class Sheet
     public List<Amount>[] ByRow = null!;
     /// <summary>The percentages printed on the paper (0.16 for «16%»).</summary>
     public List<double> Rates = new();
+    /// <summary>The first and last row of the items, and the first row after them (-1 when there is none).</summary>
+    public int FirstItem = -1, ItemsEnd = -1, Foot = -1;
+    /// <summary>Rows where quantity x price = amount, or that repeat their one price as the amount.</summary>
+    public int Lines;
     /// <summary>The smallest step of the page's money, in thousandths (10 for amounts like 80.91).</summary>
     public long Step = 1;
 
@@ -25,14 +29,34 @@ internal sealed class Sheet
     public static List<Sheet> Read(ReceiptPage page, int? shopDecimals)
     {
         var rows = PageText.Read(page);
+        Func<string, string>? repair = null;
+        int words = Words(rows, page.Exact);
+        if (words < 4)
+            foreach (var fix in TextRepair.For(page))
+            {
+                var fixedRows = PageText.Read(page, fix);
+                int n = Words(fixedRows, page.Exact);
+                if (n <= words + 1) continue;
+                (rows, words, repair) = (fixedRows, n, fix);
+            }
+        Money.SplitItems(rows);
         var r = new List<Sheet> { Make(page, rows, shopDecimals) };
         if (rows.Any(x => x.Tokens.Any(t => t.Spaced)))
         {
-            var split = PageText.Read(page);
+            var split = PageText.Read(page, repair);
             Money.SplitSpaced(split);
             r.Add(Make(page, split, shopDecimals));
         }
         return r;
+    }
+
+    /// <summary>How many phrases of the lexicon the rows show (words of 3 letters or more).</summary>
+    static int Words(List<TextRow> rows, bool exact)
+    {
+        int n = 0;
+        var hits = Lexicon.Find(rows, !exact, out _);
+        for (int r = 0; r < hits.Length; r++) n += hits[r].Count(h => rows[r].Tokens.Skip(h.From).Take(h.To - h.From + 1).Sum(t => t.Canon.Length) >= 3);
+        return n;
     }
 
     static Sheet Make(ReceiptPage page, List<TextRow> rows, int? shopDecimals)
@@ -48,6 +72,7 @@ internal sealed class Sheet
             foreach (var t in row.Tokens)
                 if (t.Kind == TokenKind.Percent && Percent(t.Text) is { } p && !s.Rates.Contains(p)) s.Rates.Add(p);
         s.Label();
+        s.FindFoot();
         long g = 0;
         foreach (var a in s.Amounts) if (a.Money && a.Units != 0) g = Gcd(g, a.Units);
         s.Step = g == 0 ? 1 : g;
@@ -62,6 +87,42 @@ internal sealed class Sheet
     {
         while (b != 0) (a, b) = (b, a % b);
         return a < 0 ? -a : a;
+    }
+
+    void FindFoot()
+    {
+        for (int r = 0; r < Rows.Count; r++)
+        {
+            foreach (var a in ByRow[r])
+            {
+                if (a.Units == 0) continue;
+                if (Sum(a.Role) && FirstItem >= 0) { Foot = r; break; }
+                if (a.Role == Role.None && FirstItem < 0) FirstItem = r;
+            }
+            if (Foot >= 0) break;
+        }
+        if (Foot < 0)
+        {
+            // No total word: the first payment, tax or discount row after which nothing without a label follows.
+            for (int r = Rows.Count - 1; r >= 0; r--)
+            {
+                if (ByRow[r].Count == 0) continue;
+                if (ByRow[r][0].Role == Role.None) break;
+                Foot = r;
+            }
+        }
+        int last = Foot < 0 ? Rows.Count : Foot;
+        for (int r = 0; r < last; r++) if (ByRow[r].Any(a => a.Role == Role.None && a.Units != 0)) ItemsEnd = r;
+        for (int r = 0; r < last; r++) if (Product(Amounts.Where(a => a.Row == r).ToList())) Lines++;
+    }
+
+    /// <summary>One of the row's amounts is the product of two other numbers of it.</summary>
+    static bool Product(List<Amount> row)
+    {
+        if (row.Count is < 3 or > 8) return false;
+        for (int i = row.Count - 1; i >= 0; i--)
+            if (row[i].Money && row[i].Units > 0 && row.Any(q => q != row[i] && q.Units > 0 && row.Any(p => p != q && p != row[i] && p.Units > 0 && p.Money && Math.Abs((double)q.Units * p.Units / 1000 - row[i].Units) <= 5))) return true;
+        return false;
     }
 
     void Label()
@@ -94,10 +155,8 @@ internal sealed class Sheet
         {
             var row = Amounts.Where(a => a.Row == r).ToList();
             if (row.Any(a => a.Money && a.Units > 0 && Sum(a.Role)) && r > 0 && ByRow.Take(r).Any(b => b.Count > 0)) break;
-            if (row.Count < 3 || row.Count > 8 || row.All(a => a.Role == Role.None)) continue;
-            for (int i = row.Count - 1; i >= 0; i--)
-                if (row[i].Money && row[i].Units > 0 && row.Any(q => q != row[i] && q.Units > 0 && row.Any(p => p != q && p != row[i] && p.Units > 0 && p.Money && Math.Abs((double)q.Units * p.Units / 1000 - row[i].Units) <= 5)))
-                { foreach (var a in row) if (a.Role != Role.Discount || !a.Negative) a.Role = Role.None; break; }
+            if (row.All(a => a.Role == Role.None) || !Product(row)) continue;
+            foreach (var a in row) if (a.Role != Role.Discount || !a.Negative) a.Role = Role.None;
         }
     }
 
@@ -145,7 +204,9 @@ internal sealed class Sheet
             if (after.Count > 0) return (Resolve(after, a, false), false);
         }
         if (row.Tokens.Any(t => t.Kind == TokenKind.Word && !Lexicon.IsCurrency(t.Text)) || a.Row == 0) return (Role.None, false);
-        return (Above(a), true);
+        var above = Above(a);
+        // A label alone on the row above its amount is the amount's own; a column's header is borrowed.
+        return (above, !(ByRow[a.Row].Count == 1 && Hits[a.Row - 1].Count == 1));
     }
 
     /// <summary>A row of numbers only: its label is above it, alone or in the same column (never an item table's header).</summary>
@@ -184,7 +245,8 @@ internal sealed class Sheet
         int At(Func<Role, bool> f) => hits.FindIndex(h => f(h.Role));
         bool Has(Role r) => hits.Any(h => h.Role == r);
         if (Has(Role.Tip)) return Role.Tip;
-        if (Has(Role.Balance)) return Role.Balance;
+        if (Has(Role.Debt)) return Role.Debt;
+        if (Has(Role.Balance) && !hits.Any(h => Sum(h.Role) || h.Role is Role.Paid or Role.Cash or Role.Card or Role.Change)) return Role.Balance;
         int sum = At(Sum), incl = At(r => r == Role.Incl), excl = At(r => r == Role.Excl), tax = At(r => r == Role.Tax);
         int disc = At(r => r == Role.Discount), serv = At(r => r == Role.Service), round = At(r => r == Role.Round);
         int pay = At(r => r is Role.Paid or Role.Cash or Role.Card);
