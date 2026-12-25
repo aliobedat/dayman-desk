@@ -8,6 +8,8 @@ sealed partial class Runtime
 {
     public readonly SpoolWatcher Queues;
     readonly GdiGlyphMap _glyphs = new();
+    /// <summary>Listing the fonts and their letters takes a second or two: only for a till that prints from a browser.</summary>
+    readonly Lazy<OutlineFonts> _fonts = new(() => new OutlineFonts(new GdiFontOutlines()));
     /// <summary>A bigger job (a page with pictures) is not kept in samples: 200 of them would fill an old PC's disk.</summary>
     const int MaxSample = 1 << 20;
 
@@ -46,6 +48,11 @@ sealed partial class Runtime
         if (_exited) return;
         Cfg.Update(c => { c.RestoredAtExit = false; c.OwnerExited = false; });
         Queues.Start();
+        if (Cfg.Read(c => c.Shapes.Count > 0)) _ = Task.Run(() =>
+        {
+            try { while (!_fonts.Value.Prepare(TimeSpan.FromMilliseconds(200))) Thread.Sleep(100); }
+            catch (Exception ex) { Log.Warn("fonts: " + ex.Message); }
+        });
     }
 
     /// <summary>Stops reading and puts the printers' settings back. False when one is not confirmed (kept for the next try).</summary>
