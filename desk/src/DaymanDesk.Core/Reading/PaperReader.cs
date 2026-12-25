@@ -47,9 +47,10 @@ internal static class PaperReader
                     case Role.Refund: if (title && (r < first || !money) || whole && !policy && (foot < 0 || r > foot || r <= first)) refund = true; break;
                     case Role.Report: report += whole || title && r < first ? 2 : 1; break;
                     case Role.PreBill: if (title || whole) prebill = true; break;
-                    case Role.Check: if (whole) check = true; break;
+                    // («CHECK # 13603» only names the number.)
+                    case Role.Check: if (whole && !s.Rows[r].Tokens.Any(t => t.Kind is TokenKind.Number or TokenKind.Code)) check = true; break;
                     case Role.Kitchen: if (title) kitchen = true; break;
-                    case Role.Voucher: if (title && r < Math.Max(first, 1) + 1) voucher = true; break;
+                    case Role.Voucher: if (title && r < Math.Max(first, 1) + 1 && !hits.Any(x => x.Role is Role.InvoiceNo or Role.ReceiptNo or Role.InvoiceWord)) voucher = true; break;
                     case Role.Slip: slip++; break;
                     case Role.Paid: case Role.Cash: case Role.Card: case Role.Change: if (s.ByRow[r].Count > 0 || foot >= 0 && r > foot) paid = true; break;
                 }
@@ -120,9 +121,11 @@ internal static class PaperReader
         day.Away = (int)(best - now.Date).TotalDays;
         day.Time = best;
         // The time stands right after the date, or on a row nearby.
-        foreach (int r in new[] { pick.Row, pick.Row + 1, pick.Row - 1, pick.Row + 2, pick.Row - 2 })
+        // «Printed at 17:16» is the sale's own time when the paper has no other one, and is no copy.
+        var near = new[] { pick.Row, pick.Row + 1, pick.Row - 1, pick.Row + 2, pick.Row - 2 }.Where(r => r >= 0 && r < s.Rows.Count).ToList();
+        bool Print(int r) => s.Hits[r].Any(h => h.Role is Role.PrintTime or Role.Copy);
+        foreach (int r in near.Where(r => !Print(r) || pick.Print).Concat(copy ? new List<int>() : near.Where(Print)))
         {
-            if (r < 0 || r >= s.Rows.Count || s.Hits[r].Any(h => h.Role is Role.PrintTime or Role.Copy) && !pick.Print) continue;
             var m = TimeRx.Matches(s.Rows[r].Text).Cast<Match>().OrderBy(x => r == pick.Row && x.Index < pick.At ? 1 : 0).FirstOrDefault(x => int.Parse(x.Groups[1].Value, CultureInfo.InvariantCulture) < 24 && int.Parse(x.Groups[2].Value, CultureInfo.InvariantCulture) < 60);
             if (m == null) continue;
             int h12 = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);

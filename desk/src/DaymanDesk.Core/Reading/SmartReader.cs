@@ -217,7 +217,8 @@ public static class SmartReader
     static void LearnNumbers(Sheet s, Reading r, ReaderMemory memory)
     {
         // (The owner's own row is followed whatever its label says.)
-        var here = NumberReader.Collect(s, r.Codes).Where(c => c.Rank > -1 || memory.Numbers.Any(n => n.Taught && n.Key == c.Key)).GroupBy(c => c.Key).Select(g => g.First()).ToList();
+        bool His(NumberCandidate c) => memory.Numbers.Any(n => n.Taught && n.Key == c.Key);
+        var here = NumberReader.Collect(s, r.Codes, His).Where(c => c.Rank > -1 || His(c)).GroupBy(c => c.Key).Select(g => g.First()).ToList();
         foreach (var n in memory.Numbers) n.Idle++;
         foreach (var c in here)
         {
@@ -266,7 +267,7 @@ public static class SmartReader
             int row = Mine(invoiceRow);
             // Of several numbers on the row, never one that was the same on the sale before.
             LearnedNumber? Known(NumberCandidate c) => memory.Numbers.FirstOrDefault(n => n.Key == c.Key);
-            number = row < 0 ? null : NumberReader.Collect(s, TaxCodes.Read(page.Codes)).Where(c => c.Token.Row == row)
+            number = row < 0 ? null : NumberReader.Collect(s, TaxCodes.Read(page.Codes), c => c.Token.Row == row).Where(c => c.Token.Row == row)
                 .OrderBy(c => Known(c) is { Changed: 0, Same: >= 1 } ? 1 : 0).ThenByDescending(c => Known(c)?.Changed > 0).ThenByDescending(c => c.Rank).ThenByDescending(c => c.Text.Count(char.IsDigit)).FirstOrDefault();
             if (number == null) return false;
         }

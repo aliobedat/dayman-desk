@@ -19,20 +19,28 @@ internal sealed class NumberCandidate
     public bool Coded;
     public LearnedNumber? Learned;
 
-    /// <summary>The digits at its end, and what stands before them: a number that grows keeps its prefix.</summary>
-    public static (string prefix, long value) Split(string text)
+    /// <summary>The digits and the other letters of a number in turns: «0785/SARI/01» is 0785, /SARI/ and 01.</summary>
+    static List<string> Parts(string text)
     {
-        int i = text.Length;
-        while (i > 0 && text.Length - i < 15 && char.IsDigit(text[i - 1])) i--;
-        return i == text.Length ? (text, -1) : (text.Substring(0, i), long.Parse(text.Substring(i), NumberStyles.None, CultureInfo.InvariantCulture));
+        var r = new List<string>();
+        for (int i = 0, a = 0; i < text.Length; i++)
+            if (i + 1 == text.Length || char.IsDigit(text[i]) != char.IsDigit(text[i + 1]) || i - a >= 14) { r.Add(text.Substring(a, i + 1 - a)); a = i + 1; }
+        return r;
     }
 
-    /// <summary>How much b grew over a, null when they are not of one series.</summary>
+    /// <summary>How much b grew over a, null when they are not of one series: one group of digits differs, the rest is the same.</summary>
     public static long? Growth(string a, string b)
     {
-        var (p, x) = Split(a);
-        var (q, y) = Split(b);
-        return x < 0 || y < 0 || p != q ? null : y - x;
+        List<string> x = Parts(a), y = Parts(b);
+        int at = -1;
+        if (x.Count != y.Count) return null;
+        for (int i = 0; i < x.Count; i++)
+        {
+            if (x[i] == y[i]) continue;
+            if (at >= 0 || !char.IsDigit(x[i][0]) || !char.IsDigit(y[i][0])) return null;
+            at = i;
+        }
+        return at < 0 ? 0 : long.Parse(y[at], NumberStyles.None, CultureInfo.InvariantCulture) - long.Parse(x[at], NumberStyles.None, CultureInfo.InvariantCulture);
     }
 }
 
@@ -58,13 +66,15 @@ internal static class NumberReader
         if (s.Exact && memory.Seen.FirstOrDefault(p => p.Paper == content) is { } seen)
             return new NumberFound { No = seen.No, Certain = seen.Sure, Made = seen.Made, Why = "the same paper as before", Row = -1 };
 
-        var all = Collect(s, codes);
+        // The place the owner showed. One whose number then stayed the same on different sales was a mistake.
+        var taught = memory.Numbers.FirstOrDefault(n => n.Taught && !(n.Changed == 0 && n.Same >= 2));
+        var all = Collect(s, codes, c => c.Key == taught?.Key);
         foreach (var c in all) c.Learned = memory.Numbers.FirstOrDefault(n => n.Key == c.Key);
         // A place whose number stayed the same on different sales is another number (a tax number, a licence).
-        all.RemoveAll(c => c.Learned is { Changed: 0, Same: >= 2, Taught: false });
+        all.RemoveAll(c => c.Learned is { Changed: 0, Same: >= 2 });
         if (memory.TaughtNoNumber) return Made(content, "the shop says there is none", s, total, day);
 
-        if (memory.Numbers.FirstOrDefault(n => n.Taught) is { } taught)
+        if (taught != null)
         {
             var c = all.FirstOrDefault(x => x.Key == taught.Key);
             if (c != null) return Found(c, (s.Exact || Expected(c, memory) || c.Twice) && !(c.Learned is { Changed: 0, Same: >= 1 }), "the place the shop showed");
@@ -91,7 +101,7 @@ internal static class NumberReader
 
         // A barcode or a tax code that is also printed.
         if (!all.Any(c => c.Order) && all.Where(c => c.Rank > -1 && c.Coded).OrderByDescending(c => c.Rank).FirstOrDefault() is { } coded) return Found(coded, true, "printed and in a code");
-        return Made(content, "no number printed", s, total, day, memory.Numbered >= 3 || memory.Numbers.Any(n => n.Taught));
+        return Made(content, "no number printed", s, total, day, memory.Numbered >= 3 || taught != null);
     }
 
     static NumberFound Found(NumberCandidate c, bool certain, string why) => new() { No = Cut(c.Text), Certain = certain, Why = why, Row = c.Token.PageRow };
@@ -113,7 +123,8 @@ internal static class NumberReader
 
     // ---- The numbers of the page ----
 
-    public static List<NumberCandidate> Collect(Sheet s, CodeFacts codes)
+    /// <summary>Every number that no item and no amount is. keep: one that counts wherever it stands (the owner's own).</summary>
+    public static List<NumberCandidate> Collect(Sheet s, CodeFacts codes, Func<NumberCandidate, bool>? keep = null)
     {
         var r = new List<NumberCandidate>();
         var ordinals = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -123,8 +134,9 @@ internal static class NumberReader
             var row = s.Rows[i];
             string own = row.Static, above = wordy;
             if (own.Count(char.IsLetter) >= 2) wordy = own;
-            // An item, a total.
-            if (i >= s.FirstItem && i <= s.ItemsEnd && s.FirstItem >= 0 || s.ByRow[i].Any(a => a.Decimals > 0 || a.Token.Text.IndexOfAny(PageText.Seps) > 0 || a.Role != Role.None)) continue;
+            // An item's row, a total's. (A header's number may be taken for the first item: a real label tells.)
+            bool item = i >= s.FirstItem && i <= s.ItemsEnd && s.FirstItem >= 0, amount = s.ByRow[i].Any(a => a.Decimals > 0 || a.Token.Text.IndexOfAny(PageText.Seps) > 0 || a.Role != Role.None);
+            if (amount && keep == null) continue;
             int nth = 0;
             for (int k = 0; k < row.Tokens.Count; k++)
             {
@@ -142,7 +154,7 @@ internal static class NumberReader
                 int o = ordinals.TryGetValue(at, out int n) ? n : 0;
                 ordinals[at] = o + 1;
                 c.Key = at + "|" + o;
-                r.Add(c);
+                if (!(amount || item && c.Rank < 2) || keep?.Invoke(c) == true) r.Add(c);
             }
         }
         // The same number again, or in a code. A number that is another one elsewhere (a tax number) is not it here either.
