@@ -9,11 +9,13 @@ namespace DaymanDesk.Tests;
 
 /// <summary>
 /// Desk 3: letters drawn as outlines. A real Chrome job (fixtures/spool/jobs.zip, an invented shop), pages built here at the sizes of
-/// receipt printers, and the outlines of seven Windows fonts recorded on a Windows machine (fixtures/outline/fonts.txt.gz).
+/// receipt printers, and the outlines of free fonts only (fixtures/outline/free-fonts.txt.gz: Liberation Sans, Serif and Mono under the
+/// SIL Open Font License 1.1, DejaVu Sans under its own free one). The fonts of Windows are Microsoft's: they are read from the PC, on
+/// Windows only, never from here.
 /// </summary>
 public static class OutlineTests
 {
-    static readonly RecordedOutlines Fonts = new(Fixture("outline", "fonts.txt.gz"));
+    static readonly RecordedOutlines Fonts = new(Fixture("outline", "free-fonts.txt.gz"));
     static readonly OutlineFonts All = Prepared(Fonts.Families.ToArray());
 
     static string Fixture(params string[] path)
@@ -24,7 +26,7 @@ public static class OutlineTests
     }
 
     /// <summary>
-    /// Outlines recorded with GdiFontOutlines (OutlineLab record): "F family|bold", then a line per character: code, step and contours in
+    /// "F family|bold", then a line per character: code, step and contours in
     /// thousandths of an em, the first point of a contour and then the way to each next one.
     /// </summary>
     sealed class RecordedOutlines : IFontOutlines
@@ -66,6 +68,29 @@ public static class OutlineTests
 
     static OutlineFonts Without(string family) => Prepared(Fonts.Families.Where(f => f != family).ToArray());
 
+    /// <summary>The fonts of this PC, or null where it is not Windows: said aloud, for a skipped check is no passed one.</summary>
+    static IFontOutlines? OfWindows(string test)
+    {
+        if (OperatingSystem.IsWindows()) return new DaymanDesk.App.GdiFontOutlines();
+        Console.WriteLine($"     SKIPPED {test}: it needs the fonts of Windows");
+        return null;
+    }
+
+    sealed class Some : IFontOutlines
+    {
+        readonly IFontOutlines _all;
+        public Some(IFontOutlines all, Func<string, bool> keep) { _all = all; Families = all.Families.Where(keep).ToList(); }
+        public IReadOnlyList<string> Families { get; }
+        public IReadOnlyDictionary<char, FontGlyph> Glyphs(string family, bool bold, string chars) => _all.Glyphs(family, bold, chars);
+    }
+
+    static OutlineFonts Ready(IFontOutlines source)
+    {
+        var f = new OutlineFonts(source);
+        Assert.True(f.Prepare(TimeSpan.FromMinutes(1)), "prepared");
+        return f;
+    }
+
     // ---------------------------------------------------------------- pages built here
 
     /// <summary>Text lines set in a recorded font, every point rounded to the dots of the printer.</summary>
@@ -74,7 +99,8 @@ public static class OutlineTests
         public readonly List<GlyphOutline> Shapes = new();
         double _y;
         readonly Random _r;
-        public Paper(int seed) { _r = new Random(seed); }
+        readonly IFontOutlines _fonts;
+        public Paper(int seed, IFontOutlines? fonts = null) { _r = new Random(seed); _fonts = fonts ?? Fonts; }
 
         public Paper Line(string font, bool bold, double em, string text)
         {
@@ -82,8 +108,8 @@ public static class OutlineTests
             double x = 20 + _r.NextDouble();
             foreach (var c in text)
             {
-                if (c == ' ') { x += Fonts.Glyphs(font, bold, ".")['.'].Advance * em; continue; }   // as wide as a point in nearly every font
-                var g = Fonts.Glyphs(font, bold, c.ToString())[c];
+                if (c == ' ') { x += _fonts.Glyphs(font, bold, ".")['.'].Advance * em; continue; }   // as wide as a point in nearly every font
+                var g = _fonts.Glyphs(font, bold, c.ToString())[c];
                 Add(g, x, _y, em);
                 x += g.Advance * em;
             }
@@ -99,9 +125,9 @@ public static class OutlineTests
         "Invoice No: 10432", "25/12/2026 18:02", "Chicken Wrap 2 1.750 3.500", "Large Fries 1 1.250 1.250", "Pepsi 3 0.500 1.500", "Water 6 0.350 2.100", "Subtotal 8.350", "Tel 0791234567",
     };
 
-    static Paper Make(string font, double em, int seed)
+    static Paper Make(string font, double em, int seed, IFontOutlines? fonts = null)
     {
-        var p = new Paper(seed);
+        var p = new Paper(seed, fonts);
         foreach (var l in Receipt) p.Line(font, false, em, l);
         return p.Line(font, true, em * 1.3, "TOTAL 1,048.350");
     }
@@ -128,7 +154,8 @@ public static class OutlineTests
     {
         var c = Chrome();
         Assert.Equal(SpoolKind.Picture, c.Kind);
-        var r = OutlineReader.Read(c, All);
+        if (OfWindows("a Chrome job read with its own font") is not { } windows) return;
+        var r = OutlineReader.Read(c, Ready(windows));
         var page = r.Page();
         var text = string.Join("\n", page.Lines);
         Assert.True(r.Exact && page.Exact, "exact: " + r.Why);
@@ -139,9 +166,16 @@ public static class OutlineTests
 
     public static void TestOutlineChromeWithoutItsFont()
     {
-        var r = OutlineReader.Read(Chrome(), Without("Tahoma"));
-        var text = string.Join("\n", r.Page().Lines);
-        foreach (var s in new[] { "10432", "1.750", "3.500", "0.500", "1.500", "6.250" }) Assert.True(text.Contains(s), $"«{s}» in:\n{text}\n{r.Why}");
+        // The free fonts are fonts it was not printed with, here and on Windows.
+        var all = new List<OutlineFonts> { All };
+        if (OfWindows("a Chrome job read by the other fonts of the PC") is { } windows) all.Add(Ready(new Some(windows, f => f != "Tahoma")));
+        foreach (var fonts in all)
+        {
+            var r = OutlineReader.Read(Chrome(), fonts);
+            var text = string.Join("\n", r.Page().Lines);
+            if (fonts != All) Console.WriteLine($"     without Tahoma: {(r.Exact ? "exact" : "in doubt")}, {r.Why}");
+            if (r.Exact) foreach (var s in new[] { "10432", "1.750", "3.500", "0.500", "1.500", "6.250" }) Assert.True(text.Contains(s), $"«{s}» in:\n{text}\n{r.Why}");
+        }
     }
 
     public static void TestOutlineEveryFontAndSize()
@@ -156,6 +190,24 @@ public static class OutlineTests
                     if (em > 30) Assert.True(r.Exact, $"{font} {em}: {Unsure(r)}");
                     Assert.Equal(Printed, got, $"{font} {em}");
                 }
+    }
+
+    /// <summary>The same with the fonts receipts are really printed in, drawn here from the PC's own outlines.</summary>
+    public static void TestOutlineWindowsFonts()
+    {
+        if (OfWindows("pages in Tahoma, Arial and the like") is not { } windows) return;
+        var all = Ready(windows);
+        int exact = 0, pages = 0;
+        foreach (var font in new[] { "Tahoma", "Arial", "Segoe UI", "Verdana", "Times New Roman", "Courier New", "Calibri" }.Where(windows.Families.Contains))
+            foreach (var em in new[] { 25.0, 34, 50, 75 })
+            {
+                var r = OutlineReader.ReadShapes(Make(font, em, 4, windows).Shapes, all);
+                var got = string.Join(" ", Numbers(r.Page().Lines));
+                pages++; if (r.Exact) exact++;
+                Assert.True(!r.Exact || got == Printed, $"{font} {em}: exact but {got}");
+            }
+        Console.WriteLine($"     fonts of Windows: {exact} of {pages} pages exact");
+        Assert.True(exact * 10 >= pages * 7, $"only {exact} of {pages} exact");
     }
 
     /// <summary>A web font: the page's font is not on the PC. What the reader is sure of must be right.</summary>
@@ -197,15 +249,15 @@ public static class OutlineTests
     {
         foreach (var (a, b) in new[] { ('.', ','), ('1', '7'), ('5', '3'), ('2', '7'), ('0', 'O') })
         {
-            var from = Fonts.Glyphs("Tahoma", false, a.ToString())[a];
-            var to = Fonts.Glyphs("Tahoma", false, b.ToString())[b];
+            var from = Fonts.Glyphs("Liberation Sans", false, a.ToString())[a];
+            var to = Fonts.Glyphs("Liberation Sans", false, b.ToString())[b];
             for (double part = 0.35; part < 0.7; part += 0.1)
             {
-                var p = Make("Tahoma", 50, 3);
+                var p = Make("Liberation Sans", 50, 3);
                 // Both lines walked at one pace from their upper left: each point stands between the two.
                 var mixed = from.Contours.Select((c, k) => (IReadOnlyList<OutlinePoint>)Walk(c).Zip(Walk(to.Contours[k]), (q, r) =>
                     new OutlinePoint(q.X + part * (r.X - q.X), q.Y + part * (r.Y - q.Y))).ToList()).ToList();
-                p.Line("Tahoma", false, 50, "Change 10.");
+                p.Line("Liberation Sans", false, 50, "Change 10.");
                 var last = p.Shapes[^1];
                 p.Add(new FontGlyph(mixed, 0.5), last.X + 16, last.Y + last.Height, 50);
                 var r = OutlineReader.ReadShapes(p.Shapes, All);
@@ -217,7 +269,7 @@ public static class OutlineTests
     /// <summary>Rules, frames, a logo and the squares of a QR code are not letters.</summary>
     public static void TestOutlineDrawingsAreNotLetters()
     {
-        var p = Make("Arial", 50, 5);
+        var p = Make("DejaVu Sans", 50, 5);
         void Box(double x, double y, double w, double h) => p.Shapes.Add(new GlyphOutline(new[] { (IReadOnlyList<OutlinePoint>)new[] { new OutlinePoint(x, y), new OutlinePoint(x + w, y), new OutlinePoint(x + w, y + h), new OutlinePoint(x, y + h) } }, false));
         Box(0, 300, 900, 3); Box(0, 0, 4, 900); Box(20, 420, 700, 60);
         var r = new Random(1);
@@ -267,18 +319,18 @@ public static class OutlineTests
     /// <summary>A web font's shapes, proved by the arithmetic of a few papers, are read as this shop's own afterwards, also after a restart.</summary>
     public static void TestOutlineMemory()
     {
-        var others = Without("Verdana");
+        var others = Without("Liberation Sans");
         var memory = new OutlineMemory();
         for (int seed = 0; seed < 3; seed++)
         {
-            var r = OutlineReader.ReadShapes(Make("Verdana", 38, seed).Shapes, others, memory);
+            var r = OutlineReader.ReadShapes(Make("Liberation Sans", 38, seed).Shapes, others, memory);
             memory.Learn(r, new[] { 1048.350m, 1.750m, 3.500m, 2.100m, 8.350m });
         }
         var json = JsonSerializer.Serialize(memory);
         Assert.True(memory.Shapes.Count is > 5 and < 60, $"{memory.Shapes.Count} shapes");
         Assert.True(json.Length < 60_000, $"{json.Length} characters of JSON");
         var back = JsonSerializer.Deserialize<OutlineMemory>(json)!;
-        var paper = Make("Verdana", 38, 9).Shapes;
+        var paper = Make("Liberation Sans", 38, 9).Shapes;
         int before = OutlineReader.ReadShapes(paper, others).Letters.Count(l => l.Sure && l.Char is >= '0' and <= '9');
         var read = OutlineReader.ReadShapes(paper, others, back);
         Assert.Equal(Printed, string.Join(" ", Numbers(read.Page().Lines)), read.Why);

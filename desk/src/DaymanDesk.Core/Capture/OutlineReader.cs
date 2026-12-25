@@ -145,6 +145,8 @@ public static partial class OutlineReader
             var l = letters[i];
             l.X0 *= dot; l.X1 *= dot; l.Foot *= dot; l.Em *= dot; l.Shape = items[i].Source; l.Bold |= items[i].Thick > 0;
         }
+        // The rows are built from places alone: a number must come out of them as it stands here.
+        if (doubt == "" && !Same(words: Words(letters).Select(w => string.Concat(w.Select(l => l.Char))), rows: new OutlineReading { Letters = letters }.Page().Runs.Select(r => r.Text))) doubt = "a number joined or cut in its row";
         return new OutlineReading
         {
             Letters = letters,
@@ -152,6 +154,15 @@ public static partial class OutlineReader
             Why = $"{items.Count} shapes, {kinds.Count} different, {known} by font ({string.Join(", ", faces.Select(f => f.Family + (f.Bold ? " bold" : "")).Distinct())}), {guessed} by consensus" + (doubt == "" ? "" : "; " + doubt),
         };
     }
+
+    static bool Same(IEnumerable<string> words, IEnumerable<string> rows)
+    {
+        static string Plain(string s) => string.Concat(s.Select(c => IsDigit(c) && c > '9' ? (char)('0' + (c & 0xF)) : Look(c)));
+        static List<string> Of(IEnumerable<string> all) => all.SelectMany(s => Figures.Matches(Plain(s)).Cast<System.Text.RegularExpressions.Match>()).Select(m => m.Value).OrderBy(v => v, StringComparer.Ordinal).ToList();
+        return Of(words).SequenceEqual(Of(rows));
+    }
+
+    static readonly System.Text.RegularExpressions.Regex Figures = new("[0-9](?:[0-9.,:/-]*[0-9])?", System.Text.RegularExpressions.RegexOptions.Compiled);
 
     /// <summary>
     /// The step between two dots in the unit of the page: what the ways between the first points of all contours have in common (the
@@ -212,18 +223,15 @@ public static partial class OutlineReader
     static GlyphOutline Scaled(GlyphOutline g, double k) => Math.Abs(k - 1) < 1e-9 ? g : new GlyphOutline(g.Contours.Select(c =>
         (IReadOnlyList<OutlinePoint>)c.Select(p => new OutlinePoint(p.X * k, p.Y * k)).ToList()).ToList(), g.EvenOdd);
 
-    /// <summary>The size of a letter is measured to a dot; the letters of one font and nearly one size are of one size.</summary>
+    /// <summary>The size of a letter is measured to a dot; letters of nearly one size are of one size.</summary>
     static void Sizes(List<OutlineLetter> letters)
     {
-        foreach (var font in letters.Where(l => l.Score > 0).GroupBy(l => (l.Font, l.Bold)))
+        var all = letters.Where(l => l.Score > 0).OrderBy(l => l.Em).ToList();
+        for (int from = 0, to; from < all.Count; from = to)
         {
-            var all = font.OrderBy(l => l.Em).ToList();
-            for (int from = 0, to; from < all.Count; from = to)
-            {
-                for (to = from; to < all.Count && all[to].Em <= 1.05 * all[from].Em; to++) { }
-                double em = all.GetRange(from, to - from).Average(l => l.Em);
-                for (int i = from; i < to; i++) all[i].Em = em;
-            }
+            for (to = from; to < all.Count && all[to].Em <= 1.05 * all[from].Em; to++) { }
+            double em = all.GetRange(from, to - from).Average(l => l.Em);
+            for (int i = from; i < to; i++) all[i].Em = em;
         }
     }
 
@@ -465,6 +473,8 @@ public static partial class OutlineReader
         {
             var r = c.Shape;
             if (r.Contours != s.Contours || Math.Abs(r.T * p.K - top) > wide || Math.Abs(r.B * p.K - top - s.H) > wide || Math.Abs(r.W * p.K - s.W) > wide + 0.5) continue;
+            // A point and a comma differ by a dot or two in small print: both edges must be where the font has them.
+            if (Look(c.C) is '.' or ',' && (Math.Abs(r.T * p.K - top) > 1.1 || Math.Abs(r.B * p.K - top - s.H) > 1.1)) continue;
             double x = mid - p.K * (r.L + r.R) / 2, y = s.T - top;
             if (s.Distance(r, p.K, x, y, wide + Half) >= wide + Half) continue;
             double d = s.Settled(r, p.K, x, y, Half, wide);
@@ -590,7 +600,7 @@ public static partial class OutlineReader
         if (side > 1) return $"{side} unread shapes that may be digits";
         int odd = Steps(words);
         if (odd > 0) return $"{odd} gaps between digits that are neither none nor a space";
-        int other = Otherwise(items, words, fonts);
+        int other = Otherwise(items, words, fonts) + Mixed(items, words);
         return other > 0 ? $"{other} shapes that another font has for another digit" : "";
     }
 
@@ -636,6 +646,16 @@ public static partial class OutlineReader
             if (may) count++;
         }
         return count;
+    }
+
+    /// <summary>Letters that look like a digit, right beside a digit or its point, as high as a digit and on its foot line: the O of X1O is a nought.</summary>
+    static int Mixed(List<Item> items, List<List<OutlineLetter>> words)
+    {
+        var figures = items.Where(i => i.Letter is { } l && IsDigit(l.Char)).ToList();
+        var marks = new HashSet<OutlineLetter>(words.SelectMany(w => w).Where(l => IsMark(l.Char)));
+        var near = figures.Concat(items.Where(i => i.Letter != null && marks.Contains(i.Letter))).ToList();
+        return items.Count(i => i.Letter is { } l && "OoQDCclIiSsBZzGgqbTtJ|!".IndexOf(l.Char) >= 0 && figures.Any(f => SameLine(f.G, i.G))
+            && near.Any(f => Gap(f.G, i.G) < 0.35 * i.G.Height && f.Mid > i.G.Y && f.Mid < i.G.Y + 1.2 * i.G.Height));
     }
 
     static double Far(OutlineShape s, OutlineShape r)

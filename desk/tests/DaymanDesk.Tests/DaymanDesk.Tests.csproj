@@ -12,6 +12,8 @@
     <!-- The invented tills of the end-to-end test: the same sales are read here on every platform. -->
     <Compile Include="..\SpoolE2E\Shops.cs" Link="Shops.cs" />
     <ProjectReference Include="..\..\src\DaymanDesk.Core\DaymanDesk.Core.csproj" />
+    <!-- Used on Windows only: the tests of drawn letters take the PC's own fonts there. -->
+    <Compile Include="..\..\src\DaymanDesk.App\GdiFontOutlines.cs" Link="GdiFontOutlines.cs" />
   </ItemGroup>
 
 </Project>
