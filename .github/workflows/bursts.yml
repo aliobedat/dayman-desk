@@ -1,0 +1,47 @@
+# Desk 3: receipts drawn right after each other on Windows 11, many times over: a slip under another receipt shows now and then,
+# so one green run says nothing. Also without Desk, to see what Windows does by itself.
+name: bursts
+on:
+  push:
+    branches: ['desk3']
+    paths: ['desk/src/DaymanDesk.App/Spool*', 'desk/src/DaymanDesk.App/DriverSlip.cs', 'desk/tests/SpoolE2E/Bursts.cs', '.github/workflows/bursts.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: bursts-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  bursts:
+    runs-on: windows-11-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2]
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build
+        shell: pwsh
+        run: |
+          $d = "desk/src/DaymanDesk.App/tessdata"
+          New-Item -ItemType Directory -Force $d | Out-Null
+          foreach ($l in "ara", "eng") { Invoke-WebRequest "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/$l.traineddata" -OutFile "$d/$l.traineddata" }
+          dotnet build desk/src/DaymanDesk.App -c Release
+          if ($LASTEXITCODE) { exit 1 }
+          dotnet build desk/tests/SpoolE2E -c Release -o desk/e2e
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Bursts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          reg add 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Printers' /v ShowJobTitleInEventLogs /t REG_DWORD /d 1 /f
+          wevtutil sl Microsoft-Windows-PrintService/Operational /e:true /ms:20000000
+          Set-Service Spooler -StartupType Automatic; Restart-Service Spooler
+          Add-Content "$env:windir\System32\drivers\etc\hosts" "`n127.0.0.1 daymanjo.com"
+          [Environment]::SetEnvironmentVariable('CI', 'true', 'Machine')
+          & desk/e2e/SpoolE2E.exe bursts desk/src/DaymanDesk.App/bin/Release/net48/DaymanDesk.exe 24
+          exit $LASTEXITCODE
