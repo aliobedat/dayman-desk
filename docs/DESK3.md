@@ -84,8 +84,11 @@ total word in any of the lexicon's languages. Against: words for subtotal, tax, 
   Glyph numbers become characters with the same font on the same PC (`GdiGlyphMap`), or the font inside the job.
 - `DeskAgent.Papers` (Core), one lane per printer, strictly in order. RAW text: `EscPosText` puts each character in its column and
   reads the rows back (Arabic sent turned, shaped or in reading order gives the same paper). Outlines: `OutlineReader`, and only a
-  page it calls exact is text. Anything else is drawn large in black and white (`MetafileRenderer`) and read twice by the OCR;
-  both must give the same sale. A paper that is not certain waits up to 3 s for the next job; the two are read as one only when
+  page it calls exact, with every number in one font of this PC, is text. Anything else is drawn large in black and white
+  (`MetafileRenderer`; the letters of a v4 job by `OutlineRaster`) and read by the OCR, up to five times: the page, then each
+  number again on its own as digits only (`OcrPages`), at two or three sizes. Two certain readings must give the same sale and
+  none may disagree. A page cut by the edge of the paper is never certain: Windows drops the points of its numbers there, and
+  the OCR would see the same. On a picture no number is made for a paper that holds one nothing explains. A paper that is not certain waits up to 3 s for the next job; the two are read as one only when
   just the join is a certain sale.
 - Certain: the same registration as the old path (`RegisterAsync`). Three sale-like papers in a row that stay unsure: the
   owner's dashboard gets the rows (`/fields`), and his choice teaches the reader. Reports carry rows with places of papers that
@@ -100,7 +103,9 @@ total word in any of the lexicon's languages. Against: words for subtotal, tax, 
   dead it removes the printed jobs Windows kept.
 - Shadow: in a shop on ports the new reader also reads each receipt after everything is done and only counts (same, different,
   only new, only old); one report a day.
-- End to end on real Windows: `desk/tests/SpoolE2E`, `.github/workflows/spool-e2e.yml`.
+- End to end on real Windows: `desk/tests/SpoolE2E`, `.github/workflows/spool-e2e.yml` (Server 2022 and 2025, Windows 11 on ARM).
+  The ARM runner has only the PCL6 class driver, which refuses every RAW job (event 372) with or without Desk: the test says SKIP
+  and its tills print the same receipts by drawing.
 - Next, not built: a POS that sends receipts straight to a printer's IP from this PC (`App/PrinterTap.cs`: a raw socket with
   `SIO_RCVALL` rebuilds each TCP stream to port 9100-9109 as one job, and the slip goes to the same IP before the next stream).
   The lab saw such bytes on Windows Server.
