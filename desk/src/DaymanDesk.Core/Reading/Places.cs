@@ -46,7 +46,7 @@ internal static class Places
     {
         foreach (var row in s.Rows)
         {
-            if (row.Static.Length < 3 || row.Index >= s.FirstItem && row.Index <= s.ItemsEnd && s.FirstItem >= 0) continue;
+            if (row.Static.Length < 3 || s.ByRow[row.Index].Any(a => a.Role == Role.None) || row.Index >= s.FirstItem && row.Index <= s.ItemsEnd && s.FirstItem >= 0) continue;
             uint h = 2166136261;
             foreach (char c in row.Static) { h ^= c; h *= 16777619; }
             yield return (h % 1679616).ToString("x", System.Globalization.CultureInfo.InvariantCulture);
@@ -54,6 +54,14 @@ internal static class Places
     }
 
     static string LayoutOf(Sheet s) => string.Join(" ", Marks(s).Distinct().Take(16));
+
+    /// <summary>What the paper has in common with those before: the names of its items fall out.</summary>
+    static string LayoutOf(Sheet s, LearnedPlace p)
+    {
+        var here = new HashSet<string>(Marks(s));
+        var both = p.Layout.Split(' ').Where(here.Contains).ToList();
+        return both.Count >= 2 ? string.Join(" ", both) : LayoutOf(s);
+    }
 
     /// <summary>A paper that proves nothing: the place of the best guess, which counts when it goes on being it.</summary>
     public static void Guess(Sheet s, ReaderMemory memory, long value, int row)
@@ -70,11 +78,18 @@ internal static class Places
         if (mine.Last != amount) mine.Guesses = Math.Min(mine.Guesses + 1, 50);
         mine.Last = amount;
         mine.Idle = 0;
-        mine.Layout = LayoutOf(s);
+        mine.Layout = LayoutOf(s, mine);
         Trim(memory);
     }
 
-    static LearnedPlace New(Sheet s, int row, long value) => new() { Nth = NthOf(s, row, value), Key = s.Rows[row].Static, Above = AboveOf(s, row), Below = BelowOf(s, row), FromEnd = s.Rows.Count - 1 - row };
+    static LearnedPlace New(Sheet s, int row, long value) => new()
+    {
+        Nth = NthOf(s, row, value), Key = s.Rows[row].Static, Above = AboveOf(s, row), Below = BelowOf(s, row), FromEnd = s.Rows.Count - 1 - row,
+        Turn = Enumerable.Range(row + 1, s.Rows.Count - 1 - row).Count(r => s.ByRow[r].Count > 0 && s.Rows[r].Static == s.Rows[row].Static), Tail = TailOf(s, row),
+    };
+
+    /// <summary>How many rows with money stand under this one.</summary>
+    static int TailOf(Sheet s, int row) => Enumerable.Range(row + 1, s.Rows.Count - 1 - row).Count(r => s.ByRow[r].Count > 0);
 
     static void Trim(ReaderMemory memory)
     {
@@ -87,14 +102,19 @@ internal static class Places
         var rows = new List<int>();
         for (int r = 0; r < s.Rows.Count; r++) if (Pick(s, r, p.Taught, p.Nth) != null && Same(s, s.Rows[r].Static, p.Key)) rows.Add(r);
         if (rows.Count == 0) return null;
+        var all = rows;
         int FromEnd(int r) => s.Rows.Count - 1 - r;
         // A row of numbers only is told by the rows around it; without words there too, by how far from the end it stands. A row
         // of lost letters («???????: 5.600») by its shape, when no other row has it.
         if (!words && !(rows.Count == 1 && p.Key.Count(c => c != ' ' && c != '9') >= 4))
+        {
             rows = rows.Where(r => p.Above.Length > 0 ? Same(s, AboveOf(s, r), p.Above) : FromEnd(r) == p.FromEnd && Same(s, BelowOf(s, r), p.Below)).ToList();
+            // Under the items, whose names change: by the amounts that stand below it.
+            if (rows.Count == 0 && p.Tail is { } tail) rows = all.Where(r => TailOf(s, r) == tail).ToList();
+        }
         else if (rows.Count > 1 && rows.Any(r => Same(s, AboveOf(s, r), p.Above))) rows = rows.Where(r => Same(s, AboveOf(s, r), p.Above)).ToList();
         if (rows.Count == 0) return null;
-        return Pick(s, rows.OrderBy(r => Math.Abs(FromEnd(r) - p.FromEnd)).First(), p.Taught, p.Nth);
+        return Pick(s, rows.OrderBy(r => Math.Abs(all.Count - 1 - all.IndexOf(r) - p.Turn)).ThenBy(r => Math.Abs(FromEnd(r) - p.FromEnd)).First(), p.Taught, p.Nth);
     }
 
     static List<Amount> Of(Sheet s, int r) => s.ByRow[r].Where(a => a.Units > 0 && !a.Negative).ToList();
@@ -111,6 +131,7 @@ internal static class Places
     public static Amount? Pick(Sheet s, int r, bool any = false, int nth = -1)
     {
         var l = Of(s, r);
+        if (s.Costs(r) is { } costs) return costs;
         if (nth > 0 && nth < l.Count) return l[l.Count - 1 - nth];
         if (nth == 0 && l.Count > 0) return l[l.Count - 1];
         if (l.Count == 0 && any) l = s.Amounts.Where(a => a.Row == r && a.Units > 0 && !a.Token.Unit).ToList();
@@ -159,7 +180,7 @@ internal static class Places
         {
             if (At(s, p) is not { } a) { p.Idle++; continue; }
             p.Idle = 0;
-            if (a.Units == value) { p.Wins = Math.Min(p.Wins + 1, 50); p.FromEnd = s.Rows.Count - 1 - a.Row; p.Layout = LayoutOf(s); if (a.Row == row) known = true; }
+            if (a.Units == value) { p.Wins = Math.Min(p.Wins + 1, 50); p.FromEnd = s.Rows.Count - 1 - a.Row; p.Layout = LayoutOf(s, p); if (a.Row == row) known = true; }
             else { p.Losses++; if (p.Losses >= 3 && p.Losses > p.Wins || taught) memory.Totals.Remove(p); }
         }
         if (!known)

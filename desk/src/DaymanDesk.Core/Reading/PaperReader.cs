@@ -22,7 +22,14 @@ internal static class PaperReader
 {
     // ---- The kind ----
 
-    public static PaperKind Kind(Sheet s, TotalFound total, CodeFacts codes)
+    /// <summary>A heading that says «no sale» but that the owner's own sales carry («DELIVERY ORDER», «سند قبض»).</summary>
+    static bool Doubtful(Role r) => r is Role.PreBill or Role.Kitchen or Role.Check or Role.Voucher or Role.Slip;
+
+    /// <summary>Those headings of this paper, for the memory.</summary>
+    public static IEnumerable<string> Headings(Sheet s) => s.Rows.Where(r => r.Static.Length >= 3 && s.Hits[r.Index].Any(h => Doubtful(h.Role))).Select(r => r.Static);
+
+    /// <summary>known: headings of papers the owner showed as his sales.</summary>
+    public static PaperKind Kind(Sheet s, TotalFound total, CodeFacts codes, List<string> known)
     {
         bool money = s.Amounts.Any(a => a.Money && a.Units != 0);
         int first = Enumerable.Range(0, s.Rows.Count).FirstOrDefault(r => s.ByRow[r].Any(a => a.Units != 0));
@@ -36,8 +43,13 @@ internal static class PaperReader
             int words = s.Rows[r].Tokens.Count(t => t.Kind == TokenKind.Word && t.Canon.Length > 1);
             bool amounts = s.ByRow[r].Any(a => a.Decimals > 0 || a.Units >= 1000 && a.Token.Currency);
             bool policy = hits.Any(h => h.Role == Role.Policy);
+            // «Ticket original 5028» beside the paper's own number: something is given back or exchanged.
+            if (hits.Any(h => h.Role == Role.Origin) && s.Rows[r].Tokens.Any(t => t.Kind is TokenKind.Number or TokenKind.Code)
+                && Enumerable.Range(0, s.Rows.Count).Any(i => i != r && s.Hits[i].Any(h => h.Role is Role.InvoiceNo or Role.ReceiptNo or Role.InvoiceWord or Role.No) && s.Rows[i].Tokens.Any(t => t.Kind is TokenKind.Number or TokenKind.Code))) refund = true;
+            bool his = known.Any(k => Places.Same(s, k, s.Rows[r].Static));
             foreach (var h in hits)
             {
+                if (his && Doubtful(h.Role)) continue;
                 int covers = h.To - h.From + 1;
                 bool title = !amounts && !policy && words <= 7 && covers * 3 >= words;
                 bool whole = !amounts && covers >= words - 1 && words <= covers + 1;
