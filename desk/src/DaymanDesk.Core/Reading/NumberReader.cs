@@ -6,7 +6,7 @@ namespace DaymanDesk.Core;
 internal sealed class NumberCandidate
 {
     public Token Token = null!;
-    public string Text => Token.Text.Replace(" ", "");
+    public string Text => Normal(Token.Text);
     /// <summary>What its label is worth: 4 an invoice number, 3 a receipt's, 1.6 a serial one, 0 no label, -1 another number.</summary>
     public double Rank;
     /// <summary>Its place on the paper by the static text around it: the same on every paper of the program.</summary>
@@ -18,6 +18,21 @@ internal sealed class NumberCandidate
     /// <summary>A barcode or a tax QR holds it too.</summary>
     public bool Coded;
     public LearnedNumber? Learned;
+
+    /// <summary>
+    /// The one form of a printed number, whatever found it: no blanks, no label glued to it by a mark or in another script
+    /// («#1701», «wydr.007010», «رقم4755»). Latin letters glued without a mark are its own («HD006796», «INV-0283»).
+    /// </summary>
+    public static string Normal(string text)
+    {
+        string s = text.Replace(" ", "").TrimEnd('.', ':', '#', '-', '/', '_', '\\');
+        int cut = 0;
+        for (int i = 0; i < s.Length && !char.IsDigit(s[i]); i++) if (s[i] is '.' or ':' or '#' || s[i] >= 0x80) cut = i + 1;
+        return cut < s.Length ? s.Substring(cut) : s;
+    }
+
+    /// <summary>The row its key names (LearnedNumber.Key without the place in the row).</summary>
+    public static string RowOf(string key) => key.IndexOf('|') is var i && i >= 0 ? key.Substring(0, i) : key;
 
     /// <summary>The digits and the other letters of a number in turns: «0785/SARI/01» is 0785, /SARI/ and 01.</summary>
     static List<string> Parts(string text)
@@ -64,7 +79,7 @@ internal static class NumberReader
     {
         // A paper seen before has the number it was given then (its place may have been learned since).
         if (s.Exact && memory.Seen.FirstOrDefault(p => p.Paper == content) is { } seen)
-            return new NumberFound { No = seen.No, Certain = seen.Sure, Made = seen.Made, Why = "the same paper as before", Row = -1 };
+            return new NumberFound { No = NumberCandidate.Normal(seen.No), Certain = seen.Sure, Made = seen.Made, Why = "the same paper as before", Row = -1 };
 
         // The place the owner showed. One whose number then stayed the same on different sales was a mistake.
         var taught = memory.Numbers.FirstOrDefault(n => n.Taught && !(n.Changed == 0 && n.Same >= 2));
@@ -87,7 +102,7 @@ internal static class NumberReader
             // «Transaction», «serial»: a machine's own number may be so called. It counts once it was seen to change.
             if (c.Rank < 2 && !(c.Learned is { Same: 0, Changed: >= 1 })) continue;
             bool rival = labelled.Any(x => x != c && x.Rank == c.Rank && x.Text != c.Text && !(c.Learned?.Changed > 0 && !(x.Learned?.Changed > 0)));
-            bool stuck = c.Learned is { Changed: 0 } l && l.Last == c.Text;
+            bool stuck = c.Learned is { Changed: 0 } l && NumberCandidate.Normal(l.Last) == c.Text;
             bool read = s.Exact || c.Twice || Expected(c, memory);
             return Found(c, !rival && !stuck && read, rival ? "two numbers with the same label" : stuck ? "the number of the last sale" : read ? "label" : "label, read by OCR once");
         }
@@ -147,14 +162,18 @@ internal static class NumberReader
                 if (t.Unit || t.Factor || !t.Text.Any(char.IsDigit) || t.Text.Length > 45) continue;
                 var c = new NumberCandidate { Token = t };
                 bool fromAbove;
+                int first = k;
                 (c.Rank, fromAbove) = Rank(s, i, k);
-                c.Order = s.Hits[i].LastOrDefault(h => h.To < k).Role == Role.Order;
+                if (c.Rank >= 2 && !fromAbove && t.Kind == TokenKind.Number)
+                    for (; k + 1 < row.Tokens.Count && Continues(row.Tokens, k + 1); k++) c.Token = Joined(c.Token, row.Tokens[k + 1]);
+                c.Order = s.Hits[i].LastOrDefault(h => h.To < first).Role == Role.Order;
                 if (codes.Seller != null && Plain(c.Text) == codes.Seller || c.Rank == 3 && fromAbove && c.Text.Length >= 13 && c.Text.All(char.IsDigit)) c.Rank = -1;
-                string at = fromAbove ? "^" + s.Rows[i - 1].Static + "|" + ColumnOf(s, i, k) : own.Count(char.IsLetter) >= 2 ? own + "|" + nth : own + "^" + above + "|" + nth;
+                string at = fromAbove ? "^" + s.Rows[i - 1].Static + "|" + ColumnOf(s, i, first) : own.Count(char.IsLetter) >= 2 ? own + "|" + nth : own + "^" + above + "|" + nth;
                 int o = ordinals.TryGetValue(at, out int n) ? n : 0;
                 ordinals[at] = o + 1;
                 c.Key = at + "|" + o;
                 if (!(amount || item && c.Rank < 2) || keep?.Invoke(c) == true) r.Add(c);
+                nth += k - first;
             }
         }
         // The same number again, or in a code. A number that is another one elsewhere (a tax number) is not it here either.
@@ -171,6 +190,24 @@ internal static class NumberReader
         }
         return r;
     }
+
+    /// <summary>
+    /// «Invoice No 0191 6086»: a number printed in groups, one blank apart. A short group before a word is that word's
+    /// («Check 1234 2 guests»).
+    /// </summary>
+    static bool Continues(List<Token> tokens, int k)
+    {
+        Token a = tokens[k - 1], b = tokens[k];
+        if (b.Kind != TokenKind.Number || b.Unit || b.Hash || b.Currency || b.Text.Any(c => !char.IsDigit(c) && c != ' ') || a.Text.Any(c => !char.IsDigit(c) && c != ' ')) return false;
+        double letter = (b.Right - b.X) / b.Text.Length;
+        if (Math.Max(b.X - a.Right, a.X - b.Right) > 1.6 * letter) return false;
+        return b.Text.Length >= 3 || b.Text.Length == 2 && (k + 1 == tokens.Count || tokens[k + 1].Kind != TokenKind.Word);
+    }
+
+    static Token Joined(Token a, Token b) => new()
+    {
+        Kind = TokenKind.Number, Text = a.Text + b.Text, Row = a.Row, PageRow = a.PageRow, X = Math.Min(a.X, b.X), Right = Math.Max(a.Right, b.Right), Height = a.Height, Bold = a.Bold, Hash = a.Hash,
+    };
 
     public static string Plain(string s) => new(s.Where(char.IsLetterOrDigit).Select(char.ToUpperInvariant).ToArray());
 
