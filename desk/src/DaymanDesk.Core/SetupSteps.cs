@@ -35,13 +35,17 @@ public sealed class SetupSteps
     /// <summary>A slip with numbers the owner corrected is out: he is told to throw it away.</summary>
     public bool BadSlip { get; private set; }
 
+    /// <summary>Papers that say of themselves that they are no sale, while no sale came yet.</summary>
+    public int NotSales { get; private set; }
+
     public bool SalesDone => _sales.Count >= SalesWanted;
     /// <summary>The last paper has rows but no total was found on it, and nothing says that it is another document: the owner shows the rows.</summary>
     public ReceiptRecord? Unread => LastPaper is { Page: not null, Total: not > 0, Result.Kind: PaperKind.Unknown or PaperKind.Sale or PaperKind.Other } p ? p : null;
-    /// <summary>Two sales read and the reader is not sure of them (no slip came out): the owner says whether the numbers are right.</summary>
-    public bool AskNumbers => SalesDone && !_slip && !_accepted && !_answered && _refused == 0;
+    /// <summary>Two sales read, no slip came out because the reader is not sure of one: the owner says whether the numbers are right.</summary>
+    public bool AskNumbers => SalesDone && !_slip && !_accepted && !_answered && _refused == 0 && _sales.Any(Unsure);
     /// <summary>The numbers are settled, but no slip could go behind a receipt yet: the next one brings it.</summary>
-    public bool OneMore => SalesDone && !_slip && _accepted && _refused == 0 && !_answered;
+    public bool OneMore => SalesDone && !_slip && !AskNumbers && _refused == 0 && !_answered;
+    public static bool Unsure(ReceiptRecord r) => r.Result is { Certain: false };
     /// <summary>«هل خرجت ورقة عليها كود QR؟»: a slip was sent to the printer and the owner has not said whether it came out.</summary>
     public bool AskQr => SalesDone && _slip && !_answered;
     public bool Finished { get; private set; }
@@ -53,7 +57,9 @@ public sealed class SetupSteps
     {
         LastPaper = r;
         Repeated = false;
+        if (Unread == null && r.NonReceipt && r.Page != null && _sales.Count == 0) NotSales++;
         if (r.NonReceipt || r.Total is not > 0) return FirstPaper;
+        NotSales = 0;
         if (r.QrPrinted)
         {
             _slip = true;
@@ -73,9 +79,8 @@ public sealed class SetupSteps
         return FirstSale;
     }
 
-    /// <summary>The paper a correction starts from: the one the reader was not sure of, else the newest.</summary>
-    public ReceiptRecord? ToCorrect => Unread ?? _sales.LastOrDefault(s => s.Page != null && s.Result?.Certain == false) ?? _sales.LastOrDefault(s => s.Page != null)
-        ?? (LastPaper?.Page != null ? LastPaper : null);
+    /// <summary>The paper a correction starts from: the one nobody could read, else a sale the reader was not sure of, else the newest one.</summary>
+    public ReceiptRecord? ToCorrect => Unread ?? _sales.LastOrDefault(s => s.Page != null && Unsure(s)) ?? _sales.LastOrDefault(s => s.Page != null);
 
     /// <summary>The owner said that the numbers shown are right.</summary>
     public void Accept() => _accepted = true;
@@ -123,6 +128,6 @@ public sealed class SetupSteps
         _sales.Clear();
         LastPaper = null;
         Repeated = BadSlip = _slip = _accepted = _answered = Finished = false;
-        _slips = _refused = 0;
+        _slips = _refused = NotSales = 0;
     }
 }

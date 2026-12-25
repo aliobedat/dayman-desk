@@ -68,8 +68,10 @@ static partial class Program
             Ps($"Set-Date -Date ([DateTime]::Parse('{(real + since.Elapsed).AddSeconds(2):yyyy-MM-ddTHH:mm:ssZ}').ToLocalTime()) | Out-Null");
 
         // ---------- the POS and the PC ----------
-        Ps("Add-PrinterDriver -Name 'Generic / Text Only'");
-        AddPrinter(Till, "Generic / Text Only", 9161);
+        // Not on every Windows 11.
+        bool generic = Ps($"Add-PrinterDriver -Name '{TextDriver}'") == 0;
+        if (!generic) Ps($"Add-PrinterDriver -Name '{V4}'");
+        AddPrinter(Till, generic ? TextDriver : V4, 9161);
         Sick("a printer, and no receipt yet", "no_paper", args: "--no-paper", sent: false);
         Run("reg.exe", @"add HKLM\SOFTWARE\OLEforRetail\ServiceOPOS\POSPrinter\TILL /f /reg:32");
         Sick("a POS that prints with OPOS", "pos_bypasses_windows", "opos printers: 1", args: "--no-paper");

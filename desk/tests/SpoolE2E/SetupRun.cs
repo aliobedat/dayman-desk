@@ -89,7 +89,7 @@ static partial class Program
         int last = Print(Till);
         Settle(paper);
         Expect("printing goes on without Desk", paper, "R" + last);
-        Interrupted(setup, code);
+        Interrupted(setup, code, paper);
         if (_failed > 0 && File.Exists(Path.Combine(Data, "logs", "desk.log"))) foreach (var l in File.ReadLines(Path.Combine(Data, "logs", "desk.log"))) Say(l);
         Ps($"Remove-Printer -Name '{Till}'");
         Say($"===== setup: {_passed} passed, {_failed} failed");
@@ -100,7 +100,7 @@ static partial class Program
     /// The same PC again, and nothing goes well: our server does not answer, the window says so, the owner restarts the PC.
     /// The setup goes on by itself with the same code.
     /// </summary>
-    static void Interrupted(string setup, string code)
+    static void Interrupted(string setup, string code, FakePrinter paper)
     {
         Say("== a setup that is interrupted");
         Directory.CreateDirectory(Data);
@@ -119,6 +119,31 @@ static partial class Program
         Check("a minute without a receipt: it says what to do", Until(90, () => Button("لم تصل أي فاتورة إلى Windows") != IntPtr.Zero));
         Say($"   after {clock.Elapsed.TotalSeconds:0} s");
         Shot("e2e-no-paper");
+
+        // Receipts whose numbers the reader can only guess: the owner is asked, shows the line of the number, and his slip comes out.
+        static string[] Odd(int no, string price) => new[] { "TAILOR AND SONS", "University Street", no.ToString(), "Suit made to measure", "Price " + price, "Thank you" };
+        paper.Tear();
+        Raw(Till, "POS", Lines(Odd(5001, "35.000")));
+        Thread.Sleep(5000);
+        Raw(Till, "POS", Lines(Odd(5002, "20.000")));
+        Check("not sure of the numbers: it asks the owner", Until(40, () => Button("لا، غير صحيحة") != IntPtr.Zero));
+        Shot("e2e-numbers");
+        Press("لا، غير صحيحة");
+        Check("it shows the receipt's lines", Until(20, () => LineList() != IntPtr.Zero));
+        Thread.Sleep(500);
+        SendMessage(LineList(), 0x186 /* LB_SETCURSEL */, new IntPtr(2), IntPtr.Zero);
+        PostMessage(LineList(), 0x100 /* WM_KEYDOWN */, new IntPtr(13), new IntPtr(0x1C0001));
+        Shot("e2e-lines");
+        Press("حفظ");
+        Check("the server gets the numbers he showed", Until(40, () => _server.Of("/receipt").Any(r => r.GetProperty("invoiceNo").GetString() == "5002" && r.GetProperty("amount").GetString() == "20.000")));
+        Settle(paper);
+        Expect("no slip on a guess, and the newest receipt's slip once he has shown it", paper, "R5001 R5002 Q5002");
+        Check("then it asks about the slip", Until(20, () => Button("نعم، خرجت") != IntPtr.Zero));
+        Press("نعم، خرجت");
+        Raw(Till, "POS", Lines(Odd(5003, "15.500")));
+        Settle(paper);
+        Expect("the next receipt by itself", paper, "R5003 Q5003");
+        Check("with its own numbers", _server.Of("/receipt").Any(r => r.GetProperty("invoiceNo").GetString() == "5003" && r.GetProperty("amount").GetString() == "15.500"));
         Process.Start(new ProcessStartInfo(Path.Combine(Installed, "DaymanDesk.exe"), "--uninstall") { UseShellExecute = false });
         if (Until(30, () => Button("نعم") != IntPtr.Zero)) Press("نعم");
         if (Until(60, () => Button("حسناً") != IntPtr.Zero)) Press("حسناً");
@@ -157,6 +182,29 @@ static partial class Program
         return found;
     }
 
+    /// <summary>The list of a receipt's lines, when that window is open.</summary>
+    static IntPtr LineList()
+    {
+        var ids = Process.GetProcessesByName("DaymanDesk").Select(p => p.Id).ToHashSet();
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((w, _) =>
+        {
+            GetWindowThreadProcessId(w, out int id);
+            var title = new StringBuilder(100);
+            GetWindowText(w, title, 100);
+            if (!ids.Contains(id) || !IsWindowVisible(w) || title.ToString() != "أرقام الفاتورة") return true;
+            EnumChildWindows(w, (c, _) =>
+            {
+                var cls = new StringBuilder(200);
+                GetClassName(c, cls, 200);
+                if (cls.ToString().Contains("LISTBOX", StringComparison.OrdinalIgnoreCase)) found = c;
+                return found == IntPtr.Zero;
+            }, IntPtr.Zero);
+            return found == IntPtr.Zero;
+        }, IntPtr.Zero);
+        return found;
+    }
+
     static void Press(string text) => PostMessage(Button(text), 0xF5 /* BM_CLICK */, IntPtr.Zero, IntPtr.Zero);
 
     /// <summary>The screen into the log (review only).</summary>
@@ -178,6 +226,8 @@ static partial class Program
 
     [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr w, EnumProc f, IntPtr l);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr w, StringBuilder s, int max);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr w, StringBuilder s, int max);
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr w, int m, IntPtr a, IntPtr b);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
     [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr w);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr w, int m, IntPtr a, IntPtr b);

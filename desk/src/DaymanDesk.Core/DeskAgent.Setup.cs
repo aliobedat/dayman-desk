@@ -72,7 +72,18 @@ public sealed partial class DeskAgent
             });
             if (!p.Result!.Certain) Forget(p.Printer ?? "");
         }
+        // The dashboard's own question about these papers, if one waits there, is answered too.
+        lock (_lock)
+        {
+            if (_remote != null) _appliedSampleId = _remote.SampleId;
+            _pending = null; _remote = null; _remoteProblem = null;
+            foreach (var lane in _lanes.Values) lane.Unsure = 0;
+        }
     }
+
+    /// <summary>The setup's papers all say that they are no sale: we look at the last one's rows (kept only when the shop helps to improve Desk).</summary>
+    public Task ReportNoSaleAsync(ReceiptRecord paper) => paper.Kept is KeptPaper { Read.Page: { } page } k
+        ? ReportAsync("warn", "parse_failed", "setup: no paper is a sale, the last one: " + PaperSummary(k.Read, paper.Result ?? new ReadResult()), SampleOf(page), force: true) : Task.CompletedTask;
 
     /// <summary>
     /// The reader gives a paper it knows the number it gave it then. After a person said what is right, that is over: every paper

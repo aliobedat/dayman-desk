@@ -19,6 +19,7 @@ sealed class DoctorHints
     public bool SlipFailed { get; set; }
     /// <summary>Receipts in a row whose numbers were not certain.</summary>
     public int Unread { get; set; }
+    public int NotSales { get; set; }
     public List<string> NetworkPrinting { get; set; } = new();
 }
 
@@ -44,7 +45,7 @@ sealed class DoctorPc : IDoctorPc
         var f = new PcFacts
         {
             Installed = _cfg.Listen || _cfg.Active || _cfg.Network.Enabled, Listening = _cfg.Listen, Build = DeskAgent.BuildDate,
-            NoPaper = hints.NoPaper, Blocked = hints.Blocked, OcrFailure = hints.OcrFailure, SlipFailed = hints.SlipFailed, Unread = hints.Unread,
+            NoPaper = hints.NoPaper, Blocked = hints.Blocked, OcrFailure = hints.OcrFailure, SlipFailed = hints.SlipFailed, Unread = hints.Unread, NotSales = hints.NotSales,
             PrintsPictures = _cfg.LastPrintKind == "image", NetworkPrinting = hints.NetworkPrinting,
         };
         // Each probe fills its own part, so one left behind never changes what the doctor already read.

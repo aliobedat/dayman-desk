@@ -21,13 +21,15 @@ sealed class SetupForm : Form
     readonly Label _today = Ui.Text("", Ui.Large, Ui.Ink2, W - 60);
     readonly Callout _callout = new(W);
     readonly LatinTextBox _code = new() { Width = Ui.Px(260), MaxLength = 14, RightToLeft = RightToLeft.No, CharacterCasing = CharacterCasing.Upper, Font = new Font("Consolas", 16f), Margin = new Padding(4, 8, 4, 4), TextAlign = HorizontalAlignment.Center };
-    readonly RoundButton _usecode = Ui.Primary("ربط"), _retry = Ui.Primary("إعادة المحاولة"), _yes = Ui.Primary("نعم، خرجت"), _no = Ui.Secondary("لا، لم تخرج"), _again = Ui.Secondary("أعد الفحص"), _show = Ui.Secondary("حدّد السطرين"), _ok = Ui.Primary("تمام"), _start = Ui.Primary("تشغيل");
+    readonly RoundButton _usecode = Ui.Primary("ربط"), _retry = Ui.Primary("إعادة المحاولة"), _yes = Ui.Primary("نعم، خرجت"), _no = Ui.Secondary("لا، لم تخرج"), _again = Ui.Secondary("أعد الفحص"), _show = Ui.Secondary("حدّد السطرين"), _ok = Ui.Primary("تمام"), _start = Ui.Primary("تشغيل"),
+        _right = Ui.Primary("نعم، صحيحة"), _notRight = Ui.Secondary("لا، غير صحيحة");
     readonly LinkLabel _otherShop = Link("ليس محلك؟"), _wrong = Link("الأرقام غير صحيحة"), _examine = Link("افحص الجهاز"), _copy = Link("انسخ التقرير"), _details = Link("تفاصيل"), _remove = Link("إزالة البرنامج");
-    readonly FlowLayoutPanel _codeRow, _question, _slots, _stack;
+    readonly FlowLayoutPanel _codeRow, _question, _numbers, _slots, _stack;
     readonly SaleSlot _first = new("الفاتورة 1"), _second = new("الفاتورة 2");
     readonly System.Windows.Forms.Timer _hide = new() { Interval = 12_000 };
     AutoSetup.Step? _shown;
-    bool _asked, _copied;
+    ReceiptRecord? _offered;
+    bool _asked, _copied, _linesOpen, _declined;
     string _said = "";
 
     static LinkLabel Link(string text) => new()
@@ -67,10 +69,11 @@ sealed class SetupForm : Form
         _pair.Beside(_otherShop);
         _slots = Ui.Row(_first, _second);
         _slots.WrapContents = false;
-        _print.Add(_slots, _wrong);
+        _numbers = Ui.Row(_right, _notRight);
+        _print.Add(_slots, _numbers, _wrong);
         _question = Ui.Row(_yes, _no);
         _qr.Add(_question);
-        foreach (var b in new[] { _yes, _no, _retry, _usecode }) { b.Font = Ui.Heading; b.MinimumSize = new Size(Ui.Px(130), Ui.Px(46)); }
+        foreach (var b in new[] { _yes, _no, _retry, _usecode, _right, _notRight }) { b.Font = Ui.Heading; b.MinimumSize = new Size(Ui.Px(130), Ui.Px(46)); }
 
         _ready.Body.Controls.Clear();
         var big = new IconTile(Glyph.Check, Ui.Success, Ui.SuccessBg, 72) { Margin = new Padding(4, 6, 4, 10) };
@@ -98,12 +101,17 @@ sealed class SetupForm : Form
         _code.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; UseCode(); } };
         _retry.Click += (_, _) => _auto.Begin(null);
         _otherShop.LinkClicked += (_, _) => OtherShop();
-        _wrong.LinkClicked += (_, _) => WrongNumbers();
+        _wrong.LinkClicked += (_, _) => ShowLines(_auto.Steps.ToCorrect);
+        _notRight.Click += (_, _) => ShowLines(_auto.Steps.ToCorrect);
+        _right.Click += (_, _) => { _right.Enabled = false; _auto.NumbersRight(); };
+        // The owner knows which of the two is wrong: a tap on it opens its lines.
+        _first.Click += (_, _) => ShowLines(_auto.Steps.Sales.FirstOrDefault());
+        _second.Click += (_, _) => ShowLines(_auto.Steps.Sales.Skip(1).FirstOrDefault());
         _yes.Click += (_, _) => _auto.SlipCame(true);
         _no.Click += (_, _) => _auto.SlipCame(false);
         _start.Click += (_, _) => _auto.Begin(null);
         _again.Click += (_, _) => Examine();
-        _show.Click += (_, _) => WrongNumbers();
+        _show.Click += (_, _) => ShowLines(_auto.Steps.ToCorrect);
         _examine.LinkClicked += (_, _) => Examine();
         _copy.LinkClicked += async (_, _) => await CopyReport();
         _details.LinkClicked += (_, _) => _main?.ShowDetails();
@@ -194,16 +202,31 @@ sealed class SetupForm : Form
         _first.Set(steps.Sales.Count > 0 ? steps.Sales[0] : null);
         _second.Set(steps.Sales.Count > 1 ? steps.Sales[1] : null);
         var last = steps.LastPaper;
-        _wrong.Visible = paired && last is { NonReceipt: false };
+        bool ask = now == AutoSetup.Step.AskNumbers, unread = steps.Unread != null;
+        _numbers.Visible = ask;
+        if (!ask) _right.Enabled = true;
+        _wrong.Visible = paired && !ask && steps.ToCorrect != null;
+        _wrong.Text = unread ? "حدّد السطرين" : "الأرقام غير صحيحة";
         string print = !paired ? "أي فاتورتين حقيقيتين، كما تطبع كل يوم."
-            : steps.OneMore ? "قرأنا الفاتورتين. اطبع واحدة أخرى لنتأكد من رقم الفاتورة."
-            : steps.SalesDone ? "قرأنا الفاتورتين."
+            : ask ? "قارن بالورق: هل المجموع ورقم الفاتورة صحيحان؟"
+            : steps.BadSlip ? "حفظنا التصحيح. ارمِ ورقة QR التي خرجت مع هذه الفاتورة، واطبع فاتورة أخرى."
+            : steps.OneMore ? "اطبع فاتورة أخرى لتخرج معها ورقة QR."
+            : steps.SalesDone ? steps.Sales.Any(s => s.Result?.InvoiceMade == true)
+                ? "لم نجد رقماً للفاتورة. إن كان على الورق رقم فاضغط «الأرقام غير صحيحة» وأرِنا مكانه."
+                : "قارنها بالورق. إن كان رقم خاطئاً فاضغط «الأرقام غير صحيحة»."
             : last == null ? "ننتظر أول فاتورة…"
-            : last.NonReceipt ? "وصلت ورقة ليست فاتورة بيع. اطبع فاتورة من برنامج الكاشير."
-            : last.Total is not > 0 ? "وصلت ورقة ولم نقرأ مجموعها بعد. اطبع فاتورة أخرى."
+            : unread ? "وصلت ورقة ولم نجد عليها المجموع. حدّد السطرين، أو اطبع فاتورة أخرى."
+            : last.NonReceipt ? last.Result?.Kind switch
+            {
+                PaperKind.PreBill => "وصلت فاتورة مبدئية قبل الدفع. اطبع فاتورة الزبون النهائية.",
+                PaperKind.Kitchen => "وصل طلب المطبخ. اطبع فاتورة الزبون.",
+                PaperKind.Refund => "وصلت فاتورة مرتجع. اطبع فاتورة بيع.",
+                PaperKind.Report => "وصل تقرير. اطبع فاتورة بيع.",
+                _ => "وصلت ورقة ليست فاتورة بيع. اطبع فاتورة من برنامج الكاشير.",
+            }
             : steps.Repeated ? "هذه الفاتورة نفسها مرة أخرى. اطبع فاتورة مختلفة."
             : "وصلت الأولى. اطبع فاتورة ثانية.";
-        _print.Set(!paired ? StepState.Waiting : steps.SalesDone && !steps.OneMore ? StepState.Done : StepState.Working, "اطبع فاتورتين من برنامج الكاشير", print);
+        _print.Set(!paired ? StepState.Waiting : ask ? StepState.Attention : steps.SalesDone && !steps.OneMore ? StepState.Done : StepState.Working, "اطبع فاتورتين من برنامج الكاشير", print);
 
         // 3. The slip, asked once.
         _question.Visible = now == AutoSetup.Step.AskQr;
@@ -220,6 +243,13 @@ sealed class SetupForm : Form
         if (IsHandleCreated) Fit();
         if (news && _callout.Visible) _stack.ScrollControlIntoView(_callout); // below the fold on a small screen
 
+        // Once for each paper, and never again after he closed it: it is his window.
+        if (Visible && !_declined && _auto.Offer is { } offer && offer != _offered)
+        {
+            _offered = offer;
+            BeginInvoke(new Action(() => ShowLines(offer)));
+        }
+
         if (_shown == now) return;
         // It goes to the tray by itself only right after the setup, never when the owner opened it.
         if (now == AutoSetup.Step.Ready && _shown == AutoSetup.Step.AskQr) { _hide.Start(); }
@@ -234,7 +264,7 @@ sealed class SetupForm : Form
         var fixedOnes = _auto.Findings.Where(f => f.State == FindingState.Fixed).ToList();
         _again.Text = _auto.Examining ? "جارٍ الفحص…" : "أعد الفحص";
         _again.Enabled = !_auto.Examining;
-        if (_auto.Blocker is { } b) return Say(Glyph.Alert, Ui.Warning, Ui.WarningBg, b.Title, b.Next, b.Id == Doctor.Unreadable ? _show : _again);
+        if (_auto.Blocker is { } b) return Say(Glyph.Alert, Ui.Warning, Ui.WarningBg, b.Title, b.Next, b.Id == Doctor.Unreadable && _auto.Steps.ToCorrect != null ? _show : _again);
         if (_auto.Examining && _asked) return Say(Glyph.Info, Ui.Ink2, Ui.Surface2, "نفحص الجهاز…", "ثوانٍ قليلة.");
         if (fixedOnes.Count > 0) return Say(Glyph.Check, Ui.Success, Ui.SuccessBg, "وجدنا مشكلة وأصلحناها", string.Join("\n", fixedOnes.Select(f => f.Title + ".")));
         if ((_auto.Now == AutoSetup.Step.Ready || _auto.Steps.OneMore) && !string.IsNullOrEmpty(c.LastProblem))
@@ -272,17 +302,24 @@ sealed class SetupForm : Form
         _auto.Begin(null);
     }
 
-    /// <summary>The fallback of the reader: the owner points at the two rows on the last receipt, then prints two again.</summary>
-    void WrongNumbers()
+    /// <summary>The receipt's own lines: he taps the total and the invoice number, and every paper is read with that.</summary>
+    void ShowLines(ReceiptRecord? paper)
     {
-        if (_rt.Agent.LastPaperToConfirm() is not { } p)
+        if (_linesOpen || IsDisposed) return;
+        if (paper?.Page == null)
         {
-            Ui.Msg(this, "اطبع فاتورة أخرى، ثم اضغط «الأرقام غير صحيحة» مرة أخرى.", Text, MessageBoxIcon.Information);
+            Ui.Msg(this, "اطبع فاتورة أخرى، ثم اضغط مرة ثانية: لم تعد أسطر الفاتورة السابقة في ذاكرة البرنامج.", Text, MessageBoxIcon.Information);
             return;
         }
-        using var dlg = new ConfirmFieldsForm(p, (i, t) => _rt.ConfirmFields(p, i, t));
-        if (dlg.ShowDialog(this) == DialogResult.OK) _auto.Again();
-        else _rt.Agent.DismissConfirmation();
+        _linesOpen = true;
+        try
+        {
+            using var dlg = new PickRowsForm(paper, _rt.Agent);
+            if (dlg.ShowDialog(this) == DialogResult.OK) _auto.Shown(paper);
+            else _declined = true;
+        }
+        finally { _linesOpen = false; }
+        RefreshSteps();
     }
 
     void Examine()
@@ -427,6 +464,7 @@ sealed class SetupForm : Form
     {
         readonly string _name;
         string? _total, _invoice;
+        bool _sure;
 
         public SaleSlot(string name)
         {
@@ -438,9 +476,11 @@ sealed class SetupForm : Form
 
         public void Set(ReceiptRecord? r)
         {
-            string? total = r?.Total?.ToString("0.00#", CultureInfo.InvariantCulture), invoice = r?.InvoiceNo;
-            if (total == _total && invoice == _invoice) return;
-            _total = total; _invoice = invoice;
+            string? total = r?.Total?.ToString("0.00#", CultureInfo.InvariantCulture), invoice = r?.Result?.InvoiceMade == true ? null : r?.InvoiceNo;
+            bool sure = r == null || !SetupSteps.Unsure(r);
+            if (total == _total && invoice == _invoice && sure == _sure) return;
+            _total = total; _invoice = invoice; _sure = sure;
+            Cursor = r?.Page == null ? Cursors.Default : Cursors.Hand;
             Invalidate();
         }
 
@@ -451,8 +491,8 @@ sealed class SetupForm : Form
             g.SmoothingMode = SmoothingMode.AntiAlias;
             using (var path = Ui.Round(new RectangleF(1, 1, Width - 3, Height - 3), 14))
             {
-                using (var b = new SolidBrush(_total == null ? Ui.Surface : Ui.SuccessBg)) g.FillPath(b, path);
-                using var pen = new Pen(_total == null ? Ui.ControlLine : Color.FromArgb(90, Ui.Success)) { DashStyle = _total == null ? DashStyle.Dash : DashStyle.Solid };
+                using (var b = new SolidBrush(_total == null ? Ui.Surface : _sure ? Ui.SuccessBg : Ui.WarningBg)) g.FillPath(b, path);
+                using var pen = new Pen(_total == null ? Ui.ControlLine : Color.FromArgb(90, _sure ? Ui.Success : Ui.Warning)) { DashStyle = _total == null ? DashStyle.Dash : DashStyle.Solid };
                 g.DrawPath(pen, path);
             }
             const TextFormatFlags f = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.RightToLeft | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
@@ -464,7 +504,7 @@ sealed class SetupForm : Form
             int third = Height / 4;
             TextRenderer.DrawText(g, "المجموع", Ui.Body, new Rectangle(8, Ui.Px(6), Width - 16, third - 2), Ui.Muted, f);
             TextRenderer.DrawText(g, Ui.Latin(_total), Ui.BigNumber, new Rectangle(8, third, Width - 16, 2 * third - 2), Ui.Ink, f & ~TextFormatFlags.RightToLeft);
-            TextRenderer.DrawText(g, _invoice == null ? "بلا رقم" : Ui.Latin("رقم الفاتورة " + _invoice), Ui.Body, new Rectangle(8, 3 * third - Ui.Px(4), Width - 16, third), Ui.Ink2, f);
+            TextRenderer.DrawText(g, _invoice == null ? "بلا رقم فاتورة" : Ui.Latin("رقم الفاتورة " + _invoice), Ui.Body, new Rectangle(8, 3 * third - Ui.Px(4), Width - 16, third), Ui.Ink2, f);
         }
     }
 }

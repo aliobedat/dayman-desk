@@ -147,18 +147,42 @@ static class Screenshots
             change(facts);
             return Doctor.First(Doctor.Examine(facts))!;
         }
+        // Papers read by the real reader; an unpaired till sends nothing.
+        rt.Cfg.Update(c => c.DeviceToken = null);
+        ReceiptRecord Read(params string[] lines) => rt.Agent.ProcessPaperAsync("XP-80C",
+            () => new SpoolContent { Kind = SpoolKind.Page, Page = ReceiptPage.FromLines(lines, "emf"), Why = "preview" }, _ => false).GetAwaiter().GetResult();
+        string[] Tailor(int no, string total) => new[] { "محل الياسمين", "شارع الجامعة", "كاشير 3   10/01/2027", $"{no}", "تفصيل ثوب", "الثمن " + total, "شكرا لزيارتكم" };
+        ReceiptRecord one = Read(Tailor(4471, "35.000")), two = Read(Tailor(4472, "20.000"));
+        rt.Cfg.Update(c => c.DeviceToken = "preview-only");
+
         Shot("1-installing", AutoSetup.Step.Installing);
         Shot("2-no-internet", AutoSetup.Step.Pairing, Of(x => { x.ServerOk = false; x.Internet = false; }));
         Shot("3-code", AutoSetup.Step.NeedCode, null, "انتهت صلاحية رمز هذا الملف. نزّل ملف التثبيت من جديد من لوحة التحكم، أو اكتب هنا رمزاً جديداً.");
         Shot("4-waiting", AutoSetup.Step.Papers);
         Shot("5-pos-past-windows", AutoSetup.Step.Papers, Of(x => { x.NoPaper = true; x.NetworkPrinting.Add("FoodPos"); }));
-        auto.Steps.Paper(new ReceiptRecord { At = Amman.Now, Kind = ReceiptKind.Text, Unsure = true });
-        Shot("5b-unreadable", AutoSetup.Step.Papers, Of(x => x.Unread = 3));
+        auto.Steps.Paper(new ReceiptRecord { At = Amman.Now, Kind = ReceiptKind.Text, NonReceipt = true, Result = new ReadResult { Kind = PaperKind.PreBill } });
+        Shot("5b-prebill", AutoSetup.Step.Papers);
         auto.Steps.Paper(Sale("10432", 6.670m));
         Shot("6-first", AutoSetup.Step.Papers, new Finding(Doctor.PrinterError, FindingState.Fixed, "أعدنا تشغيل الطابعة «XP-80C» بعد أن كانت موقوفة"));
         auto.Steps.Paper(Sale("10433", 1250m));
         Shot("7-ask", AutoSetup.Step.AskQr);
-        auto.Steps.Answer(true);
+        auto.Steps.Restart();
+        auto.Steps.Paper(one);
+        auto.Steps.Paper(two);
+        Shot("7b-numbers", AutoSetup.Step.AskNumbers);
+        using (var lines = new PickRowsForm(two, rt.Agent) { StartPosition = FormStartPosition.Manual })
+        {
+            lines.Show();
+            Pump();
+            Save(lines, Path.Combine(dir, "lines-1.png"));
+            lines.TapForPreview(3);
+            Pump();
+            Save(lines, Path.Combine(dir, "lines-2.png"));
+            lines.TapForPreview(4);
+            Pump();
+            Save(lines, Path.Combine(dir, "lines-3.png"));
+            lines.Close();
+        }
         Shot("8-ready", AutoSetup.Step.Ready);
         Shot("9-ready-offline", AutoSetup.Step.Ready, Of(x => x.Printers![0].Offline = true));
         f.Hide();

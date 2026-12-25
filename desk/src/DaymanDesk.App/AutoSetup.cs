@@ -9,7 +9,7 @@ namespace DaymanDesk.App;
 /// </summary>
 sealed class AutoSetup : IDisposable
 {
-    public enum Step { Installing, InstallFailed, Pairing, NeedCode, Papers, AskQr, OtherSlip, Ready }
+    public enum Step { Installing, InstallFailed, Pairing, NeedCode, Papers, AskNumbers, AskQr, OtherSlip, Ready }
 
     /// <summary>After this long without any paper the window says why (the doctor), not «please wait».</summary>
     static readonly TimeSpan Patience = TimeSpan.FromSeconds(60), LookAgain = TimeSpan.FromSeconds(90), LookRarely = TimeSpan.FromMinutes(30);
@@ -31,6 +31,8 @@ sealed class AutoSetup : IDisposable
 
     public Step Now { get; private set; } = Step.Installing;
     public SetupSteps Steps { get; } = new();
+    /// <summary>A receipt nobody could read: the window shows its lines, once, instead of waiting for another one.</summary>
+    public ReceiptRecord? Offer { get; private set; }
     /// <summary>Why a code is asked for (null: simply none came with the file).</summary>
     public string? CodeText { get; private set; }
     public string? InstallError { get; private set; }
@@ -245,11 +247,63 @@ sealed class AutoSetup : IDisposable
         _hints.Unread = r.Unsure || (r.Kind == ReceiptKind.Unknown && !r.NonReceipt) ? unread + 1 : r.NonReceipt ? unread : 0;
         if (_hints.Unread == Doctor.UnreadLimit || (unread >= Doctor.UnreadLimit && _hints.Unread == 0)) _ = ExamineAsync();
         Reach(Steps.Paper(r));
-        if (Now is not (Step.Papers or Step.AskQr)) { Changed?.Invoke(); return; }
-        if (Steps.Finished) { Reach(SetupSteps.QrPrinted); Go(Step.Ready); }
-        else if (Steps.SalesDone && !_rt.Cfg.Current.QrEnabled) Go(Step.Ready); // the owner switched the QR off: there is no slip to ask about
-        else Go(Steps.AskQr ? Step.AskQr : Step.Papers);
+        if (Steps.Unread is { } lost && Steps.Sales.Count == 0) _ = OfferAsync(lost);
+        int none = _hints.NotSales;
+        _hints.NotSales = Now == Step.Ready ? 0 : Steps.NotSales;
+        if (_hints.NotSales == Doctor.UnreadLimit && none < Doctor.UnreadLimit) _ = _rt.Agent.ReportNoSaleAsync(r);
+        if (none >= Doctor.UnreadLimit != _hints.NotSales >= Doctor.UnreadLimit) _ = ExamineAsync();
+        Follow();
     }
+
+    /// <summary>Where the papers stand, after one came or the owner said something.</summary>
+    void Follow()
+    {
+        if (Now is not (Step.Papers or Step.AskNumbers or Step.AskQr)) { Changed?.Invoke(); return; }
+        if (Steps.Finished) { Reach(SetupSteps.QrPrinted); Go(Step.Ready); }
+        else if (Steps.OneMore && !_rt.Cfg.Current.QrEnabled) Go(Step.Ready); // the owner switched the QR off: there is no slip to ask about
+        else Go(Steps.AskQr ? Step.AskQr : Steps.AskNumbers ? Step.AskNumbers : Step.Papers);
+    }
+
+    /// <summary>A few seconds later, for a kitchen ticket is often followed by the receipt itself.</summary>
+    async Task OfferAsync(ReceiptRecord paper)
+    {
+        await Task.Delay(6000).ConfigureAwait(false);
+        if (Steps.Unread != paper || Steps.Sales.Count > 0 || Now != Step.Papers) return;
+        Offer = paper;
+        Changed?.Invoke();
+    }
+
+    /// <summary>«نعم، صحيحة»: the reader was not sure of the numbers, a person is.</summary>
+    public void NumbersRight() => InBackground(async () =>
+    {
+        _rt.Agent.ConfirmPapers(Steps.Sales);
+        Steps.Accept();
+        await SettleAsync().ConfigureAwait(false);
+    });
+
+    /// <summary>The owner showed the two lines on this paper: the other one is read again with that.</summary>
+    public void Shown(ReceiptRecord paper) => InBackground(async () =>
+    {
+        Offer = null;
+        _hints.Unread = 0;
+        Steps.Corrected(paper, _rt.Agent.ReadAgain);
+        if (Blocker?.Id == Doctor.Unreadable) { Findings = Array.Empty<Finding>(); _rt.Cfg.Update(c => c.Doctor = new List<string>()); Tell(); }
+        if (Steps.Sales.Count > 0) Reach(SetupSteps.FirstSale);
+        await SettleAsync().ConfigureAwait(false);
+    });
+
+    /// <summary>The newest receipt still lies on top at the printer: now that its numbers are settled its slip comes out, no other receipt is needed.</summary>
+    async Task SettleAsync()
+    {
+        if (Steps.Sales.LastOrDefault() is { Registered: false } last) Steps.Settled(last, await _rt.Agent.SettleAsync(last).ConfigureAwait(false));
+        Follow();
+    }
+
+    void InBackground(Func<Task> work) => Task.Run(async () =>
+    {
+        try { await work().ConfigureAwait(false); }
+        catch (Exception ex) { _rt.Log.Error("setup: " + ex); Follow(); }
+    });
 
     /// <summary>«هل خرجت ورقة عليها كود QR؟»</summary>
     public void SlipCame(bool yes)
@@ -257,6 +311,9 @@ sealed class AutoSetup : IDisposable
         if (yes)
         {
             Steps.Answer(true);
+            // He saw the numbers of both receipts above this question and went on: from now on they count as confirmed by a person.
+            var seen = Steps.Sales.ToList();
+            InBackground(() => { _rt.Agent.ConfirmPapers(seen); return Task.CompletedTask; });
             Findings = Array.Empty<Finding>();
             Reach(SetupSteps.QrPrinted);
             Go(Step.Ready);
@@ -276,16 +333,6 @@ sealed class AutoSetup : IDisposable
             Go(Step.Papers);
             await ExamineAsync().ConfigureAwait(false);
         });
-    }
-
-    /// <summary>After the owner corrected the numbers: two receipts again.</summary>
-    public void Again()
-    {
-        Steps.Restart();
-        _hints.Unread = 0;
-        if (Blocker?.Id == Doctor.Unreadable) { Findings = Array.Empty<Finding>(); _rt.Cfg.Update(c => c.Doctor = new List<string>()); Tell(); }
-        WaitForPaper();
-        Go(Step.Papers);
     }
 
     /// <summary>«افحص الجهاز», and by itself when something does not move. Repairs what it can, shows and sends the rest.</summary>

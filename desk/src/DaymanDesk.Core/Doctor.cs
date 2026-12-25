@@ -125,6 +125,8 @@ public sealed class PcFacts
     public bool SlipFailed { get; set; }
     /// <summary>Receipts in a row whose two numbers were not certain.</summary>
     public int Unread { get; set; }
+    /// <summary>Papers that came during the setup and say that they are no sale (a pre-bill, a kitchen order), when no sale came.</summary>
+    public int NotSales { get; set; }
 
     /// <summary>The probes that did not answer in time.</summary>
     public List<string> TimedOut { get; set; } = new();
@@ -219,7 +221,9 @@ public static class Doctor
         Area("reading", "قراءة الفواتير جاهزة", f.PrintsPictures && f.OcrFailure != null
             ? P(OcrBroken, "قراءة الفواتير المصوّرة لا تعمل على هذا الجهاز", "أعد تشغيل الجهاز. إن بقيت المشكلة فأرسل لنا التقرير.", f.OcrFailure)
             : f.Unread >= UnreadLimit ? P(Unreadable, "تصل الفواتير، لكن شكلها جديد على دايماً ديسك", "اضغط «حدّد السطرين» واختر سطر المجموع وسطر رقم الفاتورة. مرة واحدة فقط.",
-                $"{f.Unread} receipts in a row not certain") : null);
+                $"{f.Unread} receipts in a row not certain")
+            : f.NotSales >= UnreadLimit ? P(Unreadable, "وصلت أوراق، ولا واحدة منها فاتورة بيع نهائية", "اطبع فاتورة الزبون بعد الدفع. إن كانت هذه هي فانسخ التقرير وأرسله لنا.",
+                $"{f.NotSales} papers, none a sale") : null);
         Area("restart", "يعمل مع تشغيل الجهاز", Restart(f));
         return list;
     }

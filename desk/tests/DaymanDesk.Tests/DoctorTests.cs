@@ -144,6 +144,7 @@ public static class DoctorTests
         Assert.Equal(null, First(f => f.OcrFailure = "dll"), "a shop that prints text needs no OCR");
         Expect(Doctor.Unreadable, f => f.Unread = 3);
         Assert.Equal(null, First(f => f.Unread = 2), "two may be an accident");
+        Expect(Doctor.Unreadable, f => f.NotSales = 3, cause: "none a sale");
         Expect(Doctor.TasksMissing, f => f.BadTasks.Add("Tray"));
         Expect(Doctor.NoAdmin, f => { f.OtherAccount = "cashier"; f.BadTasks.Add("Tray"); }, "cashier", "not an administrator");
         Assert.True(!Doctor.Examine(Healthy(f => f.OtherAccount = "cashier")).Any(x => x.Detail.Contains("cashier")), "the account's name stays on the till");
@@ -226,13 +227,28 @@ public static class DoctorTests
 
     // ---------- the setup's three lines ----------
 
-    static ReceiptRecord Sale(string? invoice, decimal? total, bool qr = false) => new() { InvoiceNo = invoice, Total = total, QrPrinted = qr };
+    /// <summary>A slip comes out only when the reader is sure.</summary>
+    static ReceiptRecord Sale(string? invoice, decimal? total, bool qr = false, bool? sure = null) => new()
+    {
+        InvoiceNo = invoice, Total = total, QrPrinted = qr,
+        Result = new ReadResult { Kind = PaperKind.Sale, Total = total, InvoiceNo = invoice, TotalCertain = sure ?? qr, InvoiceCertain = sure ?? qr },
+    };
 
     public static void TestSetupSteps()
     {
         var s = new SetupSteps();
         Assert.Equal(SetupSteps.FirstPaper, s.Paper(new ReceiptRecord { NonReceipt = true }), "a kitchen ticket is a paper");
         Assert.Equal(SetupSteps.FirstPaper, s.Paper(Sale("7", null)), "unread");
+        var bills = new SetupSteps();
+        ReceiptRecord Bill() => new() { NonReceipt = true, Total = 5m, Page = ReceiptPage.FromLines(new[] { "PRO FORMA", "TOTAL 5.000" }), Result = new ReadResult { Kind = PaperKind.PreBill, Total = 5m } };
+        bills.Paper(Bill()); bills.Paper(Bill());
+        Assert.True(bills.NotSales == 2 && bills.Unread == null && bills.ToCorrect == null, "a pre-bill is no receipt nobody can read: its lines are never offered");
+        bills.Paper(Sale("8", 5m, qr: true));
+        Assert.Equal(0, bills.NotSales, "a sale came");
+        var lost = new SetupSteps();
+        var blank = new ReceiptRecord { Page = ReceiptPage.FromLines(new[] { "BARBER", "Haircut" }), Result = new ReadResult { Kind = PaperKind.Other }, NonReceipt = true };
+        lost.Paper(blank);
+        Assert.True(lost.Unread == blank && lost.ToCorrect == blank && lost.NotSales == 0, "no total and no word of what it is: the owner shows the lines");
         Assert.Equal(SetupSteps.FirstSale, s.Paper(Sale("101", 5m)), "first sale");
         s.Paper(Sale("101", 5m));
         Assert.True(s.Repeated && s.Sales.Count == 1, "the same receipt again is not the second");
@@ -241,6 +257,9 @@ public static class DoctorTests
         Assert.True(s.AskNumbers && !s.AskQr && !s.OneMore, "read, but not sure (no slip): are the numbers right?");
         s.Accept();
         Assert.True(s.OneMore && !s.AskNumbers, "accepted, and still no slip: the next receipt brings it");
+        var plain = new SetupSteps();
+        plain.Paper(Sale("1", 1m, sure: true)); plain.Paper(Sale("2", 2m, sure: true));
+        Assert.True(plain.OneMore && !plain.AskNumbers, "sure of both, and yet no slip (a newer paper was on the printer): nothing to ask, one more");
         s.Paper(Sale("103", 4m, qr: true));
         Assert.True(s.AskQr && s.Sales.Count == 2 && s.Sales[1].InvoiceNo == "103", "asks once the slip was sent");
         s.Answer(false);
