@@ -1,0 +1,40 @@
+# What Windows itself does with a document that is still open in the middle of a queue. Without Desk.
+name: probe
+on:
+  push:
+    branches: ['desk3']
+    paths: ['desk/tests/SpoolE2E/Probe.cs', '.github/workflows/probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: probe-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  probe:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, windows-2025, windows-2022]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build
+        id: build
+        shell: pwsh
+        run: |
+          dotnet build desk/tests/SpoolE2E -c Release -o desk/e2e
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Probe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          reg add 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Printers' /v ShowJobTitleInEventLogs /t REG_DWORD /d 1 /f
+          wevtutil sl Microsoft-Windows-PrintService/Operational /e:true /ms:20000000
+          Set-Service Spooler -StartupType Automatic; Restart-Service Spooler
+          & desk/e2e/SpoolE2E.exe hold
+          exit $LASTEXITCODE

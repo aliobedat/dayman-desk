@@ -42,6 +42,7 @@ static partial class Program
         if (args[0] == "setup") return SetupRun(Path.GetFullPath(args[1]));
         if (args[0] == "stress") return Stress(Path.GetFullPath(args[1]));
         if (args[0] == "probe") return Probe();
+        if (args[0] == "hold") return Hold();
         if (args[0] == "bursts") return Bursts(Path.GetFullPath(args[1]), int.Parse(args[2]));
         if (args[0] == "doctor") return DoctorRun(Path.GetFullPath(args[1]));
         _exe = Path.GetFullPath(args[0]);

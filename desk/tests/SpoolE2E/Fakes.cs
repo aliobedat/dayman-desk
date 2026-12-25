@@ -49,37 +49,41 @@ sealed class FakeServer
 
     void Serve()
     {
+        // (A program that ends in the middle of a call must not end the test.)
         while (true)
+            try { One(_http.GetContext()); }
+            catch (Exception ex) when (ex is IOException or HttpListenerException) { }
+    }
+
+    void One(HttpListenerContext c)
+    {
+        string path = c.Request.Url!.AbsolutePath.Replace("/api/desk", "");
+        using var reader = new StreamReader(c.Request.InputStream, Encoding.UTF8);
+        string text = reader.ReadToEnd();
+        var body = JsonDocument.Parse(text.Length == 0 ? "{}" : text).RootElement.Clone();
+        if (NoReceipts && path == "/receipt") { c.Response.StatusCode = 503; c.Response.Close(); return; }
+        string? answer = path switch
         {
-            var c = _http.GetContext();
-            string path = c.Request.Url!.AbsolutePath.Replace("/api/desk", "");
-            using var reader = new StreamReader(c.Request.InputStream, Encoding.UTF8);
-            string text = reader.ReadToEnd();
-            var body = JsonDocument.Parse(text.Length == 0 ? "{}" : text).RootElement.Clone();
-            if (NoReceipts && path == "/receipt") { c.Response.StatusCode = 503; c.Response.Close(); continue; }
-            string? answer = path switch
-            {
-                "/pair" => Pair(body),
-                "/key" => """{"deviceNumber":7}""",
-                "/codes" => $$"""{"codes":[{{string.Join(",", Enumerable.Range(0, body.TryGetProperty("count", out var n) ? n.GetInt32() : 0).Select(_ => $"\"P{++_codes:000000000}\""))}}],"claimBase":"{{ClaimBase}}","voided":0}""",
-                "/receipt" => $$"""{"code":"SRVRC0DE11","claimUrl":"{{ClaimBase}}SRVRC0DE11","expiresAt":"2030-01-01T00:00:00Z","already":false}""",
-                "/heartbeat" => $$"""{"serverTime":"{{DateTime.UtcNow:yyyy-MM-dd'T'HH:mm:ss'Z'}}","qrEnabled":true,"codeValidityDays":2}""",
-                _ => null,
-            };
-            if (path == "/receipt") Sold.Enqueue(((c.Request.Headers["Authorization"] ?? "").Replace("Bearer ", ""), body.GetProperty("invoiceNo").GetString()!));
-            Calls.Enqueue((path, body));
-            Tokens.Enqueue((path, (c.Request.Headers["Authorization"] ?? "").Replace("Bearer ", "")));
-            bool used = path == "/pair" && answer == null;
-            if (used) answer = """{"error":"CODE_NOT_FOUND"}""";
-            c.Response.StatusCode = used ? 404 : answer == null ? 204 : 200;
-            if (answer != null)
-            {
-                var b = Encoding.UTF8.GetBytes(answer);
-                c.Response.ContentType = "application/json";
-                c.Response.OutputStream.Write(b, 0, b.Length);
-            }
-            c.Response.Close();
+            "/pair" => Pair(body),
+            "/key" => """{"deviceNumber":7}""",
+            "/codes" => $$"""{"codes":[{{string.Join(",", Enumerable.Range(0, body.TryGetProperty("count", out var n) ? n.GetInt32() : 0).Select(_ => $"\"P{++_codes:000000000}\""))}}],"claimBase":"{{ClaimBase}}","voided":0}""",
+            "/receipt" => $$"""{"code":"SRVRC0DE11","claimUrl":"{{ClaimBase}}SRVRC0DE11","expiresAt":"2030-01-01T00:00:00Z","already":false}""",
+            "/heartbeat" => $$"""{"serverTime":"{{DateTime.UtcNow:yyyy-MM-dd'T'HH:mm:ss'Z'}}","qrEnabled":true,"codeValidityDays":2}""",
+            _ => null,
+        };
+        if (path == "/receipt") Sold.Enqueue(((c.Request.Headers["Authorization"] ?? "").Replace("Bearer ", ""), body.GetProperty("invoiceNo").GetString()!));
+        Calls.Enqueue((path, body));
+        Tokens.Enqueue((path, (c.Request.Headers["Authorization"] ?? "").Replace("Bearer ", "")));
+        bool used = path == "/pair" && answer == null;
+        if (used) answer = """{"error":"CODE_NOT_FOUND"}""";
+        c.Response.StatusCode = used ? 404 : answer == null ? 204 : 200;
+        if (answer != null)
+        {
+            var b = Encoding.UTF8.GetBytes(answer);
+            c.Response.ContentType = "application/json";
+            c.Response.OutputStream.Write(b, 0, b.Length);
         }
+        c.Response.Close();
     }
 }
 

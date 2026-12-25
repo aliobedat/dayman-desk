@@ -61,6 +61,78 @@ static partial class Program
         return 0;
     }
 
+    /// <summary>
+    /// Args: "hold". Can a slip that is still empty keep its place after its receipt: does it get the printer before the next
+    /// paper, and what happens to that paper? Three ways: open and empty, a printer command written, linked to its receipt
+    /// (JOB_INFO_3); and with the slip taken back in the end.
+    /// </summary>
+    static int Hold()
+    {
+        const string till = "E2E HOLD", bytes = "E2E HOLD RAW";
+        Ps($"Add-PrinterDriver -Name '{V4}'");
+        var paper = new FakePrinter(9173, 60_000);
+        AddPrinter(till, V4, 9173);
+        FakePrinter? rawPaper = null;
+        if (Ps($"Add-PrinterDriver -Name '{TextDriver}'") == 0) { rawPaper = new FakePrinter(9174, 1500); AddPrinter(bytes, TextDriver, 9174); }
+        var text = Lines(Shops.English(1001, DateTime.Now).Lines());
+        foreach (bool drawn in new[] { false, true })
+            foreach (string way in new[] { "empty", "command", "linked", "linked while it prints" })
+                foreach (bool back in new[] { false, true })
+                {
+                    if (drawn ? way == "command" : rawPaper == null) continue;
+                    string printer = drawn ? till : bytes;
+                    string name = $"{(drawn ? "drawn" : "bytes")}, {way}{(back ? ", taken back" : "")}";
+                    Documents(printer);
+                    _log.Clear();
+                    _queue.Clear();
+                    double nextBegan = 0, slipBegan = 0, first = 0;
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    using (Watch(printer))
+                    {
+                        void Doc(string n) { if (drawn) { using var d = new OpenDocument(printer, n); d.Page(); } else Raw(printer, n, text); }
+                        Doc("P1"); Doc("P2");
+                        var h = SpoolNative.Open(printer);
+                        using var open = drawn ? new OpenDocument(printer, "SLIP") : null;
+                        var r = drawn ? IntPtr.Zero : SpoolNative.Open(printer);
+                        if (!drawn) SpoolNative.StartRaw(r, "SLIP");
+                        if (way == "command") SpoolNative.WriteRaw(r, new byte[] { 27, 64 });
+                        Doc("P3"); Doc("P4");
+                        var jobs = Jobs(printer);
+                        uint slip = jobs.First(j => j.Document == "SLIP").Id, receipt = jobs.First(j => j.Document == "P2").Id;
+                        if (way == "linked while it prints") Until(20, () => Jobs(printer).FirstOrDefault(j => j.Id == receipt) is not { } p2 || p2.Has(SpoolNative.Printing));
+                        if (way.StartsWith("linked"))
+                        {
+                            var link = new JOB_INFO_3 { JobId = receipt, NextJobId = slip };
+                            Say($"        link {receipt} to {slip}: {(SetJob3(h, receipt, 3, ref link, 0) ? "ok" : "error " + Marshal.GetLastWin32Error())}");
+                        }
+                        // Until a second and a half after the receipt is gone.
+                        while (clock.ElapsedMilliseconds < 25_000 && (first == 0 || clock.ElapsedMilliseconds < first + 1500))
+                        {
+                            var now = Jobs(printer);
+                            double t = clock.Elapsed.TotalMilliseconds;
+                            var p2 = now.FirstOrDefault(j => j.Id == receipt);
+                            if (first == 0 && (p2 == null || p2.Finished)) first = t;
+                            if (slipBegan == 0 && now.FirstOrDefault(j => j.Id == slip) is { } s && s.Has(SpoolNative.Printing)) slipBegan = t;
+                            if (nextBegan == 0 && (now.FirstOrDefault(j => j.Document == "P3") is not { } p3 || p3.Has(SpoolNative.Printing) || p3.Finished)) nextBegan = t;
+                            Thread.Sleep(3);
+                        }
+                        if (back) SpoolNative.Delete(h, slip);
+                        else if (drawn) open!.Page(); else SpoolNative.WriteRaw(r, text);
+                        if (drawn) open!.Dispose(); else { SpoolNative.EndRaw(r); SpoolNative.Close(r); }
+                        bool empty = Until(40, () => Jobs(printer).Count == 0);
+                        SpoolNative.Close(h);
+                        if (!empty) { Say("        STUCK: " + string.Join(", ", Jobs(printer).Select(j => $"{j.Document} 0x{j.Status:x}"))); Ps($"Get-PrintJob -PrinterName '{printer}' | Remove-PrintJob"); Ps("Restart-Service Spooler -Force"); Thread.Sleep(2000); }
+                    }
+                    Logged(back ? 4 : 5, () => Documents(printer));
+                    string At(double t) => t == 0 ? "never" : $"{t - first:0} ms";
+                    Say($"HOLD {name}: {string.Join(" ", _log.Select(l => l.Split(' ')[0]))} | after its receipt left: slip on the printer {At(slipBegan)}, next paper {At(nextBegan)}");
+                }
+        return 0;
+    }
+
+    [StructLayout(LayoutKind.Sequential)] struct JOB_INFO_3 { public uint JobId, NextJobId, Reserved; }
+    [DllImport("winspool.drv", EntryPoint = "SetJobW", SetLastError = true)] static extern bool SetJob3(IntPtr h, uint id, uint level, ref JOB_INFO_3 info, uint command);
+
     static List<SpoolNative.Job> Jobs(string printer)
     {
         var h = SpoolNative.Open(printer);
