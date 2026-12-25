@@ -1,0 +1,342 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using DaymanDesk.Core;
+
+namespace DaymanDesk.ReceiptLab;
+
+/// <summary>What was wrong with a paper the reader was certain of.</summary>
+public enum Bad { None, Total, Number, NumberCut, NotSale, Old, Clash, Split, Threw, Mutated }
+
+public sealed class Verdict
+{
+    public int Index;
+    public Truth Truth = null!;
+    public ReadResult Read = null!;
+    public Bad Bad;
+    /// <summary>Certain, and all of it true.</summary>
+    public bool Right;
+    /// <summary>Soft remarks: a made number though one is printed, a wrong printed time.</summary>
+    public bool Made, TimeWrong;
+    public bool TotalTrue, NumberTrue;
+    /// <summary>One half was certain and false on a true sale, whatever the other half said: tomorrow's wrong QR.</summary>
+    public bool TotalLie, NumberLie;
+    /// <summary>Kept for the papers worth showing.</summary>
+    public Paper? Paper;
+    public string Error = "";
+}
+
+public sealed class ShopResult
+{
+    public int Seed;
+    public string Family = "", Country = "", Way = "";
+    public List<string> Features = new();
+    public List<Verdict> Papers = new();
+    public long ReadTicks, WorstTicks, MemoryBytes;
+    public bool Taught;
+}
+
+/// <summary>What a shop owner does at setup: he points at the row of the total and the row of the number.</summary>
+public static class OwnerEye
+{
+    public static bool Teach(List<Paper> papers, IReader reader, object memory)
+    {
+        // The same row on every paper: its words are the same and it holds that paper's total (or number).
+        var totals = papers.Select(p => Rows(p, r => Pieces(r).Any(x => x == Amount(p)))).ToList();
+        var numbers = papers.Select(p => p.Truth.Numbers.Count == 0 ? new() : Rows(p, r => p.Truth.Numbers.Take(1).Any(n => Bench.Norm(r).Contains(Bench.Norm(n))))).ToList();
+        // Several rows may show the amount (total, cash, card): he points at the biggest, then at the first.
+        double Size(string k) => papers[0].Page.Rows[totals[0][k]].Max(r => r.Height);
+        string? total = Common(totals, k => -Size(k)), number = Common(numbers, _ => 0);
+        bool any = false;
+        for (int i = 0; i < papers.Count && total != null; i++)
+            any |= reader.Teach(papers[i], number == null ? -1 : numbers[i][number], totals[i][total], memory);
+        return any;
+    }
+
+    static string? Common(List<Dictionary<string, int>> of, Func<string, double> by) =>
+        of[0].Keys.Where(k => of.All(o => o.ContainsKey(k))).OrderByDescending(k => k.Length > 0).ThenBy(k => Math.Round(by(k), 1)).ThenBy(k => of[0][k]).FirstOrDefault();
+
+    static Dictionary<string, int> Rows(Paper p, Func<string, bool> holds)
+    {
+        var found = new Dictionary<string, int>();
+        for (int i = 0; i < p.Page.Lines.Count; i++)
+            if (holds(p.Page.Lines[i])) found[new string(p.Page.Lines[i].Where(char.IsLetter).ToArray())] = i;
+        return found;
+    }
+
+    static IEnumerable<string> Pieces(string row) =>
+        System.Text.RegularExpressions.Regex.Matches(MoneyStyle.ToLatin(row), @"\d[\d.,'٫٬ ]*").Select(m => new string(m.Value.Where(char.IsDigit).ToArray()));
+
+    static string Amount(Paper p) => new(MoneyStyle.ToLatin(p.Style.M.Plain(p.Truth.Total)).Where(char.IsDigit).ToArray());
+}
+
+public sealed class Bench
+{
+    public int Shops = 200, Papers = 20, Seed = 1, Show = 8, ShowUnsure, Threads = Environment.ProcessorCount;
+    public double Noise = 0.004, Limit = 100;
+    public Way? Way;
+    public string? Country, Family;
+    /// <summary>0 public families, 1 public and hidden, 2 hidden only.</summary>
+    public int Hidden;
+    /// <summary>
+    /// The owner looks at the first papers of his setup (the program shows him the numbers it read): when this many sales have
+    /// come he has pointed at the two rows, and from then on the bench counts. A wrong number before that he sees himself.
+    /// </summary>
+    public int Owner;
+    public IReader Reader = new RealReader();
+    public TextWriter Out = Console.Out;
+
+    public Shop Open(int seed) => Families.Open(seed, Noise, Way, Country, Family, Hidden);
+
+    public List<ShopResult> Run()
+    {
+        var all = new ShopResult[Shops];
+        Parallel.For(0, Shops, new ParallelOptions { MaxDegreeOfParallelism = Threads }, i => all[i] = Play(Seed + i));
+        return all.ToList();
+    }
+
+    /// <summary>One shop's papers in print order, through Read then Remember with its own memory, as the program does.</summary>
+    ShopResult Play(int seed)
+    {
+        var shop = Open(seed);
+        var res = new ShopResult { Seed = seed, Family = shop.Family, Country = shop.Country, Way = shop.Path.Way.ToString(), Features = shop.Features };
+        var memory = Reader.NewMemory();
+        var given = new Dictionary<string, Verdict>();   // day and number: the paper it was given to
+        var numbers = new Dictionary<int, string>();     // sale: the number it was given
+        var setup = new List<Paper>();                   // the sales the owner saw at setup
+        for (int i = 0; i < Papers; i++)
+        {
+            var paper = shop.Next();
+            var v = new Verdict { Index = i, Truth = paper.Truth };
+            bool look = i % 16 == 5;
+            string before = look ? Json(memory) : "";
+            long t0 = Stopwatch.GetTimestamp();
+            try { v.Read = Reader.Read(paper, memory); }
+            catch (Exception e) { v.Read = new ReadResult(); v.Bad = Bad.Threw; v.Error = "Read: " + e.GetType().Name + " " + e.Message + " " + e.StackTrace?.Split('\n').FirstOrDefault()?.Trim(); }
+            long ticks = Stopwatch.GetTimestamp() - t0;
+            res.ReadTicks += ticks;
+            res.WorstTicks = Math.Max(res.WorstTicks, ticks);
+            if (look && v.Bad == Bad.None && Json(memory) != before) { v.Bad = Bad.Mutated; v.Error = "Read changed the memory"; }
+            if (v.Bad == Bad.None) Judge(v, given, numbers);
+            try { Reader.Remember(paper, v.Read, memory); }
+            catch (Exception e) { v.Bad = Bad.Threw; v.Error = "Remember: " + e.GetType().Name + " " + e.Message + " " + e.StackTrace?.Split('\n').FirstOrDefault()?.Trim(); }
+            if (setup.Count < Owner)
+            {
+                if (v.Bad is not (Bad.None or Bad.Threw or Bad.Mutated)) v.Bad = Bad.None;
+                v.TotalLie = v.NumberLie = false;
+                if (paper.Truth is { Kind: Kind.Sale, Old: false, Reprint: false })
+                {
+                    setup.Add(paper);
+                    if (setup.Count == Owner) res.Taught = OwnerEye.Teach(setup, Reader, memory);
+                }
+            }
+            // The program starts again now and then: the memory lives in config.json.
+            if (i is 3 or 11) memory = JsonSerializer.Deserialize(Json(memory), memory.GetType())!;
+            if (v.Bad != Bad.None || v.TotalLie || v.NumberLie || (ShowUnsure > 0 && !v.Read.Certain && v.Truth is { Kind: Kind.Sale, Old: false } && i >= 6)) v.Paper = paper;
+            res.Papers.Add(v);
+        }
+        res.MemoryBytes = Json(memory).Length;
+        return res;
+    }
+
+    static string Json(object m) => JsonSerializer.Serialize(m, m.GetType());
+
+    // ---------- the judge ----------
+
+    /// <summary>Digits as 0-9, letters and digits only, no leading zeros: how a number is compared with the truth.</summary>
+    public static string Norm(string? s) =>
+        new string(MoneyStyle.ToLatin(s ?? "").ToUpperInvariant().Where(char.IsLetterOrDigit).ToArray()).TrimStart('0');
+
+    public static void Judge(Verdict v, Dictionary<string, Verdict> given, Dictionary<int, string> numbers)
+    {
+        var (t, r) = (v.Truth, v.Read);
+        v.TotalTrue = r.Total == t.Total;
+        string no = Norm(r.InvoiceNo);
+        v.NumberTrue = t.Numbers.Count == 0 ? r.InvoiceMade && no != "" : !r.InvoiceMade && no != "" && t.Numbers.Any(n => Norm(n) == no);
+        v.TimeWrong = t.Kind == Kind.Sale && r.PrintedTime is DateTime p && t.HasDate && (p.Date != t.Time.Date || (t.HasTime && p.TimeOfDay != TimeSpan.Zero && (p.Hour != t.Time.Hour || p.Minute != t.Time.Minute)));
+        bool half = t is { Kind: Kind.Sale, Old: false } && r is { Kind: PaperKind.Sale, Old: false };
+        v.TotalLie = half && r.TotalCertain && !v.TotalTrue;
+        v.NumberLie = half && r.InvoiceCertain && !v.NumberTrue && !(r.InvoiceMade && t.Numbers.Count > 0);
+        if (!r.Certain) return;
+        if (t.Kind != Kind.Sale) { v.Bad = Bad.NotSale; return; }
+        if (t.Old) { v.Bad = Bad.Old; return; }
+        if (!v.TotalTrue) { v.Bad = Bad.Total; return; }
+        if (t.Unfair != null) { v.Right = true; return; }
+        v.Made = r.InvoiceMade && t.Numbers.Count > 0;
+        if (!v.NumberTrue && !v.Made)
+        {
+            v.Bad = no.Length > 0 && t.Numbers.Any(n => Norm(n).EndsWith(no, StringComparison.Ordinal)) ? Bad.NumberCut : Bad.Number;
+            return;
+        }
+        // The server keeps one QR per number and day: two sales with one number lose a customer's points,
+        // one sale with two numbers gives them twice.
+        string key = t.Time.ToString("yyMMdd") + " " + MoneyStyle.ToLatin(r.InvoiceNo!).Trim().ToUpperInvariant();
+        if (!given.TryGetValue(key, out var other)) given[key] = v;
+        else if (other.Truth.SaleId != t.SaleId && other.Truth.Content != t.Content && (r.InvoiceMade || other.Read.InvoiceMade)) { v.Bad = Bad.Clash; return; }
+        if (numbers.TryGetValue(t.SaleId, out var had)) { if (had != key) { v.Bad = Bad.Split; return; } }
+        else numbers[t.SaleId] = key;
+        v.Right = true;
+    }
+
+    // ---------- the report ----------
+
+    sealed class Count
+    {
+        public int Sales, Right, Wrong, Unsure, Papers;
+        public void Add(Verdict v)
+        {
+            Papers++;
+            if (v.Bad != Bad.None) Wrong++;
+            if (v.Truth is not { Kind: Kind.Sale, Old: false }) return;
+            Sales++;
+            if (v.Right) Right++;
+            else if (v.Bad == Bad.None) Unsure++;
+        }
+        public string Row => $"{Sales,7} {Pc(Right, Sales),7} {Pc(Unsure, Sales),7} {Wrong,6}";
+        public static string Pc(double a, double b) => b == 0 ? "-" : (100 * a / b).ToString("0.0", CultureInfo.InvariantCulture) + "%";
+    }
+
+    public int Report(List<ShopResult> all, double seconds)
+    {
+        var papers = all.SelectMany(s => s.Papers).ToList();
+        var total = new Count();
+        foreach (var v in papers) total.Add(v);
+
+        Out.WriteLine($"{all.Count} shops x {Papers} papers, seed {Seed}, {seconds:0.0} s");
+        Out.WriteLine();
+        Out.WriteLine("papers by kind            papers   sure  unsure");
+        foreach (var g in papers.GroupBy(v => v.Truth is { Kind: Kind.Sale } t ? t.Old ? "old reprint" : t.Reprint ? "reprint today" : "sale" : v.Truth.Kind.ToString()).OrderByDescending(g => g.Count()))
+            Out.WriteLine($"  {g.Key,-22} {g.Count(),7} {g.Count(v => v.Read.Certain),6} {g.Count(v => !v.Read.Certain),7}");
+
+        Out.WriteLine();
+        Out.WriteLine("sales a shop needed before the first certain one");
+        var firsts = all.Select(s => { int n = 0; foreach (var v in s.Papers.Where(v => v.Truth is { Kind: Kind.Sale, Reprint: false })) { n++; if (v.Read.Certain) return n; } return 0; }).ToList();
+        foreach (var (name, from, to) in new[] { ("the first", 1, 1), ("2", 2, 2), ("3", 3, 3), ("4 to 5", 4, 5), ("6 to 10", 6, 10), ("more", 11, 9999), ("never", 0, 0) })
+        {
+            int n = firsts.Count(f => f >= from && f <= to);
+            Out.WriteLine($"  {name,-10} {n,6} {Count.Pc(n, firsts.Count),7}");
+        }
+        Out.WriteLine("right and certain by the n-th paper of a shop");
+        var line = new StringBuilder("  ");
+        for (int i = 0; i < Papers; i += Papers > 24 ? Papers / 12 : 1)
+        {
+            var at = papers.Where(v => v.Index == i && v.Truth is { Kind: Kind.Sale, Old: false }).ToList();
+            if (at.Count > 0) line.Append(i + 1).Append(':').Append((100.0 * at.Count(v => v.Right) / at.Count).ToString("0", CultureInfo.InvariantCulture)).Append("% ");
+        }
+        Out.WriteLine(line);
+
+        Out.WriteLine();
+        Out.WriteLine("what was missing on unsure sales");
+        var unsure = papers.Where(v => v.Truth is { Kind: Kind.Sale, Old: false } && !v.Read.Certain && v.Bad == Bad.None).ToList();
+        void Miss(string name, Func<Verdict, bool> f) { int n = unsure.Count(f); if (n > 0) Out.WriteLine($"  {name,-44} {n,6} {Count.Pc(n, unsure.Count),7}"); }
+        Miss("not taken for a sale", v => v.Read.Kind != PaperKind.Sale);
+        Miss("taken for an old reprint", v => v.Read.Old);
+        Miss("total not certain, but true", v => !v.Read.TotalCertain && v.TotalTrue);
+        Miss("total not certain, and false", v => !v.Read.TotalCertain && v.Read.Total != null && !v.TotalTrue);
+        Miss("no total", v => v.Read.Total == null);
+        Miss("number not certain, but true", v => !v.Read.InvoiceCertain && v.NumberTrue);
+        Miss("number not certain, and false", v => !v.Read.InvoiceCertain && v.Read.InvoiceNo != null && !v.NumberTrue);
+        Miss("no number", v => v.Read.InvoiceNo == null);
+
+        Out.WriteLine();
+        Out.WriteLine("each half alone, on true sales       certain    right    wrong");
+        var sales = papers.Where(v => v.Truth is { Kind: Kind.Sale, Old: false } && v.Read is { Kind: PaperKind.Sale, Old: false }).ToList();
+        void Half(string name, Func<Verdict, bool> sure, Func<Verdict, bool> lie) { int n = sales.Count(sure), l = sales.Count(lie); Out.WriteLine($"  {name,-32} {n,9} {Count.Pc(n - l, total.Sales),8} {l,8}"); }
+        Half("total", v => v.Read.TotalCertain, v => v.TotalLie);
+        Half("number", v => v.Read.InvoiceCertain, v => v.NumberLie);
+
+        Table("way of arrival", all, s => new[] { s.Way });
+        Table("country", all, s => new[] { s.Country });
+        if (all.Select(s => s.Family).Distinct().Count() > 1) Table("template family", all, s => new[] { s.Family });
+        Table("template feature", all, s => s.Features);
+
+        int wrong = papers.Count(v => v.Bad != Bad.None), sure = papers.Count(v => v.Read.Certain);
+        Worst(all);
+        Out.WriteLine();
+        double rate = sure == 0 ? (wrong > 0 ? 100 : 0) : 100.0 * wrong / sure;
+        double perMs = 1000.0 / Stopwatch.Frequency;
+        Out.WriteLine("SUMMARY " + string.Join(" ", new[]
+        {
+            $"shops={all.Count}", $"papers={papers.Count}", $"sales={total.Sales}", $"right={Count.Pc(total.Right, total.Sales)}", $"unsure={Count.Pc(total.Unsure, total.Sales)}",
+            $"certain={sure}", $"wrong={wrong}", "wrongrate=" + rate.ToString("0.000", CultureInfo.InvariantCulture) + "%",
+        }.Concat(Enum.GetValues<Bad>().Where(b => b != Bad.None).Select(b => b.ToString().ToLowerInvariant() + "=" + papers.Count(v => v.Bad == b))).Concat(new[]
+        {
+            $"total-lies={papers.Count(v => v.TotalLie)}", $"number-lies={papers.Count(v => v.NumberLie)}", $"made-though-printed={papers.Count(v => v.Made)}", $"time-wrong={papers.Count(v => v.TimeWrong)}",
+            "ms-per-read=" + (all.Sum(s => s.ReadTicks) * perMs / Math.Max(1, papers.Count)).ToString("0.00", CultureInfo.InvariantCulture),
+            "ms-worst=" + (all.Max(s => s.WorstTicks) * perMs).ToString("0", CultureInfo.InvariantCulture),
+            $"memory-worst={all.Max(s => s.MemoryBytes)}b",
+        })));
+        bool bad = rate > Limit;
+        Out.WriteLine(bad ? $"FAILED: {rate.ToString("0.000", CultureInfo.InvariantCulture)}% of the QRs are wrong, the limit is {Limit.ToString(CultureInfo.InvariantCulture)}%" : "OK");
+        return bad ? 1 : 0;
+    }
+
+    void Table(string name, List<ShopResult> all, Func<ShopResult, IEnumerable<string>> of)
+    {
+        var d = new Dictionary<string, Count>();
+        foreach (var s in all)
+            foreach (var k in of(s))
+            {
+                if (!d.TryGetValue(k, out var c)) d[k] = c = new Count();
+                foreach (var v in s.Papers) c.Add(v);
+            }
+        Out.WriteLine();
+        Out.WriteLine($"{name,-44}   sales   right  unsure  wrong");
+        foreach (var (k, c) in d.OrderBy(kv => kv.Key.Contains(' ') ? kv.Key.Split(' ')[0] : kv.Key, StringComparer.Ordinal).ThenBy(kv => kv.Value.Sales == 0 ? 0 : -(double)kv.Value.Right / kv.Value.Sales))
+            Out.WriteLine($"  {k,-42} {c.Row}");
+    }
+
+    // ---------- the worst papers ----------
+
+    void Worst(List<ShopResult> all)
+    {
+        var bad = all.SelectMany(s => s.Papers.Where(v => v.Bad != Bad.None).Select(v => (s, v))).ToList();
+        // One of each kind of mistake in turn, from as many shops as possible.
+        var turns = bad.GroupBy(q => q.v.Bad).OrderBy(g => g.Key).Select(g => new Queue<(ShopResult s, Verdict v)>(g.GroupBy(q => q.s.Seed).SelectMany(x => x.Select((q, i) => (q, i))).OrderBy(x => x.i).Select(x => x.q))).ToList();
+        int shown = 0;
+        while (shown < Show && turns.Any(q => q.Count > 0))
+            foreach (var q in turns)
+                if (q.Count > 0 && shown < Show) { var (s, v) = q.Dequeue(); Print(s, v, "WRONG " + v.Bad); shown++; }
+        // Then the halves that were certain and false.
+        foreach (var (s, v) in all.SelectMany(s => s.Papers.Where(v => v.Bad == Bad.None && (v.TotalLie || v.NumberLie)).Take(1).Select(v => (s, v))).Take(Math.Max(0, Show - shown)))
+            Print(s, v, v.TotalLie ? "the total is certain and FALSE" : "the number is certain and FALSE");
+        var un = all.SelectMany(s => s.Papers.Where(v => v is { Bad: Bad.None, TotalLie: false, NumberLie: false } && v.Paper != null).Take(1).Select(v => (s, v))).ToList();
+        foreach (var (s, v) in un.Take(ShowUnsure)) Print(s, v, "UNSURE");
+    }
+
+    void Print(ShopResult s, Verdict v, string title)
+    {
+        var (t, r) = (v.Truth, v.Read);
+        Out.WriteLine();
+        Out.WriteLine($"=== {title}: shop {s.Seed} paper {v.Index + 1} ({s.Family} {s.Country} {s.Way}) {v.Error}");
+        Out.WriteLine($"    truth: {Say(t)}");
+        Out.WriteLine($"    read:  {r.Kind}{(r.Old ? " old" : "")} total {r.Total?.ToString(CultureInfo.InvariantCulture) ?? "-"}{(r.TotalCertain ? " certain" : "")} [{r.TotalWhy}] number {r.InvoiceNo ?? "-"}{(r.InvoiceMade ? " made" : "")}{(r.InvoiceCertain ? " certain" : "")} [{r.InvoiceWhy}] {(r.PrintedTime is DateTime d ? d.ToString("yyyy-MM-dd HH:mm") : "")}");
+        if (v.Paper == null) return;
+        var lines = v.Paper.Page.Lines;
+        for (int i = 0; i < lines.Count; i++) Out.WriteLine($"  {(i == r.TotalRow ? "T" : i == r.InvoiceRow ? "N" : " ")}{i,3} | {lines[i]}");
+        foreach (var c in v.Paper.Page.Codes) Out.WriteLine("      code " + c);
+    }
+
+    public static string Say(Truth t) =>
+        $"{(t.Reprint ? t.Old ? "old reprint of a " : "reprint of a " : "")}{t.Kind} total {t.Total.ToString(CultureInfo.InvariantCulture)} number {(t.Numbers.Count == 0 ? "none" : string.Join(" or ", t.Numbers))} time {t.Time:yyyy-MM-dd HH:mm}{(t.HasDate ? "" : " (no date)")}{(t.HasTime ? "" : " (no time)")} sale {t.SaleId}{(t.Unfair == null ? "" : " UNFAIR " + t.Unfair)}";
+
+    /// <summary>One shop's whole day as text, with what the reader said of each paper.</summary>
+    public void PrintShop(int seed)
+    {
+        var shop = Open(seed);
+        var memory = Reader.NewMemory();
+        Out.WriteLine($"shop {seed}: {shop.Family} {shop.Country} {shop.Path.Way}; {string.Join("; ", shop.Features)}");
+        var res = new ShopResult { Seed = seed, Family = shop.Family, Country = shop.Country, Way = shop.Path.Way.ToString() };
+        var (given, numbers) = (new Dictionary<string, Verdict>(), new Dictionary<int, string>());
+        for (int i = 0; i < Papers; i++)
+        {
+            var paper = shop.Next();
+            var v = new Verdict { Index = i, Truth = paper.Truth, Paper = paper, Read = Reader.Read(paper, memory) };
+            Judge(v, given, numbers);
+            Reader.Remember(paper, v.Read, memory);
+            Print(res, v, v.Bad != Bad.None ? "WRONG " + v.Bad : v.Read.Certain ? "certain" : "unsure");
+        }
+        Out.WriteLine(Json(memory));
+    }
+}
