@@ -56,7 +56,7 @@ static class Lab
             if (data == null) { Console.WriteLine($"  {doc}: cannot read the job"); continue; }
             var job = SpoolReader.Read(data, new NoGlyphs());
             sw.Restart();
-            var r = OutlineReader.Read(job.Outlines, fonts);
+            var r = OutlineReader.Read(job, fonts);
             var page = r.Page();
             double ms = sw.Elapsed.TotalMilliseconds;
             var want = t[4].Split(' ').ToList();

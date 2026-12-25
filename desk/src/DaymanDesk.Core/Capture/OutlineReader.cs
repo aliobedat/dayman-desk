@@ -18,6 +18,8 @@ public sealed class OutlineLetter
     public double Score { get; internal set; }
     /// <summary>No other character comes near this shape.</summary>
     public bool Sure { get; internal set; }
+    /// <summary>A digit the font of its line does not have: its neighbours cannot make it sure.</summary>
+    internal bool Foreign;
     /// <summary>The other characters this shape may be, when it is not sure.</summary>
     public string Rivals { get; internal set; } = "";
     public GlyphOutline Shape { get; internal set; } = null!;
@@ -59,6 +61,8 @@ public static partial class OutlineReader
         public GlyphOutline G = null!, Source = null!;
         /// <summary>How much wider the browser made it, to look bold (Thin).</summary>
         public double Thick;
+        /// <summary>A digit of the page's own font in a number that this font could not read to its end.</summary>
+        public bool Broken;
         public OutlineLetter? Letter;
         OutlineShape? _own;
         /// <summary>Its own points, not those of the first shape of its kind, which were rounded another way.</summary>
@@ -92,7 +96,19 @@ public static partial class OutlineReader
         }
     }
 
-    public static OutlineReading Read(IReadOnlyList<GlyphOutline> outlines, OutlineFonts fonts, OutlineMemory? learned = null)
+    /// <summary>
+    /// Reads a print job whose Kind is Picture and that has Outlines. The one to call from the program: a job cut by the edge of the
+    /// paper is never exact.
+    /// </summary>
+    public static OutlineReading Read(SpoolContent job, OutlineFonts fonts, OutlineMemory? learned = null)
+    {
+        var r = ReadShapes(job.Outlines, fonts, learned);
+        if (job.Cut) { r.Exact = false; r.Why += "; cut by the edge of the paper"; }
+        return r;
+    }
+
+    /// <summary>Shapes alone, for the tests: it cannot know that a job was cut, so the program calls Read.</summary>
+    public static OutlineReading ReadShapes(IReadOnlyList<GlyphOutline> outlines, OutlineFonts fonts, OutlineMemory? learned = null)
     {
         try { return Run(outlines, fonts, learned); }
         catch (Exception ex) { return new OutlineReading { Why = "outlines: " + ex.GetType().Name }; }
@@ -109,11 +125,11 @@ public static partial class OutlineReader
         foreach (var i in items) i.G = Scaled(i.G, 1 / dot);
         var kinds = Kinds(items);
 
-        var faces = Faces(kinds, fonts, learned, usual);
+        var faces = Faces(kinds, fonts, usual);
         if (faces.Count > 0) ByPlace(items, usual);
         Coherent(items);
         int known = items.Count(i => i.Letter != null);
-        int guessed = ByConsensus(items, fonts, usual);
+        int guessed = ByConsensus(items, fonts, learned, usual);
 
         items.RemoveAll(Ruled(items).Contains);
         var letters = items.Select(i => i.Letter ?? Unread(i)).ToList();
@@ -298,7 +314,7 @@ public static partial class OutlineReader
     // ---------------------------------------------------------------- the fonts of the page
 
     /// <summary>The faces that explain the page, best first; every shape then knows each of their characters it lies on.</summary>
-    static List<Face> Faces(List<Kind> kinds, OutlineFonts fonts, OutlineMemory? learned, double usual)
+    static List<Face> Faces(List<Kind> kinds, OutlineFonts fonts, double usual)
     {
         var chosen = new List<Face>();
         var open = kinds.Where(k => !k.Shape.Box && k.Shape.H >= 0.4 * usual && k.Shape.H <= 4 * usual).OrderByDescending(k => k.Count).Take(150).ToList();
@@ -307,8 +323,6 @@ public static partial class OutlineReader
             chosen.Add(f);
             foreach (var k in kinds.Where(k => !k.Shape.Box)) Lie(k, f, k.Fits);
         }
-        if (learned?.Face() is { } own) Take(own);
-        open.RemoveAll(k => k.Fits.Count > 0);
 
         // Each family is compared once; then the one that explains the most of what is still open is taken, again and again.
         var probes = fonts.Probes();
@@ -416,8 +430,22 @@ public static partial class OutlineReader
                 (whole ? good : bad)[f] = ((whole ? good : bad).TryGetValue(f, out var n) ? n : 0) + digits.Count;
         }
         foreach (var i in items)
-            if (i.Letter is { } l && l.Font != OutlineMemory.Name && bad.TryGetValue(l.Font, out var b) && b * 4 > (good.TryGetValue(l.Font, out var g) ? g : 0)
+            if (i.Letter is { } l && bad.TryGetValue(l.Font, out var b) && b * 4 > (good.TryGetValue(l.Font, out var g) ? g : 0)
                 && !(char.IsLetter(l.Char) && l.Char > '\u0600' && l.Sure)) i.Letter = null;
+        // A number is read by one font to its end or by none: a digit beside a hole, or beside a digit of another font, is dropped too.
+        var figures = items.Where(i => i.G.Height > 0 && !(i.Letter is { } l && char.IsLetter(l.Char) && !IsDigit(l.Char))).ToList();
+        for (bool more = true; more;)
+        {
+            more = false;
+            foreach (var i in figures.Where(i => i.Letter is { } l && (IsDigit(l.Char) || IsMark(l.Char))))
+                if (figures.Any(o => o != i && o.Letter?.Font != i.Letter!.Font && Gap(o.G, i.G) < 0.25 * i.Letter.Em && o.G.Y < i.Letter.Foot + 0.1 * i.Letter.Em
+                    && o.G.Y + o.G.Height > i.Letter.Foot - 0.36 * i.Letter.Em && (o.Letter != null || o.G.Height < 1.2 * i.Letter.Em)))
+                {
+                    // This font reads whole numbers elsewhere: whatever broke this one is not of it.
+                    i.Broken = good.ContainsKey(i.Letter.Font);
+                    i.Letter = null; more = true;
+                }
+        }
     }
 
     static double Gap(GlyphOutline a, GlyphOutline b) => Math.Max(0, Math.Max(a.X - (b.X + b.Width), b.X - (a.X + a.Width)));
@@ -426,7 +454,7 @@ public static partial class OutlineReader
     static OutlineLetter? At(Item i, Place p)
     {
         var s = i.Own;
-        double clear = Clear(s.H), limit = Near(s.H) + (p.Face.Learned ? 0.5 : 0), wide = limit + clear;
+        double clear = Clear(s.H), limit = Near(s.H), wide = limit + clear;
         double top = i.G.Y - p.Foot, mid = (s.L + s.R) / 2;
         var found = new List<(FaceChar C, double D)>();
         foreach (var c in p.Face.Chars)
@@ -496,7 +524,7 @@ public static partial class OutlineReader
             if (!latin && !arabic && !text && word.Count >= 4 && word.Count(l => l.Sure && l.Char is '.' or ',') == 1 && word[word.Count - 1].Char is >= '0' and <= '9'
                 && word[word.Count - 2].Char is >= '0' and <= '9' && word.All(l => l.Char is '.' or ',' or >= '0' and <= '9')) latin = true;
             if (latin && arabic || (latin || arabic) && text || !(latin || arabic || text)) continue;
-            foreach (var l in word.Where(l => !l.Sure && l.Rivals != ""))
+            foreach (var l in word.Where(l => !l.Sure && !l.Foreign && l.Rivals != ""))
             {
                 var can = (l.Char + l.Rivals).Where(c => text ? char.IsLetter(c) : IsMark(c) || IsDigit(c) && c > '9' == arabic).ToList();
                 // An alef, an l and an I are one bar in many fonts: the letters around say which script it is.
@@ -515,7 +543,7 @@ public static partial class OutlineReader
         {
             var known = k.Where(i => settled.Contains(i.Letter!) && IsDigit(i.Letter!.Char)).ToList();
             if (known.Count < 2 || known.Any(i => i.Letter!.Char != known[0].Letter!.Char) || k.Any(i => i.Letter!.Sure && !IsDigit(i.Letter.Char))) continue;
-            foreach (var i in k.Where(i => !i.Letter!.Sure && i.Letter.Char == known[0].Letter!.Char && !i.Letter.Rivals.Any(IsDigit))) { i.Letter!.Sure = true; i.Letter.Rivals = ""; }
+            foreach (var i in k.Where(i => !i.Letter!.Sure && !i.Letter.Foreign && i.Letter.Char == known[0].Letter!.Char && !i.Letter.Rivals.Any(IsDigit))) { i.Letter!.Sure = true; i.Letter.Rivals = ""; }
         }
     }
 

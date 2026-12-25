@@ -27,13 +27,14 @@ public static partial class OutlineReader
         public Face Face = null!;
     }
 
-    static int ByConsensus(List<Item> items, OutlineFonts fonts, double usual)
+    static int ByConsensus(List<Item> items, OutlineFonts fonts, OutlineMemory? learned, double usual)
     {
         var open = items.Where(i => i.Letter == null).ToList();
         var kinds = open.Where(i => Tall(i, usual)).Select(i => i.Kind).Distinct().ToList();
         if (kinds.Count == 0 || kinds.Count > 400) return 0;
         var guesses = Guesses(kinds, fonts);
         Company(items, guesses, usual);
+        if (learned?.Face() is { } own) foreach (var g in guesses.Values.Where(g => g.Digit != 0 && !g.Sure)) Known(g, own);
         Exclude(guesses.Values.Where(g => g.Digit != 0).ToList());
 
         // A small round letter is not as high as the digits of its line: there a nought it is, though not a sure one.
@@ -44,6 +45,8 @@ public static partial class OutlineReader
 
         int read = 0;
         var numbers = Numbers(open, guesses);
+        // Where a font of this PC reads the numbers of a line, a digit it does not know is not one of its digits.
+        var byFont = items.Where(i => i.Letter is { } l && IsDigit(l.Char)).Select(i => i.G).ToList();
         var longer = numbers.Where(n => n.Count(x => x.Mark == null) > 1).Select(n => n.First(x => x.Mark == null).Item.G).ToList();
         foreach (var n in numbers)
         {
@@ -51,6 +54,7 @@ public static partial class OutlineReader
             double h = Middle(digits.Select(x => x.Item.G.Height)), em = h / DigitHeight, foot = Middle(digits.Select(x => x.Item.G.Y + x.Item.G.Height));
             // One digit alone must stand like the numbers of its row, or it may be a letter that looks like one.
             bool stands = digits.Count > 1 || longer.Any(o => SameLine(o, digits[0].Item.G)), bold = digits.Count(x => guesses[x.Item.Kind].Face.Bold) * 2 > digits.Count;
+            bool foreign = n.Any(x => x.Item.Broken) || byFont.Any(o => digits.Any(x => Math.Abs(x.Item.Mid - o.Y - o.Height / 2) <= 0.5 * o.Height));
             for (int i = 0; i < n.Count; i++)
             {
                 var (item, mark) = n[i];
@@ -61,7 +65,7 @@ public static partial class OutlineReader
                 item.Letter = new OutlineLetter
                 {
                     Char = g?.Digit ?? mark!.Value.C, X0 = left, X1 = right, Foot = foot, Em = em, Bold = bold, Font = ByAgreement, Score = 0.5,
-                    Sure = g != null ? g.Sure && stands : mark!.Value.Sure, Rivals = g != null ? g.Rivals : mark!.Value.Sure ? "" : mark.Value.C == '.' ? "," : ".", Shape = item.G,
+                    Foreign = foreign, Sure = !foreign && (g != null ? g.Sure && stands : mark!.Value.Sure), Rivals = g != null ? g.Rivals : mark!.Value.Sure ? "" : mark.Value.C == '.' ? "," : ".", Shape = item.G,
                 };
                 read++;
             }
@@ -73,12 +77,25 @@ public static partial class OutlineReader
             var (c, off, r, f) = g.Letter ? g.All.First(x => !(x.C is >= '0' and <= '9')) : g.All[0];
             bool letter = g.Letter || !g.All.Any(x => x.C is >= '0' and <= '9' && x.D < Ratio * off);
             if (c is >= '0' and <= '9' || off > Possible) continue;
+            // A sign beside a number that was not taken as one of its marks stays unread: the number is then in doubt.
+            if (!char.IsLetter(c) && c != '%' && numbers.Any(n => n.Any(x => SameHeight(x.Item, i) && Gap(x.Item.G, i.G) < 0.35 * x.Item.G.Height))) continue;
             double k = i.G.Height / r.Shape.H, pen = i.G.X + i.G.Width / 2 - k * (r.Shape.L + r.Shape.R) / 2;
             i.Letter = new OutlineLetter { Char = c, X0 = pen, X1 = pen + k * r.Advance, Foot = i.G.Y - k * r.Shape.T, Em = k, Bold = f.Bold, Font = ByAgreement, Score = 0.4, Sure = letter, Rivals = letter && !g.Letter ? "" : "0", Shape = i.G };
             read++;
         }
         return read;
     }
+
+    /// <summary>A digit the consensus was not sure of, but this shop's own papers have the same shape, proved, for the same digit and near no other.</summary>
+    static void Known(Guess g, Face own)
+    {
+        var fits = new List<Fit>();
+        Lie(g.Kind, own, fits);
+        if (fits.Count == 0 || fits.Any(f => f.Char.C != g.Digit)) return;
+        g.Sure = true; g.Rivals = "";
+    }
+
+    static bool SameHeight(Item digit, Item i) => i.G.Y < digit.G.Y + digit.G.Height && i.G.Y + i.G.Height > digit.G.Y;
 
     static double Middle(IEnumerable<double> v) { var s = v.OrderBy(x => x).ToList(); return s[s.Count / 2]; }
 
@@ -125,6 +142,9 @@ public static partial class OutlineReader
                 }
             }
             if (taken) continue;
+            // Something else close behind a digit: whatever follows, this number is not sure.
+            if (!digit && all.LastOrDefault(n => n[n.Count - 1] is { Mark: null } e && i.Mid > e.Item.G.Y && i.Mid < e.Item.G.Y + 1.1 * e.Item.G.Height && Mid(i) > Mid(e.Item) && Gap(i.G, e.Item.G) < 0.25 * e.Item.G.Height
+                && open.Any(o => Digit(o) && SameLine(o.G, e.Item.G) && Mid(o) > Mid(i) && Gap(o.G, i.G) < 0.25 * o.G.Height)) is { } broken) { broken.Add((i, ('?', false))); continue; }
             if (digit) all.Add(new() { (i, null) });
             // A mark before a number (a minus): it waits for its digit.
             else if (i.G.Contours.Count == 1) all.Add(new() { (i, ('-', true)) });
@@ -153,9 +173,9 @@ public static partial class OutlineReader
             return below <= (point + comma) / 2 ? ('.', below <= point && g.Height < 1.6 * g.Width + 1 && g.Width < 1.6 * g.Height + 1) : (',', below >= comma && above > 0.05 * h);
         }
         if (g.Contours.Count == 1 && g.Height <= 0.22 * h && g.Width >= 1.4 * g.Height && g.Width >= 0.2 * h && g.Width <= 0.95 * h && above > 0.25 * h && above < 0.65 * h) return ('-', true);
-        if (g.Contours.Count == 2 && g.Width <= 0.3 * h && Math.Abs(below) <= 0.04 * h + 0.75 && above > 0.45 * h && above < 0.9 * h && Dots(g)) return (':', true);
+        if (g.Contours.Count == 2 && g.Width <= 0.3 * h && below <= 0.04 * h + 0.75 && below > -0.3 * h && above > 0.45 * h && above < 0.95 * h && Dots(g)) return (':', true);
         // A stroke as high as a digit or higher, leaning to the right.
-        if (g.Contours.Count == 1 && g.Height >= 0.95 * h && g.Height <= 1.5 * h && g.Width >= 0.25 * h && g.Width <= 0.75 * h && above >= 0.9 * h && Slash(g)) return ('/', true);
+        if (g.Contours.Count == 1 && g.Height >= 0.95 * h && g.Height <= 1.5 * h && g.Width >= 0.25 * h && g.Width <= 0.75 * h && Math.Abs(below) <= 0.3 * h && above >= 0.9 * h && Slash(g)) return ('/', true);
         return null;
     }
 
