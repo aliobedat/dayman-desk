@@ -1,0 +1,320 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace DaymanDesk.Core;
+
+/// <summary>What one piece of a printed row is.</summary>
+internal enum TokenKind { Word, Number, Percent, Date, Time, Code, Mark }
+
+/// <summary>One word, number or code of a row, with its place on the paper.</summary>
+internal sealed class Token
+{
+    public TokenKind Kind;
+    /// <summary>Folded text, letter case kept (an invoice number is sent as printed).</summary>
+    public string Text = "";
+    /// <summary>Word: its comparable form. Else "".</summary>
+    public string Canon = "";
+    public int Row;
+    public double X, Right, Height;
+    public bool Bold;
+    /// <summary>Number: letters or a currency are glued to it or stand right beside it («RM5.00», «5.00SR»).</summary>
+    public bool Currency;
+    /// <summary>Number: part of «2 x 5.00», «7.90*3», «@1.75».</summary>
+    public bool Factor;
+    /// <summary>Number: a weight or size («1.25L», «0.350 kg»), never money.</summary>
+    public bool Unit;
+    public bool Negative;
+    /// <summary>Mark '#' or «№» stands right before it.</summary>
+    public bool Hash;
+    public double Center => (X + Right) / 2;
+    public override string ToString() => Kind + ":" + Text;
+}
+
+/// <summary>One printed row cut into tokens, in reading order.</summary>
+internal sealed class TextRow
+{
+    public int Index;
+    public bool Rtl;
+    public double Top, Height;
+    public List<Token> Tokens = new();
+    /// <summary>The row's text without its numbers: the same on every receipt of the same program.</summary>
+    public string Static = "";
+    public bool HasWords => Tokens.Any(t => t.Kind == TokenKind.Word);
+}
+
+/// <summary>Cuts a page into words and numbers, whatever its alphabet and digits.</summary>
+internal static class PageText
+{
+    public static List<TextRow> Read(ReceiptPage page)
+    {
+        var rows = new List<TextRow>(page.Rows.Count);
+        for (int i = 0; i < page.Rows.Count; i++)
+        {
+            var runs = page.Rows[i];
+            var row = new TextRow { Index = i, Top = runs.Min(r => r.Y), Height = runs.Max(r => r.Height) };
+            int ar = 0, la = 0;
+            foreach (var r in runs) foreach (char c in r.Text) { if (IsRtl(c)) ar++; else if (char.IsLetter(c)) la++; }
+            row.Rtl = ar > la;
+            var texts = new List<string>();
+            foreach (var r in row.Rtl ? runs.Reverse() : runs)
+            {
+                string s = Fold(r.Text);
+                if (s.Length > 400) s = s.Substring(0, 400); // no receipt has such a piece: garbage
+                Cut(s, r, row);
+                texts.Add(s);
+            }
+            Join(row);
+            row.Static = StaticKey(string.Join(" ", texts));
+            rows.Add(row);
+        }
+        return rows;
+    }
+
+    static bool IsRtl(char c) => (c >= '\u0590' && c <= '\u08FF') || (c >= '\uFB1D' && c <= '\uFEFC');
+
+    /// <summary>One comparable form for every alphabet: Latin digits, plain Latin letters, base Arabic letters. Case kept.</summary>
+    public static string Fold(string s)
+    {
+        s = TextNormalizer.Normalize(s, lower: false);
+        var sb = new StringBuilder(s.Length);
+        foreach (char ch in s)
+        {
+            char c = ch;
+            if (c < 0x80) { sb.Append(c < ' ' ? ' ' : c); continue; }
+            if (char.IsDigit(c)) { int d = CharUnicodeInfo.GetDecimalDigitValue(c); if (d >= 0) { sb.Append((char)('0' + d)); continue; } }
+            switch (c)
+            {
+                case 'ی': case 'ې': case 'ے': case 'ێ': sb.Append('ي'); continue;
+                case 'ک': case 'ڪ': sb.Append('ك'); continue;
+                case 'ە': case 'ہ': case 'ۂ': case 'ۃ': case 'ھ': case 'ۀ': sb.Append('ه'); continue;
+                case 'ڵ': sb.Append('ل'); continue;
+                case 'ڕ': sb.Append('ر'); continue;
+                case 'ۆ': case 'ۇ': case 'ؤ': sb.Append('و'); continue;
+                case 'ß': sb.Append("ss"); continue;
+                case 'ı': sb.Append('i'); continue;
+                case 'ø': sb.Append('o'); continue;
+                case 'Ø': sb.Append('O'); continue;
+                case 'ł': sb.Append('l'); continue;
+                case 'æ': sb.Append("ae"); continue;
+                case 'œ': sb.Append("oe"); continue;
+                case 'ё': sb.Append('е'); continue;
+                case 'Ё': sb.Append('Е'); continue;
+                case '−': case '–': case '—': case '‐': case '‑': sb.Append('-'); continue;
+                case '’': case '‘': case 'ʼ': case '´': sb.Append('\''); continue;
+                case '×': case '✕': case '✖': sb.Append('x'); continue;
+                case '。': sb.Append('.'); continue;
+                case '°': case 'º': case 'ª': sb.Append('o'); continue;
+                case '\u200C': case '\u200D': case '\uFEFF': case '\u200B': continue; // zero-width joiners split no word
+            }
+            if (char.IsWhiteSpace(c)) { sb.Append(' '); continue; }
+            if ((c >= 0xC0 && c < 0x250) || (c >= 0x1E00 && c <= 0x1EFF))
+            {
+                string d = c.ToString().Normalize(NormalizationForm.FormD);
+                sb.Append(d[0] == 'ı' ? 'i' : d[0]);
+                continue;
+            }
+            if (c >= 0x300 && c <= 0x36F) continue;
+            sb.Append(c);
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>A word as the lexicon keeps it: lower case, without the Arabic article.</summary>
+    public static string Canon(string w)
+    {
+        w = w.ToLowerInvariant();
+        if (w.Length > 0 && w[0] >= '\u0600' && w[0] <= '\u06FF')
+        {
+            if (w.Length >= 6 && (w.StartsWith("وال", StringComparison.Ordinal) || w.StartsWith("بال", StringComparison.Ordinal))) return w.Substring(3);
+            if (w.Length >= 5 && w.StartsWith("ال", StringComparison.Ordinal)) return w.Substring(2);
+        }
+        return w;
+    }
+
+    public static bool IsWordChar(char c)
+    {
+        if (c < 0x80) return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+        if (char.IsLetter(c)) return true;
+        var k = CharUnicodeInfo.GetUnicodeCategory(c);
+        return k == UnicodeCategory.NonSpacingMark || k == UnicodeCategory.SpacingCombiningMark;
+    }
+
+    static readonly Regex DateRx = new(@"^(\d{1,4})([-/.])(\d{1,2}|[A-Za-z]{3,9})\2(\d{1,4})", RegexOptions.Compiled);
+    static readonly Regex TimeRx = new(@"^\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?", RegexOptions.Compiled);
+    /// <summary>A number with its separators. A space or an apostrophe separates only groups of exactly 3 digits.</summary>
+    static readonly Regex NumberRx = new(@"^(?:\d{1,3}(?:[ ']\d{3})+(?!\d)(?:[.,]\d{1,3}(?!\d))?|\d+(?:[.,٬]\d+)*)", RegexOptions.Compiled);
+    static readonly Regex CodeRx = new(@"^[A-Za-z0-9][A-Za-z0-9\-/_.\\]*", RegexOptions.Compiled);
+
+    static readonly HashSet<string> Units = new(StringComparer.Ordinal)
+    {
+        "kg", "kgs", "g", "gm", "gr", "gms", "mg", "l", "lt", "ltr", "ml", "cl", "cm", "mm", "m", "oz", "lb", "lbs", "w", "v", "kw", "inch", "ft",
+        "كغ", "كغم", "كجم", "غم", "جم", "مل", "لتر", "سم",
+    };
+
+    static void Cut(string s, TextRun run, TextRow row)
+    {
+        int rtl = 0, ltr = 0;
+        foreach (char c in s) if (IsRtl(c)) rtl++; else if (char.IsLetter(c)) ltr++;
+        double step = s.Length == 0 ? 0 : run.Width / s.Length;
+        int i = 0;
+        Token Add(TokenKind kind, int a, int b, string? text = null)
+        {
+            double x = rtl > ltr ? run.Right - b * step : run.X + a * step;
+            var t = new Token { Kind = kind, Text = text ?? s.Substring(a, b - a), Row = row.Index, X = x, Right = x + (b - a) * step, Height = run.Height, Bold = run.Bold };
+            if (kind == TokenKind.Word) t.Canon = Canon(t.Text);
+            row.Tokens.Add(t);
+            return t;
+        }
+        while (i < s.Length)
+        {
+            char c = s[i];
+            if (c == '#' || c == '№') { Add(TokenKind.Mark, i, i + 1, "#"); i++; continue; }
+            if (IsWordChar(c))
+            {
+                int b = i;
+                while (b < s.Length && IsWordChar(s[b])) b++;
+                bool digitNext = b < s.Length && s[b] >= '0' && s[b] <= '9';
+                bool dashDigit = b + 1 < s.Length && (s[b] == '-' || s[b] == '/') && char.IsDigit(s[b + 1]);
+                // «INV-2291», «A12», «CS00031663» are one code; «RM80.90», «x2», «رقم12» are a word beside a number.
+                if ((digitNext || dashDigit) && c < 0x80 && !MoneyAt(s, b, s.Substring(i, b - i)))
+                {
+                    var m = CodeRx.Match(s.Substring(i));
+                    int e = i + m.Value.TrimEnd('.', '-', '/', '_', '\\').Length;
+                    if (e > b) { Add(TokenKind.Code, i, e); i = e; continue; }
+                }
+                foreach (var (a2, b2) in Camel(s, i, b)) Add(TokenKind.Word, a2, b2);
+                if (digitNext) row.Tokens[row.Tokens.Count - 1].Currency = true; // glued to the number after it
+                i = b;
+                continue;
+            }
+            if (c >= '0' && c <= '9')
+            {
+                string rest = s.Substring(i, Math.Min(60, s.Length - i));
+                var time = TimeRx.Match(rest);
+                if (time.Success) { Add(TokenKind.Time, i, i + time.Length); i += time.Length; continue; }
+                var date = DateRx.Match(rest);
+                if (date.Success && (date.Groups[2].Value != "." || date.Groups[1].Length == 4 || date.Groups[4].Length == 4 || (date.Groups[1].Length <= 2 && date.Groups[4].Length == 2 && date.Groups[3].Length == 2))
+                    && !(date.Length < rest.Length && char.IsDigit(rest[date.Length])))
+                { Add(TokenKind.Date, i, i + date.Length); i += date.Length; continue; }
+                var n = NumberRx.Match(rest);
+                int e = i + n.Length;
+                char next = e < s.Length ? s[e] : ' ';
+                // «12/480», «9034915A», «0001-000123»: a code, unless it is a factor, a currency or a tax letter after an amount.
+                if ((next == '-' || next == '/' || next == '_') && e + 1 < s.Length && char.IsLetterOrDigit(s[e + 1]) && !(n.Value.IndexOfAny(Seps) > 0 && next != '-'))
+                {
+                    var m = CodeRx.Match(rest);
+                    int ce = i + m.Value.TrimEnd('.', '-', '/', '_', '\\').Length;
+                    if (ce > e) { Add(TokenKind.Code, i, ce); i = ce; continue; }
+                }
+                if (next == '%') { Add(TokenKind.Percent, i, e); i = e + 1; continue; }
+                if (i > 0 && s[i - 1] == '%') { Add(TokenKind.Percent, i, e); i = e; continue; }
+                string tail = "";
+                if (IsWordChar(next)) { int w = e; while (w < s.Length && IsWordChar(s[w])) w++; tail = s.Substring(e, w - e); if (w < s.Length && char.IsDigit(s[w]) && tail.ToLowerInvariant() != "x") tail += "9"; }
+                bool dec = n.Value.IndexOfAny(Seps) > 0;
+                if (tail.Length > 0 && !dec && tail.ToLowerInvariant() != "x" && tail[0] < 0x80 && !Lexicon.IsCurrency(tail) && !Units.Contains(tail.ToLowerInvariant()))
+                {
+                    var m = CodeRx.Match(rest);
+                    if (m.Length > n.Length) { int ce = i + m.Value.TrimEnd('.', '-', '/', '_', '\\').Length; Add(TokenKind.Code, i, ce); i = ce; continue; }
+                }
+                var t = Add(TokenKind.Number, i, e);
+                t.Hash = i > 0 && s[i - 1] == '#';
+                t.Unit = tail.Length > 0 && Units.Contains(tail.ToLowerInvariant());
+                t.Currency = tail.Length > 0 && !t.Unit;
+                t.Factor = next == '*' && e + 1 < s.Length && char.IsDigit(s[e + 1]) || next == 'x' || next == 'X' || (i > 0 && (s[i - 1] == '*' && i > 1 && char.IsDigit(s[i - 2]) || s[i - 1] == '@' || ((s[i - 1] == 'x' || s[i - 1] == 'X') && (i < 2 || !IsWordChar(s[i - 2])))));
+                t.Negative = Minus(s, i, e);
+                i = e;
+                continue;
+            }
+            i++;
+        }
+    }
+
+    static readonly char[] Seps = { '.', ',', '٬' };
+
+    /// <summary>The digits at b are an amount after a currency or a label glued to it, not the rest of a code.</summary>
+    static bool MoneyAt(string s, int b, string word)
+    {
+        if (b >= s.Length || !char.IsDigit(s[b])) return false;
+        if (word is "x" or "X" || Lexicon.IsCurrency(word)) return true;
+        var m = NumberRx.Match(s.Substring(b, Math.Min(40, s.Length - b)));
+        int e = b + m.Length;
+        return Regex.IsMatch(m.Value, @"^\d{1,3}(?:[.,]\d{3})*[.,]\d{2,3}$") && (e >= s.Length || !IsWordChar(s[e]) && s[e] != '-');
+    }
+
+    /// <summary>«GrandTotal» is two words; «TOTAL» and «Total» are one.</summary>
+    static IEnumerable<(int, int)> Camel(string s, int a, int b)
+    {
+        int start = a;
+        for (int i = a + 1; i < b; i++)
+            if (s[i] >= 'A' && s[i] <= 'Z' && s[i - 1] >= 'a' && s[i - 1] <= 'z') { yield return (start, i); start = i; }
+        yield return (start, b);
+    }
+
+    /// <summary>«-3.000», «- 3.000», «3.000-», «(3.000)», «RM-3.00»: negative. A run of leader dashes is not a minus.</summary>
+    static bool Minus(string s, int a, int e)
+    {
+        char At(int i) => i >= 0 && i < s.Length ? s[i] : ' ';
+        int p = a - 1;
+        while (p >= 0 && (s[p] == ' ' || s[p] == '$' || s[p] == '€' || s[p] == '£' || s[p] == '₹')) p--;
+        if (At(p) == '-' && At(p - 1) != '-' && !(At(p - 1) == ' ' && At(p - 2) == '-') && !char.IsLetterOrDigit(At(p - 1))
+            && !(p > 1 && p < a - 1 && At(p - 1) == ' ' && IsWordChar(At(p - 2)))) return true; // «Total - 5.00» is a leader
+        if (At(a - 1) == '-' && IsWordChar(At(a - 2))) return Lexicon.IsCurrency(LastWord(s, a - 1));
+        if (At(e) == '-' && At(e + 1) != '-' && !char.IsLetterOrDigit(At(e + 1)) && !(At(e + 1) == ' ' && At(e + 2) == '-')) return true;
+        return At(a - 1) == '(' && At(e) == ')' && s.IndexOfAny(Seps, a, e - a) > 0;
+    }
+
+    static string LastWord(string s, int end)
+    {
+        int a = end;
+        while (a > 0 && IsWordChar(s[a - 1])) a--;
+        return s.Substring(a, end - a);
+    }
+
+    /// <summary>What only the neighbours tell: a currency or a unit standing apart, «2 x 5.00», «12 31 00».</summary>
+    static void Join(TextRow row)
+    {
+        var t = row.Tokens;
+        for (int i = 0; i < t.Count; i++)
+        {
+            if (t[i].Kind != TokenKind.Number) continue;
+            if (i > 0 && t[i - 1].Kind == TokenKind.Mark) t[i].Hash = true;
+            if (i > 0 && t[i - 1].Kind == TokenKind.Word)
+            {
+                if (t[i - 1].Currency || Lexicon.IsCurrency(t[i - 1].Text)) t[i].Currency = true;
+                if (t[i - 1].Canon == "x") t[i].Factor = true;
+            }
+            if (i + 1 < t.Count && t[i + 1].Kind == TokenKind.Word)
+            {
+                if (Lexicon.IsCurrency(t[i + 1].Text)) t[i].Currency = true;
+                if (t[i + 1].Canon == "x") t[i].Factor = true;
+                if (Units.Contains(t[i + 1].Canon) && t[i + 1].Canon.Length > 1 && t[i + 1].X - t[i].Right < 2 * t[i].Height) t[i].Unit = true;
+            }
+        }
+    }
+
+    static readonly Regex Digits = new(@"[A-Za-z]*\d[\w.,:/\-٬']*", RegexOptions.Compiled);
+
+    /// <summary>
+    /// The row without its numbers, codes, dates and times. With letters: its words. Without (a driver that turned every
+    /// letter into '?' or '.'): its shape, each number a '9'.
+    /// </summary>
+    public static string StaticKey(string folded)
+    {
+        string s = Digits.Replace(folded, "9").ToLowerInvariant();
+        var words = new StringBuilder();
+        int letters = 0;
+        foreach (char c in s)
+        {
+            if (IsWordChar(c)) { words.Append(c); letters++; }
+            else if (words.Length > 0 && words[words.Length - 1] != ' ') words.Append(' ');
+        }
+        string key = letters >= 2 ? words.ToString().Trim() : string.Join(" ", s.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries));
+        if (letters >= 2)
+        {
+            var kept = key.Split(' ').Where(w => !Lexicon.IsCurrency(w) && w != "am" && w != "pm" && w != "ص" && w != "م").ToArray();
+            key = kept.Length > 0 ? string.Join(" ", kept) : key;
+        }
+        return key.Length > 60 ? key.Substring(0, 60) : key;
+    }
+}
