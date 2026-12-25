@@ -156,7 +156,7 @@ internal static class Places
         if (s.Costs(r) is { } costs) return costs;
         if (nth > 0 && nth < l.Count) return l[l.Count - 1 - nth];
         if (nth == 0 && l.Count > 0) return l[l.Count - 1];
-        if (l.Count == 0 && any) l = s.Numbers[r].Where(a => a.Units > 0 && !a.Token.Unit).ToList();
+        if (l.Count == 0 && any) l = s.Numbers[r].Where(a => a.Units > 0 && !a.Negative && !a.Token.Unit).ToList();
         return l.Count == 0 ? null : l.FirstOrDefault(a => a.Role is Role.Grand) ?? l.FirstOrDefault(a => a.Role is Role.Total && !a.Borrowed) ?? l[l.Count - 1];
     }
 

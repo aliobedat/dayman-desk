@@ -147,7 +147,7 @@ internal static class PaperReader
                 if (days.Count == 0) return;
                 bool other = hits.Any(h => h.Role is Role.Policy or Role.Points or Role.Discount) || s.Rows[r].Tokens.Any(t => t.Canon is "until" or "valid" or "exp" or "expiry" or "حتي" or "ينتهي" or "صالح" or "since" or "منذ");
                 // A date alone on its row has its label on the row above.
-                var label = !s.Rows[r].HasWords && r > 0 && !s.Rows[r - 1].Tokens.Any(t => t.Kind is TokenKind.Date or TokenKind.Time) ? s.Hits[r - 1] : hits;
+                var label = r > 0 && !s.Rows[r].Tokens.Any(t => t.Kind == TokenKind.Word && t.Canon.Length > 2) && !s.Rows[r - 1].Tokens.Any(t => t.Kind is TokenKind.Date or TokenKind.Time) ? s.Hits[r - 1] : hits;
                 all.Add(new Found { Row = r, At = at, Days = days, Print = hits.Concat(label).Any(h => h.Role is Role.PrintTime or Role.Copy), Skip = other, Labelled = hits.Concat(label).Any(h => h.Role == Role.Date) });
             }
         }
@@ -249,7 +249,7 @@ internal static class PaperReader
                 var hits = s.Hits[row.Index];
                 if (hits.Any(h => h.Role is Role.Copy or Role.CustomerCopy or Role.Points or Role.Balance or Role.Debt) || dated && hits.Any(h => h.Role == Role.PrintTime)) continue;
                 // The time of the reprint under its mark.
-                if (row.Index > 0 && s.Hits[row.Index - 1].Any(h => h.Role == Role.Copy) && !row.HasWords && row.Tokens.All(t => t.Kind is TokenKind.Date or TokenKind.Time)) continue;
+                if (row.Index > 0 && s.Hits[row.Index - 1].Any(h => h.Role == Role.Copy) && row.Tokens.All(t => t.Kind is TokenKind.Date or TokenKind.Time || t.Kind == TokenKind.Word && t.Canon.Length <= 2)) continue;
                 foreach (char c in row.Text) if (char.IsLetterOrDigit(c)) sb.Append(char.ToLowerInvariant(c));
                 sb.Append('\n');
             }
