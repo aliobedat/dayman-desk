@@ -75,6 +75,7 @@ static partial class Program
             case "slowprinter": return SlowPrinter.Run(int.Parse(a[1]), int.Parse(a[2]), int.Parse(a[3]));
             case "burst": return SlowPrinter.Burst(printer, int.Parse(a[2]), int.Parse(a[3]), int.Parse(a[4]));
             case "dump": return Dump(printer);
+            case "glyphs": foreach (var f in a.Skip(1)) Console.WriteLine($"GLYPHS {f}: " + Spool.Table(f)); return 0;
             case "read": return Read(printer, a[2]);
         }
         return 0;

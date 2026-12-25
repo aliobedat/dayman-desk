@@ -18,7 +18,7 @@ static class Watch
         if (!P.OpenPrinter(printer, out var h, ref def)) { Console.WriteLine("open: " + new Win32Exception().Message); return 1; }
         var ch = FindFirstPrinterChangeNotification(h, 0x0000FF00, 0, IntPtr.Zero);
         Console.WriteLine($"watching {printer}, notification {ch}, mode {mode}");
-        bool prio = mode == "slip99"; if (prio) mode = "slip";
+        bool prio = mode == "slip99", pos = mode == "slippos"; if (prio || pos) mode = "slip";
         var sw = Stopwatch.StartNew(); var seen = new HashSet<uint>(); int order = 0; var first = new Dictionary<uint, double>();
         while (sw.Elapsed.TotalSeconds < seconds)
         {
@@ -40,6 +40,7 @@ static class Watch
                         P.OpenPrinter0(printer, out var hp, IntPtr.Zero);
                         int id = P.StartDocPrinter(hp, 1, new P.DOC_INFO_1 { pDocName = "Dayman QR " + j.JobId, pDataType = "RAW" });
                         if (prio) Raise(hp, (uint)id);
+                        if (pos) Place(h, (uint)id, j.JobId, sw);
                         P.StartPagePrinter(hp); P.WritePrinter(hp, b, b.Length, out _); P.EndPagePrinter(hp); P.EndDocPrinter(hp); P.ClosePrinter(hp);
                         Console.WriteLine($"[{sw.Elapsed.TotalMilliseconds:0}] slip job {id} queued");
                     }
@@ -56,6 +57,21 @@ static class Watch
     }
 
     [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool GetJob(IntPtr h, uint id, uint level, IntPtr p, uint cb, out uint need);
+    // The slip goes right behind its own receipt; if a newer job is already on paper, it is too late and it is cancelled.
+    static void Place(IntPtr h, uint slip, uint receipt, Stopwatch sw)
+    {
+        var q = Jobs(h).Where(x => (x.Status & 0x80) == 0).OrderBy(x => x.Position).ToList();
+        var me = q.FirstOrDefault(x => x.JobId == receipt); var busy = q.FirstOrDefault(x => (x.Status & 0x10) != 0);
+        uint at = me.JobId == receipt ? me.Position + 1 : busy.JobId == 0 ? 1u : 0u;
+        Console.WriteLine($"[{sw.Elapsed.TotalMilliseconds:0}] place slip {slip} for {receipt}: queue {string.Join(" ", q.Select(x => $"{x.JobId}@{x.Position}{((x.Status & 0x10) != 0 ? "*" : "")}"))} -> position {at}");
+        if (at == 0) { P.SetJob(h, slip, 0, IntPtr.Zero, 5); Console.WriteLine($"   too late: slip {slip} cancelled"); return; }
+        GetJob(h, slip, 1, IntPtr.Zero, 0, out uint need);
+        var mem = Marshal.AllocHGlobal((int)need + 512);
+        if (!GetJob(h, slip, 1, mem, need + 512, out _)) { Console.WriteLine("getjob: " + new Win32Exception().Message); return; }
+        var j = (P.JOB_INFO_1)Marshal.PtrToStructure(mem, typeof(P.JOB_INFO_1)); j.Position = at;
+        var m2 = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(P.JOB_INFO_1))); Marshal.StructureToPtr(j, m2, false);
+        if (!P.SetJob(h, slip, 1, m2, 0)) Console.WriteLine("place: " + new Win32Exception().Message);
+    }
     static void Raise(IntPtr h, uint id)
     {
         GetJob(h, id, 1, IntPtr.Zero, 0, out uint need);

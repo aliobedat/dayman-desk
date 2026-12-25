@@ -47,6 +47,15 @@ static class Spool
         return m;
     }
 
+    // A font's glyph -> character table, for tests on a machine without that font.
+    public static string Table(string face)
+    {
+        var lf = new byte[92]; BitConverter.GetBytes(-40).CopyTo(lf, 0); BitConverter.GetBytes(400).CopyTo(lf, 16); lf[23] = 1;
+        Encoding.Unicode.GetBytes(face).CopyTo(lf, 28);
+        var m = Map(lf, out var got);
+        return got + " " + string.Join(" ", m.OrderBy(k => k.Key).Select(k => $"{k.Key:x}:{(int)k.Value:x}"));
+    }
+
     static void Emf(byte[] d, long o)
     {
         long end = o + U(d, o + 48);
