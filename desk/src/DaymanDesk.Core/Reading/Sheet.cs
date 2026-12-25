@@ -140,6 +140,27 @@ internal sealed class Sheet
         return false;
     }
 
+    /// <summary>
+    /// The amount of a row that is exactly the product of two other numbers of it, none of them 1 («1.250  9.500  11.875», in
+    /// any order): what the row costs. Its factors are a weight, a count and a price, whatever else they look like.
+    /// </summary>
+    public Amount? Costs(int r)
+    {
+        var row = Amounts.Where(a => a.Row == r && a.Units > 0).ToList();
+        if (row.Count is < 3 or > 8) return null;
+        for (int i = row.Count - 1; i >= 0; i--)
+            if (row[i].Money && row.Any(a => a != row[i] && row.Any(b => b.At > a.At && b != row[i] && Multiplies(a, b, row[i])))) return row[i];
+        return null;
+    }
+
+    /// <summary>a x b = c to the coin (a scale may round to 5 or 10 of the smallest unit), none of them 1.</summary>
+    public static bool Multiplies(Amount a, Amount b, Amount c)
+    {
+        if (a.Units == 1000 || b.Units == 1000 || a.Units == 0 || b.Units == 0) return false;
+        long unit = c.Decimals switch { 0 => 1000, 1 => 100, 2 => 10, _ => c.Units % 10 == 0 ? 10 : c.Units % 5 == 0 ? 5 : 1 };
+        return c.Units >= 100 * (c.Decimals >= 3 ? 1 : unit) && Math.Abs((double)a.Units * b.Units / 1000 - c.Units) <= unit * 0.5001;
+    }
+
     void Label()
     {
         foreach (var a in Amounts)

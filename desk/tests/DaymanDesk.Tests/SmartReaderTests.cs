@@ -102,7 +102,7 @@ public static class SmartReaderTests
         Sure(25.10m, "300", Page("Invoice No 300", "25/12/2026 11:00", "Fan 1 25.10 25.10", "TOTAL 25.10", "TOTAL (INCLUDED GST 6%): 1.42"), "the tax inside named total");
         Sure(60.00m, "0042", Page("FİŞ NO 0042", "25/12/2026 11:00", "EKMEK  *12,00", "PEYNİR  *48,00", "TOPKDV  *5,45", "TOPLAM  *60,00", "NAKİT  *60,00"), "topkdv");
         Sure(24.00m, "188", Page("Facture n° 188", "25/12/2026 11:00", "Menu midi 2 x 10,00  20,00", "TOTAL HT  20,00 €", "TVA 20%  4,00 €", "TOTAL TTC  24,00 €"), "ht and ttc");
-        Sure(116.000m, "71", Page("فاتورة رقم 71", "25/12/2026 11:00", "طاولة  1  100.000  100.000", "الإجمالي قبل الضريبة  100.000", "ضريبة المبيعات 16%  16.000", "الإجمالي  116.000"), "before tax");
+        Sure(118.900m, "71", Page("فاتورة رقم 71", "25/12/2026 11:00", "طاولة  1  102.500  102.500", "الإجمالي قبل الضريبة  102.500", "ضريبة المبيعات 16%  16.400", "الإجمالي  118.900"), "before tax");
     }
 
     public static void TestOtherNumbersAreNotTheInvoiceNumber()
@@ -419,6 +419,107 @@ public static class SmartReaderTests
         Assert.True(SmartReader.Teach(Page(Sale(0, 5, "", 3.25m, 1.40m)), -1, 5, none, Now), "taught without a number");
         var q = Read(Page(Sale(0, 9, "", 2.15m, 6.40m)), none);
         Assert.True(q.Certain && q.InvoiceMade, "made number " + q.InvoiceWhy);
+    }
+
+    // ---- One form of a number ----
+
+    public static void TestOneFormOfANumber()
+    {
+        void Is(string no, string line, string? why = null) => Sure(12.00m, no, Page("CORNER DELI", line, "25/12/2026 18:00", "Soup 2 5.25 10.50", "Tea 1 1.50 1.50", "Total 12.00"), why ?? line);
+        foreach (var l in new[] { "Invoice No 1701", "Invoice No #1701", "Invoice #1701", "Invoice No. #1701", "Invoice №1701", "Invoice N°1701", "Invoice no.1701", "فاتورة رقم1701", "Invoice No:1701" }) Is("1701", l);
+        Is("007010", "Invoice wydr.007010");
+        Is("HD006796", "Invoice No HD006796");
+        Is("INV-0283", "Invoice No: INV-0283");
+        // The same paper has the same number whatever the reader learned in between.
+        var m = new ReaderMemory();
+        string[] Sale(int no) => new[] { "KIOSK", "wydr." + no.ToString("000000", CultureInfo.InvariantCulture), $"25/12/2026 17:{no % 60:00}", "Gum 2 0.50 1.00", $"Water 1 0.{no % 90 + 10} 0.{no % 90 + 10}", $"TOTAL 1.{no % 90 + 10}" };
+        var given = new Dictionary<int, string>();
+        for (int no = 7010; no < 7020; no++) given[no] = Print(m, Sale(no)).InvoiceNo!;
+        Assert.Equal("007019", given[7019], "found by its growth");
+        foreach (var x in given) Assert.Equal(x.Value, Read(Page(Sale(x.Key)), m).InvoiceNo, "reprint of " + x.Key);
+        // A memory from before, with the label still on its numbers.
+        m.Seen[m.Seen.Count - 1].No = "wydr.007019";
+        Assert.Equal("007019", Read(Page(Sale(7019)), m).InvoiceNo, "an old memory");
+    }
+
+    public static void TestANumberInGroupsOfDigits()
+    {
+        string[] Sale(string no, int i) => new[] { "CORNER DELI", "Receipt No " + no, $"25/12/2026 18:{i:00}", $"Soup 2 {5 + i}.25 {10 + 2 * i}.50", "Tea 1 1.50 1.50", $"Total {12 + 2 * i}.00" };
+        var m = new ReaderMemory();
+        for (int i = 0; i < 6; i++) Assert.Equal("0191" + (6086 + i), Print(m, Sale($"0191 {6086 + i}", i)).InvoiceNo, "paper " + (i + 1));
+        // The count of the guests is no part of it.
+        Sure(12.00m, "1234", Page("CORNER DELI", "Check 1234 2 guests", "25/12/2026 18:00", "Soup 2 5.25 10.50", "Tea 1 1.50 1.50", "Total 12.00", "VISA 12.00"), "guests");
+        // A prefix far from the rest is never the number of a sale: it stays the same.
+        var far = new ReaderMemory();
+        for (int i = 0; i < 6; i++)
+        {
+            var r = Print(far, Sale($"0191      6{i}86", i));
+            if (i > 0) Assert.True(!(r.Certain && r.InvoiceNo == "0191"), "the constant part, paper " + (i + 1));
+        }
+    }
+
+    public static void TestASeriesWhosePartGrows()
+    {
+        var m = new ReaderMemory();
+        string[] Sale(int no) => Paper.Select(l => l.Replace("10432", $"{no}/MALL/01").Replace("17:48", $"17:{no % 60:00}")).ToArray();
+        for (int no = 78500; no < 78504; no++) { var p = Page(Sale(no)); SmartReader.Remember(p, Read(p, m), m, Now); }
+        Sure(24.19m, "78504/MALL/01", Ocr(Sale(78504)), "OCR: the next one of the series", m);
+        NotSure(Ocr(Sale(78594)), "OCR: a jump is a misread", m);
+    }
+
+    // ---- One thing by weight ----
+
+    public static void TestScaleTickets()
+    {
+        string[] Ticket(params string[] rows) => new[] { "ملحمة الغزلان", "25/12/2026 18:02", "رقم الايصال 4471" }.Concat(rows).ToArray();
+        Sure(11.875m, "4471", Page(Ticket("الوزن   سعر الكيلو   المبلغ", "1.250   9.500   11.875")), "weight, price, amount");
+        Sure(11.875m, "4471", Page(Ticket("المبلغ   سعر الكيلو   الوزن", "11.875   9.500   1.250")), "amount first");
+        Sure(11.875m, "4471", Page(Ticket("سعر الكيلو   المبلغ   الوزن", "9.500   11.875   1.250 كغم")), "amount in the middle");
+        Sure(11.875m, "4471", Page(Ticket("لحم غنم", "الوزن: 1.250 كغم", "سعر الكيلو: 9.500", "القيمة: 11.875")), "under each other");
+        Sure(9.48m, "88", Page("OLD MILL BUTCHER", "Ticket No 88", "25/12/2026 18:02", "Lamb leg   0.735 kg x 12.90   9.48"), "rounded to the coin");
+        // Not exact, or more than one: no total is printed.
+        NotSure(Page("OLD MILL BUTCHER", "Ticket No 88", "25/12/2026 18:02", "Lamb leg   0.735 kg x 12.90   9.84"), "not the product");
+        NotSure(Page("OLD MILL BUTCHER", "Ticket No 88", "25/12/2026 18:02", "Lamb   0.735 kg x 12.90   9.48", "Beef   1.200 kg x 11.00   13.20"), "two things and no total");
+        NotSure(Page("OLD MILL BUTCHER", "Ticket No 88", "25/12/2026 18:02", "Lamb   0.735 kg x 12.90   9.48", "Total  31.60"), "another amount");
+    }
+
+    public static void TestThePriceOfAKiloIsNeverTheTotal()
+    {
+        // The same price in the same place on paper after paper, and even shown by mistake.
+        string[] Ticket(int i, bool exact = true) => new[] { "OLD MILL BUTCHER", $"25/12/2026 17:{10 + i}", $"{(0.5m + 0.05m * i) * 12 + (exact ? 0 : 0.40m):0.00}   0.{50 + 5 * i}0   12.00" };
+        var m = new ReaderMemory();
+        for (int i = 0; i < 9; i++) { var r = Print(m, Ticket(i)); Assert.True(!r.TotalCertain || r.Total == (0.5m + 0.05m * i) * 12, "paper " + (i + 1) + " " + r.Total); }
+        Assert.True(SmartReader.Teach(Page(Ticket(9)), -1, 2, m, Now), "shown");
+        var last = Read(Page(Ticket(9)), m);
+        Assert.True(last.TotalCertain && last.Total == 11.40m, "the shown row gives its amount " + last.Total);
+    }
+
+    // ---- After the total ----
+
+    public static void TestWhatIsTakenOffAfterTheTotal()
+    {
+        string[] Foot(params string[] foot) => new[] { "Invoice No 300", "25/12/2026 11:00", "Syrup 2 3.10 6.20", "Drops 3 1.45 4.35" }.Concat(foot).ToArray();
+        Sure(2.11m, "300", Page(Foot("TOTAL 10.55", "INSURANCE 80% -8.44", "PATIENT PAYS 2.11")), "insurance");
+        Sure(5.55m, "300", Page(Foot("TOTAL 10.55", "Voucher -5.00", "Amount due 5.55", "Cash 10.00", "Change 4.45")), "voucher");
+        Sure(7.55m, "300", Page(Foot("TOTAL 10.55", "Deposit -3.00", "7.55")), "a deposit, the rest without a word");
+        Sure(9.05m, "300", Page(Foot("TOTAL 10.55", "Club card -1.00", "Coupon -0.50", "To pay 9.05")), "two of them");
+        Sure(9.55m, "300", Page(Foot("TOTAL 10.55", "Club card -1.00", "CASH 10.55", "CHANGE 1.00")), "what is left is printed nowhere");
+        // Taken off, and nothing says what is left.
+        NotSure(Page(Foot("TOTAL 10.55", "INSURANCE -8.44")), "no result");
+        // What the customer saved is no part of it; neither is a part paid now.
+        Sure(10.55m, "300", Page(Foot("TOTAL 10.55", "YOU SAVED 1.20")), "savings");
+        Sure(10.55m, "300", Page(Foot("TOTAL 10.55", "CASH 6.00", "REMAINING 4.55")), "a part paid now");
+    }
+
+    public static void TestATaxTableRowIsOnlyAPart()
+    {
+        string[] Sale(params string[] foot) => new[] { "Invoice No 300", "25/12/2026 11:00", "Wine 1 100.00 100.00", "Bread 2 58.00 116.00", "Cheese 1 100.00 100.00" }.Concat(foot).ToArray();
+        string[] table = { "Rate   Net   Tax   Gross", "25%   80.00   20.00   100.00", "12%   192.86   23.14   216.00" };
+        Sure(316.00m, "300", Page(Sale(new[] { "To pay 316.00" }.Concat(table).ToArray())), "two rates");
+        Sure(316.00m, "300", Page(Sale(new[] { "Zu zahlen 316.00" }.Concat(table).Concat(new[] { "Sum   272.86   43.14   316.00" }).ToArray())), "two rates and their sum");
+        // Without the sum nothing makes a part of it the total.
+        var r = Read(Page(new[] { "Invoice No 300", "25/12/2026 11:00", "???? 316.00" }.Concat(table).ToArray()));
+        Assert.True(!(r.TotalCertain && r.Total != 316.00m), "never a row of the table " + r.Total + " " + r.TotalWhy);
     }
 
     // ---- Strength ----
