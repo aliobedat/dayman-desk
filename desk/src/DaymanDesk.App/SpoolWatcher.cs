@@ -417,6 +417,7 @@ sealed class SpoolWatcher : IDisposable
         IntPtr h = IntPtr.Zero;
         uint id = 0;
         SlipJob? job = null;
+        void Queue(string at) => _log.Info($"DBG {DateTime.Now:ss.fff} {at} receipt #{receipt.Id} slip #{id}: " + string.Join(", ", SpoolNative.Jobs(h).Select(j => $"{j.Position}:#{j.Id} {(j.Ours ? "Q" : "R")} 0x{j.Status:x}")));
         try
         {
             h = SpoolNative.Open(receipt.Printer);
@@ -426,9 +427,12 @@ sealed class SpoolWatcher : IDisposable
             id = job.Begin();
             if (id == 0) { _log.Warn("slip: the printer did not take it"); return false; }
             lock (q.Lock) q.Slips.Add(id);
+            Queue("begun");
             if (!Place(q, h, receipt, id)) return false;
+            Queue("placed");
             if (!job.Print()) { _log.Warn("slip: not written"); return false; }
             job.End();
+            Queue("ended");
             // Windows could have begun a newer paper while the slip was written: then the slip waits behind it, and goes.
             if (TooLate(q, h, receipt, id, out var mine) && mine is { } m && !m.Has(SpoolNative.Printing | SpoolNative.Printed | SpoolNative.Complete))
             {

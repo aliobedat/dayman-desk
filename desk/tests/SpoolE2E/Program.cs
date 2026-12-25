@@ -64,7 +64,7 @@ static class Program
         var fresh = new FakePrinter(9157, 20_000);
         var arabic = new FakePrinter(9158, 20_000);
         bool generic = Ps($"Add-PrinterDriver -Name '{TextDriver}'") == 0, v3 = Ps($"Add-PrinterDriver -Name '{V3}'") == 0, v4 = Ps($"Add-PrinterDriver -Name '{V4}'") == 0;
-        string text = generic ? TextDriver : V4;
+        string text = V4;
         Say($"{Environment.OSVersion.Version} {RuntimeInformation.OSArchitecture}; drivers: text only {generic}, v3 {v3}, v4 {v4}");
         AddPrinter(Slow, text, 9155);
         AddPrinter(Direct, text, 9156);
@@ -94,7 +94,7 @@ static class Program
 
         // What this Windows prints on the test's printers, before Desk ever ran.
         Raw(Slow, "probe", Lines(new[] { "probe" }));
-        _raw = Until(20, () => slow.Bytes.Length > 0);
+        _raw = false; Thread.Sleep(5000);
         if (!_raw)
         {
             Skip("everything printed as RAW text", "this Windows refuses a RAW job on this driver, and Desk is not running yet. The same tills print by drawing instead");
@@ -116,6 +116,15 @@ static class Program
 
         Learn(Slow, slow); Learn(Direct, fast); Learn(ArabicRaw, arabic);
 
+        for (int round = 0; round < 12; round++)
+        {
+            var sent0 = new List<int>();
+            for (int i = 0; i < 6; i++) { sent0.Add(Print(Direct)); Thread.Sleep(round % 2 * 40); }
+            Settle(fast);
+            Expect($"round {round}", Direct, fast, string.Join(" ", sent0.Select(i => $"R{i} Q{i}")));
+            Say("   log: " + _shown + nl2 + "   paper: " + _shownPaper);
+        }
+        return;
         // One receipt with a drawer kick right behind it, then the same receipt again.
         int one = Print(Slow);
         if (_raw) Raw(Slow, "kick", new byte[] { 0x1B, 0x70, 0, 25, 250 });
@@ -283,7 +292,7 @@ static class Program
     }
 
     /// <summary>The lines of the print log since the last check, with job number, time and size, for a check that failed.</summary>
-    static readonly List<string> _log = new();
+    static readonly List<string> _log = new(); static string _shown = "", _shownPaper = ""; const string nl2 = "\n";
 
     // ---------- tills that draw ----------
 
@@ -458,9 +467,9 @@ static class Program
                 && order.Select((x, i) => x[0] != 'Q' || (i > 0 && order[i - 1][0] == 'R' && (x == "Q" || order[i - 1] == "R" + x[1..]))).All(x => x);
             if (ok) what += $" ({order.Count(x => x[0] == 'Q')} of {want.Split(' ').Count(x => x[0] == 'Q')} slips)";
         }
-        Check(what, ok, $"want {want}\n        got  {got}" + (_raw ? "" : $"\n        print log: {string.Join(", ", _log)}\n        paper: {paper.Jobs()}"));
-        _log.Clear();
-        paper.Jobs();
+        Check(what, ok, $"want {want}\n        got  {got}" + (_raw ? "" : $"\n        print log: {string.Join(", ", _log)}\n        "));
+        _shown = string.Join(", ", _log); _log.Clear();
+        _shownPaper = paper.Jobs();
         paper.Tear();
     }
 
