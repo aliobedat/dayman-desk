@@ -15,12 +15,14 @@ using DaymanDesk.ReceiptLab;
 //   -shop N        one shop's day with what the reader said
 //   -fake K        a pretended reader: honest unsure total number cut notsale old clash split throw mutate
 //   -selftest      proves that the bench catches each kind of wrong
+//   -data F.jsonl  real receipts converted by datasets/convert.py, each as one paper never seen before; -ocr takes them as OCR
 CultureInfo.DefaultThreadCurrentCulture = CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 Console.OutputEncoding = new UTF8Encoding(false);
 
 var bench = new Bench();
 int print = 0, one = int.MinValue, place = 0;
-bool self = false;
+bool self = false, exact = true;
+var data = new List<string>();
 try
 {
     for (int i = 0; i < args.Length; i++)
@@ -44,6 +46,8 @@ try
             case "shop": one = int.Parse(Next()); break;
             case "fake": bench.Reader = new FakeReader(Next()); break;
             case "selftest": self = true; break;
+            case "data": data.Add(Next()); break;
+            case "ocr": exact = false; break;
             default:
                 int n = int.Parse(args[i]);
                 if (place++ == 0) bench.Shops = n; else bench.Papers = n;
@@ -51,6 +55,7 @@ try
         }
     }
     if (self) return SelfTest.Run();
+    if (data.Count > 0) return data.Select(f => Datasets.Run(f, exact, bench.Show, bench.Limit, bench.Reader)).ToList().Max();
     if (print > 0)
     {
         for (int i = 0; i < print; i++)
