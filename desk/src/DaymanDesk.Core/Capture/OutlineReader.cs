@@ -621,8 +621,8 @@ public static partial class OutlineReader
     }
 
     /// <summary>
-    /// Digits that lie nearer to another digit of some font than to what they were read as, and letters alone or beside a number, as
-    /// high as its digits, that some font has as a digit (its 1 is the l of another).
+    /// Digits that lie nearer to another digit of some font than to what they were read as, and letters alone, beside a number or after
+    /// an x (x5), as high as its digits, that some font has as a digit (its 1 is the l of another).
     /// </summary>
     static int Otherwise(List<Item> items, List<List<OutlineLetter>> words, OutlineFonts fonts)
     {
@@ -630,7 +630,7 @@ public static partial class OutlineReader
         var inNumber = new HashSet<OutlineLetter>(words.SelectMany(w => w));
         var letters = items.Where(i => i.Letter is { } l && l.Font != ByAgreement && !i.Kind.Shape.Box).ToList();
         var figures = letters.Where(i => i.Letter!.Char is >= '0' and <= '9').ToList();
-        var alone = new HashSet<OutlineLetter>(Words(letters.Select(i => i.Letter!)).Where(w => w.Count(l => char.IsLetter(l.Char)) < 2).SelectMany(w => w));
+        var alone = new HashSet<OutlineLetter>(Words(letters.Select(i => i.Letter!)).Where(w => w.Count(l => char.IsLetter(l.Char) && l.Char is not ('x' or 'X')) < 2).SelectMany(w => w));
         var seen = new Dictionary<(Kind, char), bool>();
         int count = 0;
         foreach (var i in letters)
