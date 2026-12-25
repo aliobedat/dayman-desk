@@ -489,7 +489,7 @@ sealed class MainForm : Form
         {
             if (!Ask("سيُلغى ربط هذا الجهاز بالمحل، ولا يُطبع QR بعد الفواتير حتى تربطه من جديد. ألغِ الجهاز أيضاً من لوحة التحكم ← الإعدادات ← دايماً ديسك. هل تريد المتابعة؟")) return;
             _unpair.Enabled = false;
-            try { if (await MayLeaveShop() == null) return; }
+            try { await _rt.Agent.SendWaitingAsync(TimeSpan.FromSeconds(15)); } // what cannot be sent now stays this shop's
             finally { _unpair.Enabled = true; }
             _rt.Agent.ForgetPairing();
             RefreshState();
@@ -981,21 +981,6 @@ sealed class MainForm : Form
 
     internal void Balloon(string text) => _tray.ShowBalloonTip(4000, "دايماً ديسك", text, ToolTipIcon.Info);
 
-    /// <summary>
-    /// The receipts of this shop that still wait are its customers' points: they are sent before the PC leaves it. False: none is
-    /// left; true: he goes without them; null: he stays.
-    /// </summary>
-    async Task<bool?> MayLeaveShop()
-    {
-        while (true)
-        {
-            int left = await _rt.Agent.SendWaitingAsync(TimeSpan.FromSeconds(15));
-            if (left == 0) return false;
-            if (Ask(Ui.Latin(SetupForm.TryAgainQuestion(left, _rt.Cfg.Current)))) continue;
-            return Ask(SetupForm.GoWithoutQuestion) ? true : null;
-        }
-    }
-
     /// <summary>The setup file was run again on a 2.x shop: pairs with its code, after a question when the PC belongs to a shop; the window opens as always.</summary>
     internal async Task PairFromSetup(string? code)
     {
@@ -1004,7 +989,8 @@ sealed class MainForm : Form
         if (_rt.Cfg.Current.Paired)
         {
             if (!SetupSteps.OtherShop(_rt.Cfg.Current, code) || !Ask(SetupForm.MoveQuestion(_rt.Cfg.Current))) return;
-            if (await MayLeaveShop() is not { } drop || !_rt.Agent.ForgetShop(null, drop)) return;
+            await _rt.Agent.SendWaitingAsync(TimeSpan.FromSeconds(15)); // what cannot be sent now stays the old shop's
+            _rt.Agent.ForgetShop();
             RefreshState();
         }
         if (_tabs != null) _tabs.SelectedIndex = 2;

@@ -94,27 +94,16 @@ static partial class Program
         Settle(paper);
         Check("no: this shop goes on", _server.Of("/pair").Count == 1 && _server.Of("/receipt").Last().GetProperty("invoiceNo").GetString() == kept.ToString() && TokenOf("/receipt") == "e2e", TokenOf("/receipt"));
         paper.Tear();
-        // A receipt of this shop waits (our server is down): the PC does not leave the shop, he is asked, and he stays.
+        // A receipt of this shop waits (our server is down for receipts) when the PC goes to the other shop.
         _server.NoReceipts = true;
         int waits = Print(Till);
         Settle(paper);
         paper.Tear();
-        const string again2 = "هل تريد المحاولة مرة أخرى؟", without = "هل تريد ترك المحل الحالي بلا هذه الفواتير؟";
         Process.Start(new ProcessStartInfo(exe, "--setup " + other) { UseShellExecute = false });
         if (Until(30, () => Button("نعم") != IntPtr.Zero)) Press("نعم");
-        Check("a receipt that is not sent yet: it says so before leaving the shop", Until(40, () => Label(again2)));
-        Shot("e2e-unsent");
-        Press("لا");
-        Check("it never drops it without asking", Until(10, () => Label(without)));
-        Press("لا");
-        Thread.Sleep(2000);
-        Check("he stays: still paired with this shop", _server.Of("/pair").Count == 1 && _server.Of("/receipt").All(r => r.GetProperty("invoiceNo").GetString() != waits.ToString()));
-        _server.NoReceipts = false;
-        Process.Start(new ProcessStartInfo(exe, "--setup " + other) { UseShellExecute = false });
-        if (Until(30, () => Button("نعم") != IntPtr.Zero)) Press("نعم");
-        Check("the waiting receipt went to its own shop first", Until(40, () => _server.Of("/pair").Count == 2)
-            && _server.Of("/receipt").Any(r => r.GetProperty("invoiceNo").GetString() == waits.ToString()) && _server.Tokens.Where(t => t.Path == "/receipt").All(t => t.Token == "e2e"));
         Check("yes: it pairs with the other shop", Until(40, () => Button("ربط الجهاز بمحل E2E 2") != IntPtr.Zero) && _server.Of("/pair").Last().GetProperty("code").GetString() == other);
+        Check("the receipt that waits was not given to anybody", _server.Of("/receipt").All(r => r.GetProperty("invoiceNo").GetString() != waits.ToString()));
+        _server.NoReceipts = false;
         Check("and starts from the two receipts", Until(20, () => Button("ننتظر أول فاتورة…") != IntPtr.Zero));
         Shot("e2e-other-shop-paired");
         Print(Till);
@@ -123,7 +112,8 @@ static partial class Program
         Check("the other shop's owner is asked too", Until(40, () => Button("نعم، صحيحة") != IntPtr.Zero));
         Press("نعم، صحيحة");
         Settle(paper);
-        Check("the next receipt is the other shop's", Until(20, () => TokenOf("/receipt") == "e2e2" && _server.Of("/receipt").Last().GetProperty("invoiceNo").GetString() == moved.ToString()), TokenOf("/receipt"));
+        Check("the first shop's receipt went to the first shop", Until(90, () => _server.Sold.Contains(("e2e", waits.ToString()))) && !_server.Sold.Contains(("e2e2", waits.ToString())), string.Join(" ", _server.Sold));
+        Check("the next receipt is the other shop's", Until(20, () => _server.Sold.Contains(("e2e2", moved.ToString()))) && !_server.Sold.Contains(("e2e", moved.ToString())), TokenOf("/receipt"));
         paper.Tear();
 
         // «إزالة» as Windows' list of programs starts it.

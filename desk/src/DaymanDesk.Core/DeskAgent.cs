@@ -211,6 +211,8 @@ public sealed partial class DeskAgent
         _now = () => clock() + TimeSpan.FromMilliseconds(_cfg.Current.ClockOffsetMs);
         Amman.Correction = TimeSpan.FromMilliseconds(cfg.Current.ClockOffsetMs);
         _queue.Dropped = OnQueueDropped;
+        // Written by a version that knew one shop only: this PC's, or of nobody we could name.
+        _queue.Retag(null, cfg.Current.DeviceToken is { Length: > 0 } mine ? OwnerOf(mine) : "unknown");
     }
 
     /// <summary>WO-118: a server clock further than this from the PC's is taken as a mistake and ignored.</summary>
@@ -801,6 +803,8 @@ public sealed partial class DeskAgent
     void OnQueueDropped(QueueItem item)
     {
         if (item.Type != "receipt") return;
+        _log.Warn("a receipt that could not be sent for too long is dropped");
+        if (item.Owner != OwnerNow) return; // a former shop's code is not this shop's to void
         ReceiptRequest? req = null;
         try { req = JsonSerializer.Deserialize<ReceiptRequest>(item.Payload, DeskApiClient.Json); }
         catch (JsonException) { }
@@ -954,6 +958,8 @@ public sealed partial class DeskAgent
         public bool Quick { get; init; }
         public int? CodePage { get; init; }
         public int? CodeTable { get; init; }
+        /// <summary>The shop it was sold in: every call about it carries this token, whatever this PC is paired with by then.</summary>
+        public string Token { get; set; } = "";
 
         public byte[] Slip(string url, DeskConfig c) =>
             OwnPage ? QrReceipt.Build(url, CodePage, CodeTable) : QrReceipt.Build(url, c.CodePage, c.CodeTable);
@@ -963,6 +969,8 @@ public sealed partial class DeskAgent
     async Task RegisterAsync(Sale sale, ReceiptRecord rec, Instant? instant)
     {
         var cfg = _cfg.Current;
+        if (cfg.DeviceToken is not { Length: > 0 } shop) { rec.Status = "الجهاز غير مربوط بالمحل"; return; }
+        sale.Token = shop;
         // WO-90: with a pool code the slip prints now and the receipt is bound afterwards (also offline). A reprint
         // of the same invoice the same day prints the same code. No pool code: wait for /receipt as before.
         // WO-118: the amount (fils) is part of the key: another receipt with a reused or misread number never gets this one's code.
@@ -997,7 +1005,7 @@ public sealed partial class DeskAgent
             return;
         }
         var started = _now();
-        var res = await CallAsync(() => _api.ReceiptAsync(cfg.DeviceToken!, req)).ConfigureAwait(false);
+        var res = await CallAsync(() => _api.ReceiptAsync(sale.Token, req)).ConfigureAwait(false);
         _log.Info($"receipt -> {res}");
 
         if (res.Ok && res.Value != null)
@@ -1033,13 +1041,13 @@ public sealed partial class DeskAgent
         }
         if (res.Unauthorized)
         {
-            Unpair(res.Error);
+            Refused(sale.Token, res.Error);
             rec.Status = "أُلغي ربط الجهاز: بلا QR";
             return;
         }
         if (res.Transient)
         {
-            _queue.Enqueue("receipt", req);
+            _queue.Enqueue("receipt", req, OwnerOf(sale.Token));
             if (res.Status == 429) SetProblem(Problems.RateLimited); else SetOffline();
             rec.Status = res.Status == 429 ? "حد الطلبات: بلا QR، تُرسل لاحقاً" : "لا اتصال: بلا QR، تُرسل لاحقاً";
             await ReportAsync("warn", "other", $"receipt queued: {res}").ConfigureAwait(false);
@@ -1220,7 +1228,7 @@ public sealed partial class DeskAgent
             _cfg.Update(c => { if (c.DeviceToken == token) { c.DeviceNumber = res.Value.DeviceNumber; c.KeyRegistered = true; } });
             _log.Info("signing key registered");
         }
-        else if (res.Unauthorized) Unpair(res.Error);
+        else if (res.Unauthorized) Refused(token, res.Error);
         else
         {
             if (res.Status == 409) _keyRefused = true;
@@ -1250,7 +1258,7 @@ public sealed partial class DeskAgent
             else _log.Warn("pool qr skipped: another job was forwarded or the slip did not print");
         }
 
-        var res = await CallAsync(() => _api.ReceiptAsync(c.DeviceToken!, req)).ConfigureAwait(false);
+        var res = await CallAsync(() => _api.ReceiptAsync(sale.Token, req)).ConfigureAwait(false);
         _log.Info($"receipt ({(signedToken != null ? "signed" : "pool")}) -> {res}");
         string printedText = rec.QrPrinted ? "QR مطبوع" : "QR لم يُطبع (طُبعت فاتورة بعدها)";
         if (res.Ok && res.Value != null)
@@ -1269,13 +1277,13 @@ public sealed partial class DeskAgent
         }
         else if (res.Unauthorized)
         {
-            Unpair(res.Error);
+            Refused(sale.Token, res.Error);
             rec.Status = "أُلغي ربط الجهاز: QR هذه الفاتورة لا يعمل";
         }
         else if (res.Transient)
         {
             // The printed code stays this receipt's: the queue binds it when the server answers again.
-            _queue.Enqueue("receipt", req);
+            _queue.Enqueue("receipt", req, OwnerOf(sale.Token));
             if (res.Status == 429) SetProblem(Problems.RateLimited); else SetOffline();
             rec.Status = printedText + "، يُسجَّل عند عودة الاتصال";
             await ReportAsync("warn", "other", $"receipt queued with its pool code: {res}").ConfigureAwait(false);
@@ -1339,13 +1347,14 @@ public sealed partial class DeskAgent
                     foreach (var code in fresh)
                         if (!c.CodePool.Any(p => p.Code == code)) { c.CodePool.Add(new PoolCode { Code = code, Until = until }); added++; }
                 });
+                Reunite(token);
                 if (fresh.Count == 0) _poolFailedAt = _now();
                 _log.Info($"pool: +{fresh.Count}, {_cfg.Current.CodePool.Count} ready");
                 // A short answer (the server's 1000 cap) or nothing new: no further round (unless codes still wait for voiding).
                 return (added >= count || (voids.Count > 0 && _cfg.Current.VoidCodes.Count > 0)) && _cfg.Current.DeviceToken == token;
             }
             _poolFailedAt = _now();
-            if (res.Unauthorized) Unpair(res.Error);
+            if (res.Unauthorized) Refused(token, res.Error);
             else _log.Warn($"pool refill: {res}"); // a 1.1 server has no /codes: receipts wait for /receipt as before
             return false;
         }
@@ -1535,9 +1544,10 @@ public sealed partial class DeskAgent
         lock (_lock) { p = _remote; problem = _remoteProblem; if (p == null || _remoteSent) return; }
         var cfg = _cfg.Current;
         if (!cfg.Paired || p.Lines.Count == 0) return;
-        var res = await _api.FieldsAsync(cfg.DeviceToken!, FieldsSample(p, problem)).ConfigureAwait(false);
+        if (cfg.DeviceToken is not { Length: > 0 } token) return;
+        var res = await _api.FieldsAsync(token, FieldsSample(p, problem)).ConfigureAwait(false);
         if (res.Ok) { lock (_lock) if (_remote == p) _remoteSent = true; _log.Info("first receipt sent for the owner's confirmation"); }
-        else if (res.Unauthorized) Unpair(res.Error);
+        else if (res.Unauthorized) Refused(token, res.Error);
         else _log.Warn($"fields sample: {res}");
     }
 
@@ -1627,10 +1637,59 @@ public sealed partial class DeskAgent
         $"invoice {(e?.InvoiceNo != null ? "found" : "none")} {e?.InvoiceConfidence:0.00}, " +
         $"total {(e?.Total != null ? "found" : "none")} {e?.TotalConfidence:0.00}";
 
+    // ---------- whose waiting receipts these are ----------
+
+    /// <summary>The mark a token leaves on what waits in the queue: tells shops apart, tells nothing of the token.</summary>
+    public static string OwnerOf(string token)
+    {
+        using var sha = System.Security.Cryptography.SHA256.Create();
+        return BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes("dayman desk queue|" + token)), 0, 8).Replace("-", "");
+    }
+
+    string? OwnerNow => _cfg.Current.DeviceToken is { Length: > 0 } t ? OwnerOf(t) : null;
+
+    /// <summary>The server refused a token: this PC's own (unpaired), or a former shop's (its receipts wait for that shop).</summary>
+    void Refused(string token, string? why)
+    {
+        if (_cfg.Current.DeviceToken == token) { Unpair(why); return; }
+        string owner = OwnerOf(token);
+        _log.Warn("a former shop's token was refused (" + why + ")");
+        _cfg.Update(c => { foreach (var f in c.FormerShops.Where(f => f.Owner == owner)) f.Token = null; });
+    }
+
+    /// <summary>
+    /// The claim address of the shop just paired is known. Receipts that waited since this very shop revoked the PC are its own:
+    /// they go out with the new token. Another shop's stay apart, also one of the same name.
+    /// </summary>
+    void Reunite(string token)
+    {
+        var (here, former) = _cfg.Read(c => (c.DeviceToken == token ? c.ClaimBase : null, c.FormerShops.Where(f => f.Token == null && f.ClaimBase != null).ToList()));
+        foreach (var f in former.Where(f => f.ClaimBase == here))
+        {
+            int n = _queue.Retag(f.Owner, OwnerOf(token));
+            _cfg.Update(c => c.FormerShops.RemoveAll(x => x.Owner == f.Owner));
+            if (n > 0) _log.Info($"{n} receipts that waited belong to this shop: sent now");
+        }
+    }
+
+    string? Sealed(string token)
+    {
+        if (_cfg.Protector is not { } p) return token; // as the current token (tests only)
+        try { return p.Protect(token); }
+        catch (Exception ex) { _log.Error("a former shop's token could not be sealed: " + ex.GetType().Name); return null; }
+    }
+
+    string? Opened(string? stored)
+    {
+        if (stored == null || _cfg.Protector is not { } p) return stored;
+        try { return p.Unprotect(stored); }
+        catch (Exception) { return null; }
+    }
+
     void Unpair(string? why)
     {
         _log.Error("device token refused (" + why + "): unpaired");
-        ClearPairing();
+        ClearPairing(refused: true);
         SetProblem(Problems.Revoked);
     }
 
@@ -1641,8 +1700,10 @@ public sealed partial class DeskAgent
         ClearPairing();
     }
 
-    /// <summary>Receipts that still wait to be sent: each is a customer's points in the shop this PC belongs to.</summary>
-    public int WaitingReceipts => _queue.Snapshot().Count(i => i.Type == "receipt");
+    /// <summary>Receipts of this shop that still wait to be sent: each is a customer's points.</summary>
+    public int WaitingReceipts => OwnerNow is { } mine ? _queue.Snapshot().Count(i => i.Type == "receipt" && i.Owner == mine) : 0;
+    /// <summary>Receipts of shops this PC has left, sent with their own token when the server answers.</summary>
+    public int FormerReceipts => OwnerNow is var mine ? _queue.Snapshot().Count(i => i.Type == "receipt" && i.Owner != mine) : 0;
     /// <summary>Papers taken from a queue and not finished: one may still have to be sent.</summary>
     int _handling;
 
@@ -1669,18 +1730,15 @@ public sealed partial class DeskAgent
     }
 
     /// <summary>
-    /// Desk 3: this PC goes to another shop. Nothing of the old one may reach the new one, nor may its receipts be lost in silence:
-    /// false, and nothing changes, while one still waits (see SendWaitingAsync), unless the owner chose to go on without them (drop).
-    /// (code: the new shop's, kept for a restart before it is paired.)
+    /// Desk 3: this PC goes to another shop. Nothing of the old one reaches the new one: what was learned from its papers is gone, and
+    /// its receipts that still wait stay apart (FormerShops) and are sent as that shop's. (code: the new shop's, kept for a restart
+    /// before it is paired.)
     /// </summary>
-    public bool ForgetShop(string? code = null, bool drop = false)
+    public void ForgetShop(string? code = null)
     {
-        int left = WaitingReceipts;
-        if (left > 0 && !drop) return false;
-        if (left > 0) _log.Warn($"the owner goes to another shop without {left} receipts that could not be sent");
+        if (WaitingReceipts is > 0 and var left) _log.Warn($"{left} receipts of the shop this pc leaves wait apart, for its own token");
         _log.Info("this pc goes to another shop: everything of the old one forgotten");
         ClearPairing();
-        _queue.Clear();
         RequestReconfirm();
         _cfg.Update(c =>
         {
@@ -1690,14 +1748,17 @@ public sealed partial class DeskAgent
             c.LastProblem = null; c.LastProblemDetail = null; c.LastProblemAt = null;
         });
         lock (_reader) { _tried.Clear(); _triedShapes.Clear(); }
-        return true;
     }
 
-    void ClearPairing()
+    void ClearPairing(bool refused = false)
     {
+        var (token, claims, shop) = _cfg.Read(c => (c.DeviceToken, c.ClaimBase, c.ShopName));
+        var former = string.IsNullOrEmpty(token) ? null : new FormerShop { Owner = OwnerOf(token!), Token = refused ? null : Sealed(token!), ClaimBase = claims, Shop = shop };
         // WO-90: a revoked device's pool is void on the server; a new pairing starts a new one.
         _cfg.Update(c =>
         {
+            // Desk 3: kept in the same write that forgets the token (gone again once nothing of that shop waits).
+            if (former != null) { c.FormerShops.RemoveAll(f => f.Owner == former.Owner); c.FormerShops.Add(former); }
             c.DeviceToken = null; c.CodePool.Clear(); c.ClaimBase = null; c.PrintedCodes.Clear(); c.VoidCodes.Clear();
             // WO-95: a key belongs to one pairing (a new pairing sends a new one).
             c.SignKeyProtected = null; c.DeviceNumber = null; c.KeyRegistered = false;
@@ -1760,22 +1821,24 @@ public sealed partial class DeskAgent
         if (message.Length > 2000) message = message[..2000];
         string? b64 = null;
         if (sample != null) b64 = Convert.ToBase64String(sample, 0, Math.Min(sample.Length, MaxSampleBytes));
+        if (cfg.DeviceToken is not { Length: > 0 } token) return;
         var req = new ReportRequest(level, kind, message, _version, b64);
-        var res = await CallAsync(() => _api.ReportAsync(cfg.DeviceToken!, req)).ConfigureAwait(false);
+        var res = await CallAsync(() => _api.ReportAsync(token, req)).ConfigureAwait(false);
         if (res.Ok) return;
-        if (res.Unauthorized) { Unpair(res.Error); return; }
-        if (res.Transient) _queue.Enqueue("report", req with { Sample = null });
+        if (res.Unauthorized) { Refused(token, res.Error); return; }
+        if (res.Transient) _queue.Enqueue("report", req with { Sample = null }, OwnerOf(token));
         else _log.Warn($"report {kind} refused: {res}");
     }
 
     public async Task<ApiResult<HeartbeatResponse>?> HeartbeatAsync()
     {
         var cfg = _cfg.Current;
-        if (!cfg.Paired) return null;
+        if (!cfg.Paired) { await FlushQueueAsync().ConfigureAwait(false); return null; } // a former shop's receipts need no new shop
         string? problemText = string.IsNullOrEmpty(cfg.LastProblem) ? null : ScrubLine(Problems.Describe(cfg.LastProblem, cfg.LastProblemDetail));
         if (problemText?.Length > 400) problemText = problemText[..400];
         var sentAt = _clock();
-        var res = await _api.HeartbeatAsync(cfg.DeviceToken!, new HeartbeatRequest(_version, cfg.LastPrintKind, _queue.Count, LastForwardMs,
+        if (cfg.DeviceToken is not { Length: > 0 } token) return null;
+        var res = await _api.HeartbeatAsync(token, new HeartbeatRequest(_version, cfg.LastPrintKind, _queue.Count, LastForwardMs,
             string.IsNullOrEmpty(cfg.LastProblem) ? null : cfg.LastProblem, problemText, AppliedSampleId, cfg.SetupStage, cfg.Doctor)).ConfigureAwait(false);
         NoteReach(res.Status);
         if (res.Ok && res.Value != null)
@@ -1799,7 +1862,7 @@ public sealed partial class DeskAgent
             await EnsureKeyAsync().ConfigureAwait(false);
             await RefillPoolAsync().ConfigureAwait(false);
         }
-        else if (res.Unauthorized) Unpair(res.Error);
+        else if (res.Unauthorized) Refused(token, res.Error);
         else
         {
             _log.Warn($"heartbeat: {res}");
@@ -1824,12 +1887,13 @@ public sealed partial class DeskAgent
 
     public async Task<int> FlushQueueAsync()
     {
-        if (!_cfg.Current.Paired || _queue.Count == 0) return 0;
-        // One shop's token for the whole flush: when the PC is paired with another shop meanwhile, the rest is not that one's.
-        var token = _cfg.Current.DeviceToken;
+        if (_queue.Count == 0) { ForgetFormer(); return 0; }
+        // Each with the token of the shop it was sold in, whatever this PC is paired with now.
+        var tokens = _cfg.Read(c => c.FormerShops.ToList()).GroupBy(f => f.Owner).ToDictionary(g => g.Key, g => Opened(g.First().Token));
+        if (_cfg.Current.DeviceToken is { Length: > 0 } now) tokens[OwnerOf(now)] = now;
         int n = await _queue.FlushAsync(async item =>
         {
-            if (token == null || _cfg.Current.DeviceToken != token) return SendOutcome.Offline;
+            if (item.Owner == null || !tokens.TryGetValue(item.Owner, out var token) || token == null) return SendOutcome.Kept;
             int status; bool ok, transient, unauthorized;
             try
             {
@@ -1853,7 +1917,7 @@ public sealed partial class DeskAgent
             }
             catch (JsonException) { return SendOutcome.Rejected; } // a damaged item must not block the queue
             if (ok) return SendOutcome.Sent;
-            if (unauthorized) { Unpair("queue"); return SendOutcome.Offline; }
+            if (unauthorized) { Refused(token, "queue"); tokens[item.Owner] = null; return SendOutcome.Kept; }
             // WO-116b: not reached: the flush stops; a 429/5xx: this item waits, the others still go.
             if (status == 0) return SendOutcome.Offline;
             if (transient) return SendOutcome.Transient;
@@ -1861,7 +1925,17 @@ public sealed partial class DeskAgent
             return SendOutcome.Rejected;
         }).ConfigureAwait(false);
         if (n > 0) _log.Info($"queue: sent {n}, left {_queue.Count}");
+        ForgetFormer();
         return n;
+    }
+
+    /// <summary>A former shop of which nothing waits any more: its token goes.</summary>
+    void ForgetFormer()
+    {
+        if (Volatile.Read(ref _handling) > 0 || _cfg.Read(c => c.FormerShops.Count) == 0) return;
+        var waiting = new HashSet<string?>(_queue.Snapshot().Select(i => i.Owner));
+        if (_cfg.Read(c => c.FormerShops.All(f => waiting.Contains(f.Owner)))) return;
+        _cfg.Update(c => c.FormerShops.RemoveAll(f => !waiting.Contains(f.Owner)));
     }
 
     public async Task<ApiResult<PairResponse>> PairAsync(string code, string deviceName)
@@ -1872,12 +1946,6 @@ public sealed partial class DeskAgent
         {
             var v = res.Value;
             NoteReach(res.Status); // the server answers: the first receipt is not held back by an earlier failure
-            // What waits here is another shop's (this PC was unpaired or revoked before): never sent as this one's.
-            if (_cfg.Current.ShopName != v.ShopName && _queue.Count > 0)
-            {
-                _log.Warn($"paired with another shop: {WaitingReceipts} receipts of the former one could not be sent and are dropped");
-                _queue.Clear();
-            }
             _cfg.Update(c =>
             {
                 c.DeviceToken = v.Token; c.ShopName = v.ShopName; c.PairedCode = CleanPairCode(code);

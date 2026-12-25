@@ -64,6 +64,18 @@ public sealed class ListenedPrinter
     public bool RawOnly { get; set; }
 }
 
+/// <summary>Desk 3: a shop this PC belonged to, while receipts of its customers still wait here to be sent.</summary>
+public sealed class FormerShop
+{
+    /// <summary>The mark of its receipts in the queue (DeskAgent.OwnerOf).</summary>
+    public string Owner { get; set; } = "";
+    /// <summary>Its device token, sealed as the current one is; null when the server refused it: they wait until this very shop pairs again.</summary>
+    public string? Token { get; set; }
+    /// <summary>Its claim address, the one thing that names a shop for sure (two may have the same name).</summary>
+    public string? ClaimBase { get; set; }
+    public string? Shop { get; set; }
+}
+
 public sealed class DeskConfig
 {
     public const int ListenPort = 9100;
@@ -121,6 +133,8 @@ public sealed class DeskConfig
     /// <summary>On disk: the token sealed with DPAPI (LocalMachine), base64.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? TokenProtected { get; set; }
+    /// <summary>Desk 3: shops this PC left with receipts unsent. They are sent with their own token, never with the current one.</summary>
+    public List<FormerShop> FormerShops { get; set; } = new();
     public string? DeviceName { get; set; }
     public string? ShopName { get; set; }
     public bool QrEnabled { get; set; } = true;
@@ -261,6 +275,7 @@ public sealed class DeskConfig
         Memories ??= new();
         SalePrinters ??= new();
         ReceiptPrinters ??= new();
+        FormerShops ??= new();
         SlipWay ??= new();
         Shapes ??= new();
         if (Printers.Count == 0 && !string.IsNullOrEmpty(PrinterName))

@@ -272,7 +272,7 @@ public static class PoolTests
     public static async Task TestDroppedQueuedCodeIsVoidedOnRefill()
     {
         var rig = new Rig(A);
-        rig.Queue.Enqueue("receipt", new ReceiptRequest(Guid.NewGuid().ToString(), "1", "2.000", "2026-11-20T15:00:00Z", "text", B));
+        rig.Queue.Enqueue("receipt", new ReceiptRequest(Guid.NewGuid().ToString(), "1", "2.000", "2026-11-20T15:00:00Z", "text", B), DeskAgent.OwnerOf(rig.Cfg.Current.DeviceToken!));
         rig.Now += TimeSpan.FromDays(8);
         rig.Http.Respond = (_, _) => FakeHandler.Json(500, "{}");
         await rig.Agent.FlushQueueAsync();

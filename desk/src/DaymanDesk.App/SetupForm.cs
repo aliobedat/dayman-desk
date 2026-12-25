@@ -249,8 +249,6 @@ sealed class SetupForm : Form
 
         if (Visible && _auto.OtherCode != null && !_askingShop) BeginInvoke(new Action(AskOtherShop));
 
-        if (Visible && _auto.Unsent > 0 && !_askingShop) BeginInvoke(new Action(AskUnsent));
-
         // Once for each paper, and never again after he closed it: it is his window.
         if (Visible && !_declined && _auto.Offer is { } offer && offer != _offered)
         {
@@ -314,26 +312,6 @@ sealed class SetupForm : Form
         if (_askingShop || _auto.OtherCode == null) return;
         _askingShop = true;
         try { _auto.AnswerOther(Ui.Ask(this, MoveQuestion(_rt.Cfg.Current), Text)); }
-        finally { _askingShop = false; }
-        RefreshSteps();
-    }
-
-    internal static string TryAgainQuestion(int left, DeskConfig c) =>
-        $"بقيت {left} من فواتير {(c.ShopName is { Length: > 0 } shop ? "«" + shop + "»" : "المحل الحالي")} لم تصل إلى دايماً بعد، وفيها نقاط زبائنه.\n\nتأكد من الإنترنت. هل تريد المحاولة مرة أخرى؟";
-    internal const string GoWithoutQuestion = "هل تريد ترك المحل الحالي بلا هذه الفواتير؟ لن يستطيع زبائنها أخذ نقاطهم.\n\nإن اخترت «لا» يبقى الجهاز مربوطاً بالمحل الحالي، وتُرسل الفواتير عند عودة الاتصال.";
-
-    /// <summary>Receipts of the shop he leaves could not be sent: again, without them, or he stays.</summary>
-    void AskUnsent()
-    {
-        if (_askingShop || _auto.Unsent == 0) return;
-        _askingShop = true;
-        string? code = _auto.LeavingFor;
-        try
-        {
-            if (Ui.Ask(this, Ui.Latin(TryAgainQuestion(_auto.Unsent, _rt.Cfg.Current)), Text)) _auto.Leave(code);
-            else if (Ui.Ask(this, GoWithoutQuestion, Text)) _auto.Leave(code, drop: true);
-            else _auto.Stay();
-        }
         finally { _askingShop = false; }
         RefreshSteps();
     }

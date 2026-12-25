@@ -131,9 +131,9 @@ total word in any of the lexicon's languages. Against: words for subtotal, tax, 
   without a total: its lines (`PickRowsForm`), he taps the two lines or says there is no number: `SmartReader.Teach`, the other paper
   is read again, the newest gets its slip. The pages of these papers stay in memory, never on disk.
 - Another shop's setup file on this PC: a question, then the papers in hand are finished and the old shop's waiting receipts are
-  sent with its token (`SendWaitingAsync`). While one cannot be sent the PC stays with its shop (`ForgetShop` refuses), unless the
-  owner is told how many wait and goes without them. A receipt never goes out with another shop's token; after a revoked pairing
-  the queue is kept only for a shop of the same name.
+  sent. What cannot be sent stays apart: each queued receipt carries a mark of the token it was sold under (`QueueItem.Owner`) and
+  goes out with that token or not at all (`FormerShops`, sealed like the current token, forgotten when nothing waits). After a
+  revoked pairing they wait for that very shop, known by its claim address, never by its name. As ever, 7 days at most.
 - «لا، لم تخرج»: first the printer (doctor), then the same slip the other way (ESC/POS bytes or through the driver), which is kept.
 - `Doctor` (Core) decides from facts alone, one finding per area, causes first. `DoctorPc` (App) collects them, each probe with
   its own time limit, and repairs. It runs in the setup, on «افحص الجهاز», at each start, when a problem begins, and when a till that

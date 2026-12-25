@@ -10,13 +10,17 @@ public sealed class QueueItem
     public string Payload { get; set; } = "";
     public DateTimeOffset EnqueuedAt { get; set; }
     public int Attempts { get; set; }
+    /// <summary>Desk 3: whose it is, a mark of the device token it was made with (DeskAgent.OwnerOf). It goes out with that token or not at all.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Owner { get; set; }
 }
 
 /// <summary>
 /// Transient: kept, moved to the end, and no other item of its type is tried in this flush (WO-116b: a report's
 /// 429/5xx no longer holds the receipts behind it). Offline: kept, and the flush stops (the server is not reached).
+/// Kept: another shop's, which cannot be sent now; it stays where it is and the others go on.
 /// </summary>
-public enum SendOutcome { Sent, Transient, Rejected, Offline }
+public enum SendOutcome { Sent, Transient, Rejected, Offline, Kept }
 
 /// <summary>
 /// A small persistent JSON queue for calls that could not reach the server. Flushed in order; an Offline outcome
@@ -65,10 +69,21 @@ public sealed class OfflineQueue
 
     public IReadOnlyList<QueueItem> Snapshot() { lock (_lock) return _items.ToList(); }
 
-    /// <summary>Desk 3: this PC goes to another shop: what waits here is the old shop's.</summary>
-    public void Clear() { lock (_lock) { _items.Clear(); Save(); } }
+    /// <summary>What waits under one mark (null: written by an older version) gets another.</summary>
+    /// <returns>How many receipts.</returns>
+    public int Retag(string? from, string to)
+    {
+        lock (_lock)
+        {
+            var mine = _items.Where(i => i.Owner == from).ToList();
+            if (mine.Count == 0) return 0;
+            foreach (var i in mine) i.Owner = to;
+            Save();
+            return mine.Count(i => i.Type == "receipt");
+        }
+    }
 
-    public void Enqueue<T>(string type, T payload)
+    public void Enqueue<T>(string type, T payload, string? owner = null)
     {
         List<QueueItem>? dropped = null;
         lock (_lock)
@@ -77,7 +92,7 @@ public sealed class OfflineQueue
             {
                 Type = type,
                 Payload = JsonSerializer.Serialize(payload, DeskApiClient.Json),
-                EnqueuedAt = _now(),
+                EnqueuedAt = _now(), Owner = owner,
             });
             if (_items.Count(i => i.Type != "receipt") > MaxReports) DropOldest(report: true, ref dropped);
             while (_items.Count > MaxItems) DropOldest(report: _items.Any(i => i.Type != "receipt"), ref dropped);
@@ -117,6 +132,7 @@ public sealed class OfflineQueue
                 if (failedTypes.Contains(item.Type)) continue;
                 lock (_lock) if (!_items.Contains(item)) continue; // dropped by the cap meanwhile
                 var outcome = await send(item).ConfigureAwait(false);
+                if (outcome == SendOutcome.Kept) continue;
                 lock (_lock)
                 {
                     unsaved++;

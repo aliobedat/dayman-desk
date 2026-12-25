@@ -26,6 +26,8 @@ sealed class FakeServer
     public string Url { get; }
     /// <summary>The device token each call came with, in the same order: whose shop it is.</summary>
     public readonly ConcurrentQueue<(string Path, string Token)> Tokens = new();
+    /// <summary>Each receipt with the token it came with.</summary>
+    public readonly ConcurrentQueue<(string Token, string Invoice)> Sold = new();
     /// <summary>A slow server, for a second start while the first one pairs.</summary>
     public volatile int PairDelayMs;
     /// <summary>Our server is down for receipts: they wait on the PC.</summary>
@@ -64,6 +66,7 @@ sealed class FakeServer
                 "/heartbeat" => $$"""{"serverTime":"{{DateTime.UtcNow:yyyy-MM-dd'T'HH:mm:ss'Z'}}","qrEnabled":true,"codeValidityDays":2}""",
                 _ => null,
             };
+            if (path == "/receipt") Sold.Enqueue(((c.Request.Headers["Authorization"] ?? "").Replace("Bearer ", ""), body.GetProperty("invoiceNo").GetString()!));
             Calls.Enqueue((path, body));
             Tokens.Enqueue((path, (c.Request.Headers["Authorization"] ?? "").Replace("Bearer ", "")));
             bool used = path == "/pair" && answer == null;

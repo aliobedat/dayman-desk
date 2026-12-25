@@ -16,7 +16,7 @@ public static class SetupPaperTests
 
     internal sealed class Rig
     {
-        const string Base = "https://daymanjo.com/c/shop/s/";
+        internal const string Base = "https://daymanjo.com/c/shop/s/";
         public readonly FakeHandler Http = new();
         public readonly List<string> Slips = new();
         public readonly ConfigStore Cfg;
@@ -238,25 +238,13 @@ public static class SetupPaperTests
         Assert.True(rig.Memory().Sales > 0, "and the reader learned the shop's paper");
         rig.Cfg.Update(c => { c.SalePrinters.Add("XP-80"); c.TodayReceipts = 3; });
 
-        int waiting = rig.Agent.WaitingReceipts;
-        Assert.Equal(3, waiting);
+        Assert.Equal(3, rig.Agent.WaitingReceipts);
         Assert.Equal(3, await rig.Agent.SendWaitingAsync(TimeSpan.Zero), "no internet: they are not sent");
-        Assert.True(!rig.Agent.ForgetShop("B7Q2M9XP2T") && rig.Cfg.Current.Paired && rig.Cfg.Current.ShopName == "الأول" && rig.Agent.WaitingReceipts == 3, "and the shop is not left in silence");
-
-        // The internet is back: they go to the first shop, with its token, before anything is forgotten.
-        var first = new List<string>();
-        rig.Http.Respond = (r, b) =>
-        {
-            if (r.RequestUri!.AbsolutePath.EndsWith("/receipt")) lock (first) first.Add(r.Headers.Authorization?.Parameter + " " + JsonDocument.Parse(b).RootElement.GetProperty("invoiceNo").GetString());
-            return normal(r, b);
-        };
-        Assert.Equal(0, await rig.Agent.SendWaitingAsync(TimeSpan.FromSeconds(10)));
-        Assert.Equal("tok 701, tok 702, tok 703", string.Join(", ", first), "all of them, as the first shop's");
-        Assert.True(rig.Agent.ForgetShop("B7Q2M9XP2T"), "now it may go");
+        rig.Agent.ForgetShop("B7Q2M9XP2T");
         var c = rig.Cfg.Current;
-        Assert.True(!c.Paired && rig.Queue.Count == 0 && c.Memories.Count == 0 && c.SalePrinters.Count == 0 && c.ShopName == null && c.SetupStage == null && c.TodayReceipts == 0, "nothing of the first shop is left");
+        Assert.True(!c.Paired && rig.Agent.WaitingReceipts == 0 && rig.Agent.FormerReceipts == 3 && c.Memories.Count == 0 && c.SalePrinters.Count == 0 && c.ShopName == null && c.SetupStage == null && c.TodayReceipts == 0,
+            "nothing of the first shop is left but its receipts, apart");
         Assert.Equal("B7Q2M9XP2T", c.SetupCode, "a restart now goes on with the new shop's code");
-        rig.Queue.Enqueue("receipt", new { late = true }); // one that was on its way when the shop was forgotten
         var tokens = new List<string>();
         rig.Http.Respond = (r, b) =>
         {
@@ -265,14 +253,16 @@ public static class SetupPaperTests
         };
         int before = rig.Http.Calls.Count;
         Assert.True((await rig.Agent.PairAsync("b7q2m-9xp2t", "PC")).Ok, "paired with the second");
-        Assert.True(c.PairedCode == "B7Q2M9XP2T" && rig.Queue.Count == 0, "its code is remembered, the late receipt is gone");
+        Assert.True(c.PairedCode == "B7Q2M9XP2T", "its code is remembered");
         await rig.Agent.FlushQueueAsync();
         Assert.True(!rig.Agent.IsReceiptPrinter("XP-80"), "the second shop says for itself which printer is its");
         rig.Agent.ConfirmPrinter("XP-80");
         await rig.Paper("OTHER", "Invoice No: 41", "Tea 2.000", "Coffee 2.000", "TOTAL 4.000");
-        lock (rig.Http.Calls)
-            Assert.True(rig.Http.Calls.Skip(before).Where(x => x.req.RequestUri!.AbsolutePath.EndsWith("/receipt")).All(x => x.body.Contains("\"41\"")), "only the second shop's receipt");
-        lock (tokens) Assert.True(tokens.Count > 0 && tokens.All(t => t.EndsWith(" tok2")), "with its own token: " + string.Join(", ", tokens));
+        var got = rig.Http.Calls.ToArray().Skip(before).Where(x => x.req.RequestUri!.AbsolutePath.EndsWith("/receipt"))
+            .Select(x => x.req.Headers.Authorization?.Parameter + " " + JsonDocument.Parse(x.body).RootElement.GetProperty("invoiceNo").GetString()).ToList();
+        Assert.Equal("tok 701, tok 702, tok 703, tok2 41", string.Join(", ", got), "each to its own shop");
+        await rig.Agent.FlushQueueAsync();
+        Assert.True(rig.Queue.Snapshot().All(i => i.Type != "receipt") && c.FormerShops.Count == 0, "and then the first shop's token is forgotten");
     }
 
     /// <summary>A receipt printed in the last second before he leaves: it is finished and sent first.</summary>
@@ -288,36 +278,52 @@ public static class SetupPaperTests
         Assert.Equal("701 5.000", rig.Server());
     }
 
-    /// <summary>He was told, and goes without them: they are dropped, never the next shop's.</summary>
-    public static async Task TestTheOwnerMayGoWithoutThem()
-    {
-        var rig = new Rig();
-        rig.Cfg.Update(c => c.ShopName = "الأول");
-        rig.Http.Respond = (_, _) => FakeHandler.Offline();
-        await rig.Paper("STORE", "Invoice No: 701", "Tea 2.000", "Coffee 3.000", "TOTAL 5.000");
-        Assert.Equal(1, await rig.Agent.SendWaitingAsync(TimeSpan.Zero));
-        Assert.True(rig.Agent.ForgetShop("B7Q2M9XP2T", drop: true) && rig.Queue.Count == 0 && !rig.Cfg.Current.Paired, "gone, as he chose");
-    }
-
-    /// <summary>The device was revoked with receipts waiting. Paired again: with the same shop they are sent, with another one never.</summary>
+    /// <summary>
+    /// The first shop revoked this PC while receipts waited. They go out only when that very shop pairs it again, known by its claim
+    /// address: never as another shop's, not even one of the same name. They also outlive a restart.
+    /// </summary>
     public static async Task TestARevokedDevicesReceiptsStayItsShops()
     {
-        foreach (var next in new[] { "الأول", "الثاني" })
+        foreach (var (name, claims, same) in new[] { ("الأول", Rig.Base, true), ("اسم جديد", Rig.Base, true), ("الأول", "https://daymanjo.com/c/other/s/", false), ("الثاني", "https://daymanjo.com/c/other/s/", false) })
         {
             var rig = new Rig();
             rig.Cfg.Update(c => c.ShopName = "الأول");
-            var normal = rig.Http.Respond;
             rig.Http.Respond = (_, _) => FakeHandler.Offline();
             await rig.Paper("STORE", "Invoice No: 701", "Tea 2.000", "Coffee 3.000", "TOTAL 5.000");
-            rig.Agent.ForgetPairing();
+            rig.Http.Respond = (r, _) => FakeHandler.Json(401, """{"error":"DEVICE_REVOKED"}""");
+            await rig.Agent.SendWaitingAsync(TimeSpan.FromSeconds(5));
+            Assert.True(!rig.Cfg.Current.Paired && rig.Agent.FormerReceipts == 1, "revoked, and the receipt is kept");
             int before = rig.Http.Calls.Count;
-            rig.Http.Respond = (r, b) => r.RequestUri!.AbsolutePath.EndsWith("/pair") ? FakeHandler.Json(200, $$"""{"token":"tok2","shopName":"{{next}}","codeValidityDays":2,"qrEnabled":true,"deviceNumber":4}""") : normal(r, b);
+            var sent = new List<string>();
+            rig.Http.Respond = (r, b) =>
+            {
+                var path = r.RequestUri!.AbsolutePath;
+                if (path.EndsWith("/receipt")) lock (sent) sent.Add(r.Headers.Authorization?.Parameter + " " + JsonDocument.Parse(b).RootElement.GetProperty("invoiceNo").GetString());
+                return path.EndsWith("/pair") ? FakeHandler.Json(200, $$"""{"token":"tok2","shopName":"{{name}}","codeValidityDays":2,"qrEnabled":true,"deviceNumber":4}""")
+                    : path.EndsWith("/codes") ? FakeHandler.Json(200, $$"""{"codes":[],"claimBase":"{{claims}}"}""")
+                    : path.EndsWith("/receipt") ? FakeHandler.Json(200, $$"""{"code":"SRVRC0DE11","claimUrl":"{{claims}}SRVRC0DE11","expiresAt":"x","already":false}""") : new HttpResponseMessage(System.Net.HttpStatusCode.NoContent);
+            };
             Assert.True((await rig.Agent.PairAsync("B7Q2M9XP2T", "PC")).Ok, "paired");
+            await rig.Agent.RefillPoolAsync();
             await rig.Agent.FlushQueueAsync();
-            int sent; lock (rig.Http.Calls) sent = rig.Http.Calls.Skip(before).Count(x => x.req.RequestUri!.AbsolutePath.EndsWith("/receipt"));
-            Assert.Equal(next == "الأول" ? 1 : 0, sent, next);
-            Assert.Equal(0, rig.Agent.WaitingReceipts);
+            Assert.Equal(same ? "tok2 701" : "", string.Join(", ", sent), name + " " + claims);
+            Assert.Equal(same ? 0 : 1, rig.Agent.FormerReceipts, "another shop's stays apart");
         }
+    }
+
+    /// <summary>The PC was moved while the server was down for receipts, and started again: the old shop still gets its own.</summary>
+    public static async Task TestAFormerShopsReceiptsOutliveARestart()
+    {
+        var rig = new PaperTests.Rig { Offline = true };
+        await rig.Paper("SALE one", "INVOICE 501", "TOTAL 6.670");
+        rig.Agent.ForgetShop("B7Q2M9XP2T");
+        var again = new PaperTests.Rig(folder: rig.Folder);
+        Assert.Equal(1, again.Agent.FormerReceipts);
+        await again.Agent.HeartbeatAsync(); // not paired with anybody yet
+        lock (again.Http.Calls)
+            Assert.Equal("tok 501", string.Join(", ", again.Http.Calls.Where(x => x.req.RequestUri!.AbsolutePath.EndsWith("/receipt"))
+                .Select(x => x.req.Headers.Authorization?.Parameter + " " + JsonDocument.Parse(x.body).RootElement.GetProperty("invoiceNo").GetString())));
+        Assert.Equal(0, again.Agent.FormerReceipts);
     }
 
     public static void TestConfigOfARunningProgramIsNeverWritten()
