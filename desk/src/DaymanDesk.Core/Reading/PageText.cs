@@ -393,7 +393,9 @@ internal static class PageText
             {
                 int e = i + 1;
                 while (e < s.Length && char.IsDigit(s[e])) e++;
-                if (e - i <= 4 && (e >= s.Length || s[e] != '.' && s[e] != ','))
+                // «Rs.116», «Rp.50»: the dot ends the currency's short name.
+                bool name = i > 0 && IsWordChar(s[i - 1]) && LastWord(s, i).ToLowerInvariant() is var cur && (cur is "rs" or "rp" or "tk" or "dh" or "dhs" or "fr" or "kr" or "bs" || Lexicon.CurrencyDecimals(cur) != e - i - 1);
+                if (!name && e - i <= 4 && (e >= s.Length || s[e] != '.' && s[e] != ','))
                 {
                     var t = Add(TokenKind.Number, i, e, "0" + s.Substring(i, e - i));
                     t.Negative = Minus(s, i, e);
@@ -409,7 +411,8 @@ internal static class PageText
 
     static readonly Regex ChunkRx = new(@"\G[A-Za-z0-9]+(?:[-/_\\.][A-Za-z0-9]+)*", RegexOptions.Compiled);
     static readonly Regex FactorRx = new(@"^(?:\d+[xX]|[xX]\d{1,3}|\d+(?:[.,]\d+)?[xX]\d+(?:[.,]\d+)?)$", RegexOptions.Compiled);
-    static readonly Regex AmountRx = new(@"^([A-Za-z]{0,5})(\d[\d.,]*?)([A-Za-z]{0,5})$", RegexOptions.Compiled);
+    /// <summary>An amount with letters glued to it: «RM5.00», «16.850K.D», «Rs.116».</summary>
+    static readonly Regex AmountRx = new(@"^((?:[A-Za-z]{1,3}\.){0,3}[A-Za-z]{0,5})(\d[\d.,]*?)((?:[A-Za-z]\.){0,3}[A-Za-z]{0,5})$", RegexOptions.Compiled);
 
     /// <summary>
     /// The length of the code that starts at i («INV-2291», «LE95P0E9», «5X27BST0»), 0 when it is a word, a number, an amount
@@ -426,12 +429,13 @@ internal static class PageText
         var a = AmountRx.Match(chunk);
         if (a.Success)
         {
-            string before = a.Groups[1].Value, number = a.Groups[2].Value, after = a.Groups[3].Value;
+            string before = a.Groups[1].Value.Replace(".", ""), number = a.Groups[2].Value, after = a.Groups[3].Value.Replace(".", "");
+            bool dotted = a.Groups[1].Value.EndsWith(".", StringComparison.Ordinal);
             bool dec = number.IndexOfAny(Seps) > 0, zero = number[0] == '0' && number.Length > 1 && char.IsDigit(number[1]);
             if (NumberWord(before)) return 0;
             if (dec && !zero && after.Length <= 3) return 0;
             if (!dec && !zero && before.Length == 0 && (Lexicon.IsCurrency(after) || Units.Contains(after.ToLowerInvariant()))) return 0;
-            if (!dec && !zero && after.Length == 0 && Lexicon.CurrencyDecimals(before) is var d && d >= 0 && number.Length <= (d == 0 ? 9 : 3)) return 0;
+            if (!dec && !zero && after.Length == 0 && Lexicon.CurrencyDecimals(before) is var d && d >= 0 && number.Length <= (d == 0 || dotted ? 9 : 3)) return 0;
         }
         // Words with a number between dots or slashes («S.No.1», «Qty/2») are no code.
         if (chunk.Split('.', '/').Length > 1 && chunk.Split('.', '/').Count(x => x.Any(char.IsDigit)) * 2 < chunk.Split('.', '/').Length) return 0;
@@ -484,7 +488,7 @@ internal static class PageText
         int p = a - 1;
         while (p >= 0 && (s[p] == ' ' || s[p] == '$' || s[p] == '€' || s[p] == '£' || s[p] == '₹')) p--;
         if (At(p) == '-' && At(p - 1) != '-' && !(At(p - 1) == ' ' && At(p - 2) == '-') && !char.IsLetterOrDigit(At(p - 1))
-            && !(p > 1 && p < a - 1 && At(p - 1) == ' ' && IsWordChar(At(p - 2)))) return true; // «Total - 5.00» is a leader
+            && !(p > 1 && p < a - 1 && At(p - 1) == ' ' && (IsWordChar(At(p - 2)) || "%)]#.*".IndexOf(At(p - 2)) >= 0))) return true; // «Total - 5.00», «Tax 5% - 0.56»: a leader
         if (At(a - 1) == '-' && IsWordChar(At(a - 2))) return Lexicon.IsCurrency(LastWord(s, a - 1));
         if (At(e) == '-' && At(e + 1) != '-' && !char.IsLetterOrDigit(At(e + 1)) && !(At(e + 1) == ' ' && At(e + 2) == '-')) return true;
         return At(a - 1) == '(' && At(e) == ')' && s.IndexOfAny(Seps, a, e - a) > 0;

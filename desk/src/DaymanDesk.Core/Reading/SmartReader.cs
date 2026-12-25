@@ -216,8 +216,10 @@ public static class SmartReader
 
     static void LearnNumbers(Sheet s, Reading r, ReaderMemory memory)
     {
-        // (The owner's own row is followed whatever its label says.)
-        var here = NumberReader.Collect(s, r.Codes).Where(c => c.Rank > -1 || memory.Numbers.Any(n => n.Taught && n.Key == c.Key)).GroupBy(c => c.Key).Select(g => g.First()).ToList();
+        // (The numbers of the owner's own row are followed whatever their labels say.)
+        string? shown = memory.Numbers.FirstOrDefault(n => n.Taught) is { } mine ? NumberCandidate.RowOf(mine.Key) : null;
+        bool His(NumberCandidate c) => shown != null && NumberCandidate.RowOf(c.Key) == shown;
+        var here = NumberReader.Collect(s, r.Codes, His).Where(c => c.Rank > -1 || His(c)).GroupBy(c => c.Key).Select(g => g.First()).ToList();
         foreach (var n in memory.Numbers) n.Idle++;
         foreach (var c in here)
         {
@@ -225,18 +227,19 @@ public static class SmartReader
             var n = memory.Numbers.FirstOrDefault(x => x.Key == c.Key);
             if (n == null) { memory.Numbers.Add(new LearnedNumber { Key = c.Key, Last = text }); continue; }
             n.Idle = 0;
-            if (n.Last == text) { n.Same++; n.Grew = 0; continue; }
-            long? step = NumberCandidate.Growth(n.Last, text);
+            if (NumberCandidate.Normal(n.Last) == text) { n.Same++; n.Grew = 0; continue; }
+            long? step = NumberCandidate.Growth(NumberCandidate.Normal(n.Last), text);
             n.Grew = step is > 0 and <= 50 ? Math.Min(n.Grew + 1, 50) : 0;
             if (n.Grew > 0) n.Step = Math.Max(n.Step, (int)step!.Value);
             n.Changed = Math.Min(n.Changed + 1, 50);
             n.Same = 0;
             n.Last = text;
         }
-        // «MC#01  07941»: the owner's row holds two numbers. The one that stays the same on two sales is not the invoice's.
-        if (memory.Numbers.FirstOrDefault(n => n.Taught) is { Changed: 0, Same: >= 1 } wrong && here.FirstOrDefault(c => c.Key == wrong.Key) is { } old)
+        // «MC#01  07941», «Customer 51723  Order 41»: the owner's row holds two numbers. The one that stays the same on two
+        // sales is not the invoice's, nor is one that jumps when the other grows.
+        if (memory.Numbers.FirstOrDefault(n => n.Taught) is { Grew: 0 } wrong && wrong.Same + wrong.Changed > 0)
         {
-            var better = here.Where(c => c.Token.Row == old.Token.Row && c.Key != wrong.Key).Select(c => memory.Numbers.FirstOrDefault(n => n.Key == c.Key)).FirstOrDefault(n => n is { Changed: >= 1, Same: 0 });
+            var better = here.Where(c => His(c) && c.Key != wrong.Key).Select(c => memory.Numbers.First(n => n.Key == c.Key)).FirstOrDefault(n => n.Same == 0 && (n.Grew >= 1 || wrong.Changed == 0 && n.Changed >= 1));
             if (better != null) { wrong.Taught = false; better.Taught = true; }
         }
         while (memory.Numbers.Count > NumberPlaces) memory.Numbers.Remove(memory.Numbers.OrderBy(n => n.Taught ? 1 : 0).ThenByDescending(n => n.Idle).First());
@@ -264,11 +267,15 @@ public static class SmartReader
         if (invoiceRow >= 0)
         {
             int row = Mine(invoiceRow);
-            // Of several numbers on the row, never one that was the same on the sale before.
+            // Of several numbers on the row: the one that grew since the sale before, never one that stayed the same, then by its label.
             LearnedNumber? Known(NumberCandidate c) => memory.Numbers.FirstOrDefault(n => n.Key == c.Key);
-            number = row < 0 ? null : NumberReader.Collect(s, TaxCodes.Read(page.Codes)).Where(c => c.Token.Row == row)
-                .OrderBy(c => Known(c) is { Changed: 0, Same: >= 1 } ? 1 : 0).ThenByDescending(c => Known(c)?.Changed > 0).ThenByDescending(c => c.Rank).ThenByDescending(c => c.Text.Count(char.IsDigit)).FirstOrDefault();
+            bool Grew(NumberCandidate c) => Known(c) is { } n && (n.Grew > 0 || NumberCandidate.Growth(NumberCandidate.Normal(n.Last), c.Text) is > 0 and <= 50);
+            var on = row < 0 ? new List<NumberCandidate>() : NumberReader.Collect(s, TaxCodes.Read(page.Codes), c => c.Token.Row == row).Where(c => c.Token.Row == row)
+                .OrderByDescending(Grew).ThenBy(c => Known(c) is { Changed: 0 } n && (n.Same >= 1 || NumberCandidate.Normal(n.Last) == c.Text && memory.Sales > 1) ? 1 : 0)
+                .ThenByDescending(c => c.Rank).ThenByDescending(c => c.Order).ThenByDescending(c => c.Text.Count(char.IsDigit)).ToList();
+            number = on.FirstOrDefault();
             if (number == null) return false;
+            foreach (var c in on.Skip(1).Where(c => Known(c) == null)) memory.Numbers.Add(new LearnedNumber { Key = c.Key, Last = c.Text });
         }
         memory.Decimals ??= s.Habit.Decimals;
         Places.Learn(s, memory, amount.Units, at, taught: true);

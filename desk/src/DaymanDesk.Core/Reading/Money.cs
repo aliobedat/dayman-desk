@@ -245,8 +245,11 @@ internal static class Money
         int sure = FirstSure(rows, h), head = 0;
         for (int i = 0; i < sure; i++) if (hits[i].Any(x => x.Role is Role.Date or Role.InvoiceNo or Role.ReceiptNo or Role.InvoiceWord or Role.Order or Role.Other or Role.Item)) head = i + 1;
         sure = Math.Min(sure, head);
+        // «7,000» and «12,500» on the page: a bare 824840 is another number.
+        bool parted = h.Decimals == 0 && rows.Sum(row => row.Tokens.Count(t => t.Kind == TokenKind.Number && t.Text.IndexOfAny(Seps) > 0)) >= 2;
         foreach (var row in rows)
         {
+            bool dated = row.Tokens.Any(t => t.Kind is TokenKind.Date or TokenKind.Time);
             int lastNumber = row.Tokens.FindLastIndex(t => t.Kind == TokenKind.Number && !t.Unit);
             for (int i = 0; i < row.Tokens.Count; i++)
             {
@@ -259,10 +262,11 @@ internal static class Money
                 {
                     // An integer is money with a currency or parted thousands; on a page that prints integer amounts also as
                     // the last number of a row, unless its label says it is another number (an invoice, a table, a count).
-                    money = separated || t.Currency && t.Text.Length <= 9;
+                    bool named = Labelled(hits[row.Index], i);
+                    money = separated && (h.Decimals == 0 || h.Short || named) || t.Currency && t.Text.Length <= 9;
                     // Above the first sure amount stands the shop's head, with its street numbers.
-                    if (!money && (h.Decimals == 0 || h.Short) && row.Index >= sure)
-                        money = t.Text.Length <= (h.Decimals == 0 ? 9 : 7) && (i == lastNumber || Labelled(hits[row.Index], i)) && !NumberLabel(hits[row.Index], i) && !(t.Text.Length == 4 && hits[row.Index].LastOrDefault(x => x.To < i).Role == Role.Card && h.Decimals > 0);
+                    if (!money && (h.Decimals == 0 || h.Short) && row.Index >= sure && !dated && !(parted && t.Text.Length > 3 && !named))
+                        money = t.Text.Length <= (h.Decimals == 0 ? 9 : 7) && (i == lastNumber || named) && !NumberLabel(hits[row.Index], i) && !(t.Text.Length == 4 && hits[row.Index].LastOrDefault(x => x.To < i).Role == Role.Card && h.Decimals > 0);
                 }
                 if (t.Unit || t.Text.Length > 1 && t.Text[0] == '0' && char.IsDigit(t.Text[1])) money = false;
                 r.Add(new Amount { Token = t, Row = row.Index, At = i, Units = p.units, Decimals = p.decimals, Negative = t.Negative && p.units != 0, Money = money });

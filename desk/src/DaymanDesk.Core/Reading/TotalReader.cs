@@ -111,7 +111,7 @@ internal static class TotalReader
         }
         bool doubt = s.Habit.Unsure || Nothing(s, there) || there.Step || math.PaidOther(there.Value)
             // OCR: the amount must also stand on another row, or in an equation.
-            || !s.Exact && there.Solid == 0
+            || !s.Exact && there.Solid == 0 && there.At.Select(a => a.Row).Distinct().Count() < 2
             || order.Any(c => c != there && !c.Step && (c.Solid >= 2 || c.Solid >= 1 && c.Word >= 2.4 && (trust < 3 || there.Solid == 0)));
         if (trust < 3) doubt |= math.Loose(there.Value) && there.Solid == 0;
         found.Value = there.Value;
