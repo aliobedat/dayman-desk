@@ -194,6 +194,14 @@ internal static class TotalReader
             && !s.Amounts.Any(p => p.Units > 0 && p.Role is Role.Paid or Role.Cash or Role.Card && p.Row > row && p.Row < a.Row));
     }
 
+    /// <summary>
+    /// One equation is too little when the total's row holds a piece of another number («142 60» read by OCR for 142.60,
+    /// «3,500 LBP 1٬82» cut by the print path), or when a subtotal is larger than it and nothing was taken off.
+    /// </summary>
+    static bool Doubtful(Sheet s, Arithmetic math, Candidate best) =>
+        best.At.Any(a => Word(a) >= 2.4 && s.Numbers[a.Row].Any(b => b != a && !b.Money && !b.Token.Unit && b.Role != Role.Qty && (b.Token.Text.IndexOfAny(PageText.Seps) > 0 || !s.Exact && Math.Abs(b.At - a.At) == 1)))
+        || s.Amounts.Any(a => a.Money && a.Role == Role.Sub && !a.Borrowed && !a.Negative && a.Row > math.ItemsEnd && a.Units > best.Value && !Leads(math, a.Units, best.Value));
+
     /// <summary>Another amount with an equation of its own. (The net and the tax beside it in a table's last row are none.)</summary>
     static bool Rival(List<Candidate> order, Candidate best) =>
         order.Any(c => c != best && !c.Step && !c.At.All(a => best.At.Any(b => b.Row == a.Row)) && c.Proofs.Values.Any(p => p.Kind is ProofKind.Items or ProofKind.Foot or ProofKind.Pay && (p.Plain || p.Strength >= Enough)));
@@ -211,6 +219,7 @@ internal static class TotalReader
         // A vague word («net», «amount») counts when no other row of the paper claims to be a total.
         if (!word && best.Word >= 1.4 && plain >= 1 && !order.Any(c => c != best && !c.Step && c.At.Any(a => a.Row > math.ItemsEnd && a.Role is Role.Grand or Role.Total or Role.Net or Role.Amount or Role.Sub))) word = true;
         if (!(best.Solid >= 1 && (word || best.Learned) || word && plain >= 2 || best.Solid >= 2 && best.Proven >= 2.2)) return false;
+        if (best.Solid < 2 && Doubtful(s, math, best)) return false;
         bool paid = best.Proofs.TryGetValue(ProofKind.Pay, out var pay) && (pay.Strength >= Enough || pay.Plain);
         if (!paid && (math.Bare.Contains(best.Value) || math.Loose(best.Value) || math.PaidOther(best.Value))) return false;
         // Without a word, a payment under its own word must agree.

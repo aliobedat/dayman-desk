@@ -669,6 +669,40 @@ public static class SmartReaderTests
         Assert.True(!(r.TotalCertain && r.Total != 316.00m), "never a row of the table " + r.Total + " " + r.TotalWhy);
     }
 
+    // ---- What fresh shops taught ----
+
+    public static void TestPapersThatOnlyLookLikeASale()
+    {
+        string[] Body(params string[] head) => new[] { "BLUE DOOR", "Table 6" }.Concat(head).Concat(new[] { "25/12/2026 18:00", "Item   Qty   Amount", "Soup 2 5.25 10.50", "Tea 1 1.50 1.50", "Subtotal 12.00", "Total 12.00" }).ToArray();
+        NotSure(Page(Body("TABLE BILL NOT", "PAID")), "a heading over two rows");
+        NotSure(Page(Body("GUEST CHECK").Append("Change 0.01").ToArray()), "a guest check that only names a change");
+        NotSure(Page(Body().Append("THIS IS NOT A TAX RECEIPT").ToArray()), "it says so itself");
+        NotSure(Page(Body("Refund note 88", "Original receipt 71")), "the number of another paper");
+        NotSure(Page("مطعم الزيتونة", "كود الزبون 3497", "إرجاع بضاعة", "الفاتورة 5512", "25/12/2026 18:00", "رز 5 كغم 1 3000 3000", "الإجمالي 3000", "نقدا 3000"), "a refund's heading under a number");
+        // A card's slip prints a total at the shop's own word.
+        var m = new ReaderMemory();
+        for (int i = 0; i < 4; i++) Print(m, Sale(1201 + i, 5 + i, "Invoice No", 3.25m + i, 1.40m));
+        NotSure(Page("PURCHASE", "TERMINAL 81042037", "25/12/2026  09:30", "TOTAL   4.65", "CUSTOMER COPY"), "a card's slip", m);
+    }
+
+    public static void TestAPieceOfTheTotalIsNeverTheTotal()
+    {
+        NotSure(Ocr("BLUE DOOR", "Check # 77", "25/12/2026 18:00", "Lamp 4 24.00 96.00", "Bulb 1 28.00 28.00", "SUBTOTAL 124.00", "Tax 15% 18.60", "Total Amount 142 60", "Cash Paid 60.00", "Gift Card 82.60"), "the decimal mark was lost");
+        // A stamp between two totals, a phone beside «us», a date that is a code.
+        Sure(21.150m, "77", Page("Ticket no 77", "25/12/2026 18:00", "Rice 1 9.000 9.000 JOD", "Oil 1 12.050 12.050 JOD", "Total 21.050 JOD", "Seal 0.100 JOD", "GRAND TOTAL 21.150 JOD"), "a charge of any name between two totals");
+        Sure(12.250m, "77", Page("Call us 3600 0058", "Invoice No 77", "25/12/2026 18:00", "Tea 1 0.750 0.750", "Rug 1 11.500 11.500", "Total 12.250"), "us is no dollar");
+        Sure(12.00m, "001-01-5022", Page("Doc No 001-01-5022", "Transaction No 239577132", "25/12/2026 18:00", "Soup 2 5.25 10.50", "Tea 1 1.50 1.50", "Total 12.00"), "a number like a date");
+    }
+
+    public static void TestTheSameThingsTwiceWithNoNumberAndNoTime()
+    {
+        // A reprint, or another customer who bought the same: nobody can tell, so only the first one gets a code.
+        string[] paper = { "KIOSK", "25/12/2026", "Gum 2 0.50 1.00", "Water 1 0.75 0.75", "TOTAL 1.75" };
+        var m = new ReaderMemory();
+        Assert.True(Print(m, paper).Certain, "the first");
+        Assert.True(!Print(m, paper).Certain, "the second");
+    }
+
     // ---- Strength ----
 
     public static void TestMemoryStaysSmallAndSurvivesTheConfig()

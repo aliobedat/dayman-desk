@@ -98,7 +98,7 @@ internal static class PaperReader
                     case Role.Kitchen: if (title) kitchen = true; break;
                     case Role.Voucher: if (title && r < Math.Max(first, 1) + 1 && !hits.Any(x => x.Role is Role.InvoiceNo or Role.ReceiptNo or Role.InvoiceWord)) voucher = true; break;
                     case Role.Slip: slip++; break;
-                    case Role.Paid: case Role.Cash: case Role.Card: case Role.Change: if (s.ByRow[r].Count > 0 || foot >= 0 && r > foot) paid = true; break;
+                    case Role.Paid: case Role.Cash: case Role.Card: if (s.ByRow[r].Count > 0 || foot >= 0 && r > foot) paid = true; break;
                 }
             }
         }
