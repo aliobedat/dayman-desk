@@ -40,6 +40,8 @@ internal static class Lexicon
     static readonly HashSet<string> AllWords = new(StringComparer.Ordinal);
     /// <summary>The words that tell a paper is no sale: an OCR page may have lost one letter of a five-letter one too.</summary>
     static readonly HashSet<string> Alarms = new(StringComparer.Ordinal);
+    /// <summary>The four-letter words of the lexicon: read right as they are.</summary>
+    static readonly HashSet<string> Short = new(StringComparer.Ordinal);
     const int MaxWords = 7;
 
     // Currencies by how many decimals they print (0: 12.500 is twelve thousand; 3: 12.500 is twelve and a half).
@@ -71,6 +73,7 @@ internal static class Lexicon
                 if (list.FirstOrDefault(p => p.Lang == head[0]) is { } same) { same.Words = Math.Max(same.Words, words.Count); continue; }
                 list.Add(new Phrase { Role = role, Lang = head[0], Words = words.Count, Shy = shy.Contains(head[0] + key) });
                 if (role is Role.Refund or Role.Copy or Role.Report or Role.PreBill) foreach (var w in words) if (w.Length == 5) Alarms.Add(w);
+                foreach (var w in words) if (w.Length == 4) Short.Add(w);
                 foreach (var w in words)
                     if (w.Length >= 5 && AllWords.Add(w)) { if (!Words.TryGetValue(w.Length, out var l)) Words[w.Length] = l = new(); l.Add(w); }
             }
@@ -170,7 +173,7 @@ internal static class Lexicon
     /// <summary>OCR: the lexicon word one letter away from this one, or the word itself.</summary>
     static string Nearest(string w)
     {
-        if (w.Length == 4 && w[0] >= 0x80) foreach (var x in Alarms) if (OneOff(w, x)) return x;
+        if (w.Length == 4 && w[0] >= 0x80 && !Short.Contains(w)) foreach (var x in Alarms) if (OneOff(w, x)) return x;
         if (w.Length < 5 || w.Length > 20 || AllWords.Contains(w)) return w;
         for (int d = 0; d < 3; d++)
         {
