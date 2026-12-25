@@ -54,7 +54,7 @@ try
                 break;
         }
     }
-    if (self) return SelfTest.Run();
+    if (self) return SelfTest.Run(bench.Hidden);
     if (data.Count > 0) return data.Select(f => Datasets.Run(f, exact, bench.Show, bench.Limit, bench.Reader)).ToList().Max();
     if (print > 0)
     {

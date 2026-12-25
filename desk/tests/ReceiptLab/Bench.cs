@@ -20,6 +20,8 @@ public sealed class Verdict
     /// <summary>Soft remarks: a made number though one is printed, a wrong printed time.</summary>
     public bool Made, TimeWrong;
     public bool TotalTrue, NumberTrue;
+    /// <summary>One half was certain and false on a true sale, whatever the other half said: tomorrow's wrong QR.</summary>
+    public bool TotalLie, NumberLie;
     /// <summary>Kept for the papers worth showing.</summary>
     public Paper? Paper;
     public string Error = "";
@@ -80,7 +82,7 @@ public sealed class Bench
             catch (Exception e) { v.Bad = Bad.Threw; v.Error = "Remember: " + e.GetType().Name + " " + e.Message + " " + e.StackTrace?.Split('\n').FirstOrDefault()?.Trim(); }
             // The program starts again now and then: the memory lives in config.json.
             if (i is 3 or 11) memory = JsonSerializer.Deserialize(Json(memory), memory.GetType())!;
-            if (v.Bad != Bad.None || (ShowUnsure > 0 && !v.Read.Certain && v.Truth is { Kind: Kind.Sale, Old: false } && i >= 6)) v.Paper = paper;
+            if (v.Bad != Bad.None || v.TotalLie || v.NumberLie || (ShowUnsure > 0 && !v.Read.Certain && v.Truth is { Kind: Kind.Sale, Old: false } && i >= 6)) v.Paper = paper;
             res.Papers.Add(v);
         }
         res.MemoryBytes = Json(memory).Length;
@@ -102,6 +104,9 @@ public sealed class Bench
         string no = Norm(r.InvoiceNo);
         v.NumberTrue = t.Numbers.Count == 0 ? r.InvoiceMade && no != "" : !r.InvoiceMade && no != "" && t.Numbers.Any(n => Norm(n) == no);
         v.TimeWrong = t.Kind == Kind.Sale && r.PrintedTime is DateTime p && t.HasDate && (p.Date != t.Time.Date || (t.HasTime && p.TimeOfDay != TimeSpan.Zero && (p.Hour != t.Time.Hour || p.Minute != t.Time.Minute)));
+        bool half = t is { Kind: Kind.Sale, Old: false } && r is { Kind: PaperKind.Sale, Old: false };
+        v.TotalLie = half && r.TotalCertain && !v.TotalTrue;
+        v.NumberLie = half && r.InvoiceCertain && !v.NumberTrue && !(r.InvoiceMade && t.Numbers.Count > 0);
         if (!r.Certain) return;
         if (t.Kind != Kind.Sale) { v.Bad = Bad.NotSale; return; }
         if (t.Old) { v.Bad = Bad.Old; return; }
@@ -183,6 +188,13 @@ public sealed class Bench
         Miss("number not certain, and false", v => !v.Read.InvoiceCertain && v.Read.InvoiceNo != null && !v.NumberTrue);
         Miss("no number", v => v.Read.InvoiceNo == null);
 
+        Out.WriteLine();
+        Out.WriteLine("each half alone, on true sales       certain    right    wrong");
+        var sales = papers.Where(v => v.Truth is { Kind: Kind.Sale, Old: false } && v.Read is { Kind: PaperKind.Sale, Old: false }).ToList();
+        void Half(string name, Func<Verdict, bool> sure, Func<Verdict, bool> lie) { int n = sales.Count(sure), l = sales.Count(lie); Out.WriteLine($"  {name,-32} {n,9} {Count.Pc(n - l, total.Sales),8} {l,8}"); }
+        Half("total", v => v.Read.TotalCertain, v => v.TotalLie);
+        Half("number", v => v.Read.InvoiceCertain, v => v.NumberLie);
+
         Table("way of arrival", all, s => new[] { s.Way });
         Table("country", all, s => new[] { s.Country });
         if (all.Select(s => s.Family).Distinct().Count() > 1) Table("template family", all, s => new[] { s.Family });
@@ -199,7 +211,7 @@ public sealed class Bench
             $"certain={sure}", $"wrong={wrong}", "wrongrate=" + rate.ToString("0.000", CultureInfo.InvariantCulture) + "%",
         }.Concat(Enum.GetValues<Bad>().Where(b => b != Bad.None).Select(b => b.ToString().ToLowerInvariant() + "=" + papers.Count(v => v.Bad == b))).Concat(new[]
         {
-            $"made-though-printed={papers.Count(v => v.Made)}", $"time-wrong={papers.Count(v => v.TimeWrong)}",
+            $"total-lies={papers.Count(v => v.TotalLie)}", $"number-lies={papers.Count(v => v.NumberLie)}", $"made-though-printed={papers.Count(v => v.Made)}", $"time-wrong={papers.Count(v => v.TimeWrong)}",
             "ms-per-read=" + (all.Sum(s => s.ReadTicks) * perMs / Math.Max(1, papers.Count)).ToString("0.00", CultureInfo.InvariantCulture),
             "ms-worst=" + (all.Max(s => s.WorstTicks) * perMs).ToString("0", CultureInfo.InvariantCulture),
             $"memory-worst={all.Max(s => s.MemoryBytes)}b",
@@ -235,7 +247,10 @@ public sealed class Bench
         while (shown < Show && turns.Any(q => q.Count > 0))
             foreach (var q in turns)
                 if (q.Count > 0 && shown < Show) { var (s, v) = q.Dequeue(); Print(s, v, "WRONG " + v.Bad); shown++; }
-        var un = all.SelectMany(s => s.Papers.Where(v => v.Bad == Bad.None && v.Paper != null).Take(1).Select(v => (s, v))).ToList();
+        // Then the halves that were certain and false.
+        foreach (var (s, v) in all.SelectMany(s => s.Papers.Where(v => v.Bad == Bad.None && (v.TotalLie || v.NumberLie)).Take(1).Select(v => (s, v))).Take(Math.Max(0, Show - shown)))
+            Print(s, v, v.TotalLie ? "the total is certain and FALSE" : "the number is certain and FALSE");
+        var un = all.SelectMany(s => s.Papers.Where(v => v is { Bad: Bad.None, TotalLie: false, NumberLie: false } && v.Paper != null).Take(1).Select(v => (s, v))).ToList();
         foreach (var (s, v) in un.Take(ShowUnsure)) Print(s, v, "UNSURE");
     }
 
