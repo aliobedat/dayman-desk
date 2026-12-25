@@ -93,7 +93,6 @@ sealed class AutoSetup : IDisposable
         try
         {
             if (!_rt.Cfg.Current.Listen || !Installer.RunningInstalled) Installer.EnsureInstalled(_rt.Shell, _rt.Log);
-            Installer.AddUninstallEntry(_rt.Log);
             _hints.Blocked = null;
             return true;
         }
@@ -161,10 +160,14 @@ sealed class AutoSetup : IDisposable
     void Listen()
     {
         _rt.ListenFromSetup();
+        Installer.AddUninstallEntry(_rt.Log);
         Findings = Array.Empty<Finding>();
         bool done = SetupSteps.Done(_rt.Cfg.Current);
         if (!done) { Reach(SetupSteps.Listening); WaitForPaper(); }
         Go(done ? Step.Ready : Step.Papers);
+        // Before the owner prints: a paused printer, an old Desk, a till that forgets everything. At a later start a minute
+        // passes first (Tick): the spooler and the network come up after us.
+        if (!done) _ = ExamineAsync();
     }
 
     void WaitForPaper()
@@ -182,8 +185,8 @@ sealed class AutoSetup : IDisposable
     }
 
     /// <summary>
-    /// What brings the doctor in by itself: a minute without the first paper, a problem of the running program that has just
-    /// started, or a till that had papers yesterday and none since while the PC has been on for hours.
+    /// What brings the doctor in by itself: a minute without the first paper, a start of the program, a problem that has just
+    /// begun, or a till that had papers yesterday and none since while the PC has been on for hours.
     /// </summary>
     void Tick()
     {
@@ -195,9 +198,9 @@ sealed class AutoSetup : IDisposable
             _hints.NoPaper = true;
             _ = ExamineAsync();
         }
-        else if (Now == Step.Ready && _problemStarted && now - _lastExam >= LookRarely)
+        else if (Now == Step.Ready && (_lastExam == DateTimeOffset.MinValue ? now - _startedAt >= Patience : (_problemStarted || Blocker != null) && now - _lastExam >= LookRarely))
         {
-            _problemStarted = false;
+            _problemStarted = false; // once at each start, when a problem starts, and until what was found is gone
             _ = ExamineAsync();
         }
         else if (Now == Step.Ready && now - _quietExam >= TimeSpan.FromHours(20) && Doctor.QuietTooLong(_rt.Cfg.Current.LastPaperAt, now, _startedAt))
@@ -229,11 +232,9 @@ sealed class AutoSetup : IDisposable
             c.SalePrinters.Insert(0, r.Printer);
             if (c.SalePrinters.Count > 3) c.SalePrinters.RemoveAt(3);
         });
-        if (_waitingSince != DateTimeOffset.MaxValue)
-        {
-            StopWaiting();
-            if (Blocker != null) _ = ExamineAsync(); // the finding is gone: the server hears it too
-        }
+        bool waited = _waitingSince != DateTimeOffset.MaxValue;
+        if (waited) StopWaiting();
+        if (Blocker != null && (waited || DateTimeOffset.UtcNow - _lastExam > TimeSpan.FromMinutes(1))) _ = ExamineAsync(); // it may be gone: the server hears that too
         // Three receipts in a row that are not understood: the owner is shown what to do; one that is clears it.
         int unread = _hints.Unread;
         _hints.Unread = r.Unsure || (r.Kind == ReceiptKind.Unknown && !r.NonReceipt) ? unread + 1 : r.NonReceipt ? unread : 0;

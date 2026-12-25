@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Security;
@@ -10,11 +11,30 @@ namespace DaymanDesk.App;
 
 /// <summary>
 /// Where the way to our server breaks: no cable, a login page, no internet, DNS, a proxy, someone else's certificate, a
-/// wrong clock, or the server itself. Every call has its own time limit; nothing here sends anything about the shop.
+/// wrong clock, or the server itself. Nothing here sends anything about the shop.
+/// All questions are asked at once and the answers taken when the time is up: with the router on and the internet off, one
+/// DNS question alone keeps Windows busy for 12 s, and no answer is then the answer.
 /// </summary>
 static class DoctorNet
 {
-    const int Limit = 6000;
+    /// <summary>One call; and all of them together (the doctor's own limit is above it).</summary>
+    const int Limit = 6000, Together = 10_000;
+
+    /// <summary>One question on its own thread. One that comes too late is left behind.</summary>
+    sealed class Ask<T>
+    {
+        readonly Thread _thread;
+        T _answer = default!;
+        volatile bool _done;
+
+        public Ask(Func<T> question)
+        {
+            _thread = new Thread(() => { try { _answer = question(); _done = true; } catch (Exception) { } }) { IsBackground = true, Name = "doctor network" };
+            _thread.Start();
+        }
+
+        public T By(Stopwatch since, int limit, T otherwise) => _thread.Join(Math.Max(1, limit - (int)since.ElapsedMilliseconds)) && _done ? _answer : otherwise;
+    }
 
     public static void Read(PcFacts f, string serverUrl)
     {
@@ -24,62 +44,85 @@ static class DoctorNet
             && n.GetIPProperties().GatewayAddresses.Any(g => !g.Address.Equals(IPAddress.Any)));
         var host = new Uri(serverUrl).Host;
 
-        // The usual case first: the server answers (any answer: this address only takes POST), and nothing else matters.
-        var (status, date, _, _) = Get(serverUrl + "/heartbeat");
-        f.ServerStatus = status;
-        f.ServerNow = date;
-        f.ServerOk = status is > 0 and < 500;
-        if (f.ServerOk == true) return;
+        var clock = Stopwatch.StartNew();
+        var server = new Ask<Answer>(() => Get(serverUrl + "/heartbeat"));
+        // The usual case: the server answers (anything: this address only takes POST), and nothing else matters.
+        if (Took(server.By(clock, 2500, new Answer()))) return;
 
-        Parallel.Invoke(
-            () => Internet(f),
-            () => f.DnsOk = Resolves(host),
-            () => f.RawInternet = Connects("1.1.1.1", 443) || Connects("8.8.8.8", 53),
-            () => { if (f.ServerNow == null) f.ServerNow = Get("http://" + host + "/").Date; }, // the clock, even while HTTPS fails for it
-            () => Tls(f, host));
+        var internet = new Ask<bool?>(Internet);
+        var dns = new Ask<bool>(() => Resolves(host));
+        var raw = new Ask<bool>(() => Connects("1.1.1.1", 443));
+        var raw2 = new Ask<bool>(() => Connects("8.8.8.8", 53));
+        var plain = new Ask<Answer>(() => Get("http://" + host + "/")); // the server's clock, even while HTTPS fails for ours
+        var tls = new Ask<(string State, string? Issuer)>(() => Tls(host));
+        if (Took(server.By(clock, Together, new Answer()))) return;
+        bool? open = internet.By(clock, Together, false);
+        f.Internet = open;
+        f.LoginPage = open == null;
+        f.DnsOk = dns.By(clock, Together, false);
+        f.RawInternet = raw.By(clock, Together, false) || raw2.By(clock, Together, false);
+        f.ServerNow ??= plain.By(clock, Together, new Answer()).Date;
+        (f.Tls, f.TlsIssuer) = tls.By(clock, Together, ("failed", null));
         f.MissingRoots = Roots.Missing();
+
+        bool Took(Answer a)
+        {
+            f.ServerStatus = a.Status;
+            f.ServerNow = a.Date;
+            f.ServerOk = a.Status is > 0 and < 500;
+            return f.ServerOk == true;
+        }
     }
 
-    static void Internet(PcFacts f)
+    /// <summary>True: the open internet. Null: somebody else answers (a login page). False: nobody does.</summary>
+    static bool? Internet()
     {
-        var (status, _, body, _) = Get("http://www.msftconnecttest.com/connecttest.txt");
-        if (status == 200 && body.StartsWith("Microsoft Connect Test", StringComparison.Ordinal)) f.Internet = true;
-        else if (status is >= 200 and < 400) f.LoginPage = true;
+        var a = Get("http://www.msftconnecttest.com/connecttest.txt", 4000);
+        if (a.Status == 200 && a.Body.StartsWith("Microsoft Connect Test", StringComparison.Ordinal)) return true;
+        if (a.Status is >= 200 and < 400) return null;
         // Blocked by a company, or down: another well-known page that answers with an empty 204.
-        else f.Internet = Get("http://connectivitycheck.gstatic.com/generate_204").Status == 204;
+        return Get("http://connectivitycheck.gstatic.com/generate_204", 4000).Status == 204;
     }
 
-    static (int Status, DateTimeOffset? Date, string Body, string Error) Get(string url)
+    /// <summary>What a web server said (Status 0: nothing).</summary>
+    sealed class Answer
+    {
+        public int Status;
+        public DateTimeOffset? Date;
+        public string Body = "";
+    }
+
+    static Answer Get(string url, int limit = Limit)
     {
         try
         {
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.Proxy = null; // as the program's own calls (WO-116b)
             req.AllowAutoRedirect = false;
-            req.Timeout = req.ReadWriteTimeout = Limit;
+            req.Timeout = req.ReadWriteTimeout = limit;
             req.UserAgent = "DaymanDesk/" + Runtime.Version;
             req.KeepAlive = false;
             using var res = (HttpWebResponse)req.GetResponse();
             return Take(res);
         }
         catch (WebException ex) when (ex.Response is HttpWebResponse r) { using (r) return Take(r); }
-        catch (Exception ex) when (ex is WebException or IOException or InvalidOperationException) { return (0, null, "", ex.Message); }
+        catch (Exception ex) when (ex is WebException or IOException or InvalidOperationException) { return new Answer(); }
     }
 
-    static (int, DateTimeOffset?, string, string) Take(HttpWebResponse r)
+    static Answer Take(HttpWebResponse r)
     {
-        string body = "";
+        var a = new Answer { Status = (int)r.StatusCode };
         try
         {
             using var s = r.GetResponseStream();
             var buf = new byte[256];
             int n = s?.Read(buf, 0, buf.Length) ?? 0;
-            body = System.Text.Encoding.ASCII.GetString(buf, 0, n);
+            a.Body = System.Text.Encoding.ASCII.GetString(buf, 0, n);
         }
         catch (Exception ex) when (ex is IOException or WebException) { }
-        DateTimeOffset? date = DateTimeOffset.TryParse(r.Headers["Date"], System.Globalization.CultureInfo.InvariantCulture,
+        a.Date = DateTimeOffset.TryParse(r.Headers["Date"], System.Globalization.CultureInfo.InvariantCulture,
             System.Globalization.DateTimeStyles.AssumeUniversal, out var d) ? d : null;
-        return ((int)r.StatusCode, date, body, "");
+        return a;
     }
 
     static bool Resolves(string host)
@@ -96,14 +139,14 @@ static class DoctorNet
     }
 
     /// <summary>Whose certificate stands in front of our server's name.</summary>
-    static void Tls(PcFacts f, string host)
+    static (string State, string? Issuer) Tls(string host)
     {
         string state = "failed";
         string? issuer = null;
         try
         {
             using var c = new TcpClient();
-            if (!c.ConnectAsync(host, 443).Wait(4000)) return;
+            if (!c.ConnectAsync(host, 443).Wait(4000)) return (state, null);
             c.ReceiveTimeout = c.SendTimeout = Limit;
             using var ssl = new SslStream(c.GetStream(), false, (_, cert, chain, errors) =>
             {
@@ -119,7 +162,7 @@ static class DoctorNet
             ssl.AuthenticateAsClient(host, null, SslProtocols.Tls12, false);
         }
         catch (Exception ex) when (ex is AggregateException or AuthenticationException or IOException or SocketException or InvalidOperationException) { }
-        finally { f.Tls = state; f.TlsIssuer = issuer; }
+        return (state, issuer);
     }
 
     /// <summary>The company name (O=), else the common name, of a certificate's issuer.</summary>

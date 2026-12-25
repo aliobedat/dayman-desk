@@ -63,6 +63,8 @@ public sealed class PcFacts
     public int ServicePack { get; set; }
     public bool SMode { get; set; }
     public bool? Admin { get; set; }
+    /// <summary>The till is signed in with this account, which is no administrator: ours was started with somebody else's password.</summary>
+    public string? OtherAccount { get; set; }
     /// <summary>The .NET Framework Release number (528040 = 4.8).</summary>
     public int? NetRelease { get; set; }
     public long? FreeMb { get; set; }
@@ -390,6 +392,9 @@ public static class Doctor
 
     static Finding? Restart(PcFacts f)
     {
+        if (f.OtherAccount != null)
+            return P(NoAdmin, $"حساب Windows «{f.OtherAccount}» ليس مديراً، فلن يبدأ دايماً ديسك بعد إعادة تشغيل الجهاز",
+                $"افتح Settings ← Accounts ← Other users، واختر «{f.OtherAccount}» ثم Change account type ← Administrator، وأعد تشغيل الجهاز.", "the till's account is not an administrator");
         if (f.Installed && f.BadTasks.Count > 0)
             return P(TasksMissing, "لن يعمل دايماً ديسك وحده مع تشغيل الجهاز", "شغّل ملف التثبيت DaymanDeskSetup مرة أخرى.", "tasks: " + string.Join(", ", f.BadTasks),
                 "أعدنا تشغيل دايماً ديسك التلقائي مع الجهاز");

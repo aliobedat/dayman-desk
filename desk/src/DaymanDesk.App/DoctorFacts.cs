@@ -72,6 +72,7 @@ sealed class DoctorPc : IDoctorPc
         if (Ok("windows"))
         {
             f.Windows = pc.Windows; f.ServicePack = pc.ServicePack; f.SMode = pc.SMode; f.NetRelease = pc.NetRelease; f.Admin = pc.Admin; f.FreeMb = pc.FreeMb;
+            f.OtherAccount = pc.OtherAccount;
             f.ExeFound = pc.ExeFound; f.SurvivedRestart = pc.SurvivedRestart;
         }
         if (Ok("tasks")) f.BadTasks = pc.BadTasks;
@@ -117,6 +118,20 @@ sealed class DoctorPc : IDoctorPc
     }
 
     [DllImport("kernel32.dll")] static extern ulong GetTickCount64();
+    [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode)] static extern bool WTSQuerySessionInformation(IntPtr server, int session, int what, out IntPtr text, out int bytes);
+    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr p);
+
+    /// <summary>
+    /// The Windows account the till is signed in with, when it is not the one this program runs as: somebody typed an
+    /// administrator's password for it, so after a restart Windows cannot start the program for the cashier.
+    /// </summary>
+    static string? OtherAccount()
+    {
+        if (!WTSQuerySessionInformation(IntPtr.Zero, -1, 5 /* WTSUserName */, out var p, out _)) return null;
+        string? name;
+        try { name = Marshal.PtrToStringUni(p); } finally { WTSFreeMemory(p); }
+        return string.IsNullOrEmpty(name) || name!.Equals(Environment.UserName, StringComparison.OrdinalIgnoreCase) || Environment.UserName.Equals("SYSTEM", StringComparison.OrdinalIgnoreCase) ? null : name;
+    }
 
     public static DateTime StartedUtc => DateTime.UtcNow - TimeSpan.FromMilliseconds(GetTickCount64());
 
@@ -130,6 +145,7 @@ sealed class DoctorPc : IDoctorPc
         using (var net = hklm.OpenSubKey(@"SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full")) f.NetRelease = net?.GetValue("Release") as int?;
         using (var id = System.Security.Principal.WindowsIdentity.GetCurrent())
             f.Admin = new System.Security.Principal.WindowsPrincipal(id).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+        f.OtherAccount = OtherAccount();
         f.FreeMb = new DriveInfo(Path.GetPathRoot(Environment.SystemDirectory)!).AvailableFreeSpace >> 20;
         f.ExeFound = File.Exists(Installer.InstalledExe);
         f.SurvivedRestart = Directory.Exists(Installer.InstallDir) && Directory.GetCreationTimeUtc(Installer.InstallDir) < StartedUtc;
@@ -249,12 +265,33 @@ sealed class DoctorPc : IDoctorPc
             case Doctor.Tls:
                 return Roots.Add();
             case Doctor.ClockWrong:
-                Tool("sc.exe", "start W32Time", 4000); // already running is fine
-                return Tool("w32tm.exe", "/resync /force", 9000).Code == 0;
+                return SyncClock();
             case Doctor.TwoDesks:
                 return _shell.Run(ScheduledTasks.OrphanRestoreScript + "\n" + OldDeskScript).Ok;
         }
         return false;
+    }
+
+    /// <summary>
+    /// Windows' own time service asks the internet. By itself it refuses to move the clock by more than 15 hours, and a till
+    /// with a dead battery starts every morning years ago: that limit is lifted for this one time.
+    /// </summary>
+    static bool SyncClock()
+    {
+        using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\W32Time\Config", writable: true);
+        var limits = new[] { "MaxPosPhaseCorrection", "MaxNegPhaseCorrection" }.Select(n => (Name: n, Was: k?.GetValue(n))).ToList();
+        Tool("sc.exe", "start W32Time", 4000); // already running is fine
+        try
+        {
+            foreach (var l in limits.Where(l => l.Was != null)) k!.SetValue(l.Name, -1, Microsoft.Win32.RegistryValueKind.DWord); // 0xFFFFFFFF: any
+            Tool("w32tm.exe", "/config /update", 4000);
+            return Tool("w32tm.exe", "/resync /force", 10_000).Code == 0;
+        }
+        finally
+        {
+            foreach (var l in limits.Where(l => l.Was != null)) k!.SetValue(l.Name, l.Was!, Microsoft.Win32.RegistryValueKind.DWord);
+            Tool("w32tm.exe", "/config /update", 4000);
+        }
     }
 
     /// <summary>After every printer is back on its own port: the raw queues and DAYMAN ports of Desk 1 and 2 go.</summary>

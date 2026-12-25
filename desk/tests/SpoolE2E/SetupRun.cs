@@ -39,6 +39,9 @@ static partial class Program
         Check("the printer is read", Until(20, () => (Attributes()[Till] & 0x102) == 0x100), Show(Attributes()));
         Shot("e2e-waiting");
 
+        Check("the doctor looked at the PC before the first receipt", Until(60, () => _server.Of("/heartbeat").Any(b => b.TryGetProperty("doctor", out _))));
+        Say("   doctor: " + string.Join(" | ", _server.Of("/heartbeat").Where(b => b.TryGetProperty("doctor", out _)).Select(b => b.GetProperty("doctor").ToString()).Distinct()));
+
         // The printer is paused, as somebody left it: the receipts are read, no paper comes out.
         Ps($"(Get-WmiObject Win32_Printer | Where-Object {{ $_.Name -eq '{Till}' }}).Pause() | Out-Null");
         int one = Print(Till);

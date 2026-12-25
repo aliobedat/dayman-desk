@@ -75,7 +75,8 @@ static class Installer
     {
         RemoveUninstallEntry();
         Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
-            $"/c ping -n 4 127.0.0.1 >nul & rd /s /q \"{InstallDir}\" & rd /s /q \"{Runtime.DataDir}\"")
+            $"/c for /l %i in (1,1,30) do (ping -n 2 127.0.0.1 >nul & rd /s /q \"{InstallDir}\" 2>nul & rd /s /q \"{Runtime.DataDir}\" 2>nul " +
+            $"& if not exist \"{InstallDir}\" if not exist \"{Runtime.DataDir}\" exit)")
         { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory });
     }
 

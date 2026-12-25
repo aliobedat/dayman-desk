@@ -145,6 +145,8 @@ public static class DoctorTests
         Expect(Doctor.Unreadable, f => f.Unread = 3);
         Assert.Equal(null, First(f => f.Unread = 2), "two may be an accident");
         Expect(Doctor.TasksMissing, f => f.BadTasks.Add("Tray"));
+        Expect(Doctor.NoAdmin, f => { f.OtherAccount = "cashier"; f.BadTasks.Add("Tray"); }, "cashier", "not an administrator");
+        Assert.True(!Doctor.Examine(Healthy(f => f.OtherAccount = "cashier")).Any(x => x.Detail.Contains("cashier")), "the account's name stays on the till");
         Expect(Doctor.ResetOnRestart, f => f.Freezers.Add("Deep Freeze"), "Deep Freeze");
         Assert.Equal(null, First(f => { f.Freezers.Add("Deep Freeze"); f.SurvivedRestart = true; }), "our files are kept");
     }

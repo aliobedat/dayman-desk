@@ -977,13 +977,16 @@ sealed class MainForm : Form
     internal void Uninstall(IWin32Window? owner)
     {
         if (!Ui.Ask(owner, "سيُزال دايماً ديسك من هذا الجهاز، وتعود إعدادات الطابعات كما كانت قبله. تبقى الفواتير تُطبع كالمعتاد بلا ورقة QR. هل تريد المتابعة؟", "دايماً ديسك")) return;
+        Application.UseWaitCursor = true;
         try { _rt.StopAndRestore(); }
         catch (Exception ex)
         {
+            Application.UseWaitCursor = false;
             _rt.Log.Error("uninstall: " + ex);
             Ui.Msg(owner, (ex is SetupException se ? se.Arabic : "لم تكتمل الإزالة.") + "\n\nلم يُحذف شيء. أعد المحاولة بعد لحظات.", "دايماً ديسك", MessageBoxIcon.Error);
             return;
         }
+        Application.UseWaitCursor = false;
         // «كل شيء جاهز» must not stand behind this message.
         foreach (var f in Application.OpenForms.Cast<Form>().Where(f => f.Visible).ToList()) f.Hide();
         Ui.Msg(null, "أُزيل دايماً ديسك: عادت إعدادات الطابعات كما كانت، وحُذفت مهام البرنامج واختصاره وملفاته. ألغِ هذا الجهاز أيضاً من لوحة التحكم ← الإعدادات ← دايماً ديسك.", "دايماً ديسك", MessageBoxIcon.Information);

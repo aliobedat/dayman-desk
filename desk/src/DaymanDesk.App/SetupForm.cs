@@ -10,7 +10,7 @@ namespace DaymanDesk.App;
 /// </summary>
 sealed class SetupForm : Form
 {
-    const int W = 640, TextW = W - 60 - 56;
+    static readonly int W = Ui.Px(640), TextW = W - 60 - Ui.Px(56);
     readonly Runtime _rt;
     readonly AutoSetup _auto;
     readonly MainForm? _main;
@@ -20,7 +20,7 @@ sealed class SetupForm : Form
     readonly Card _ready = new("", W), _stopped = new("", W);
     readonly Label _today = Ui.Text("", Ui.Large, Ui.Ink2, W - 60);
     readonly Callout _callout = new(W);
-    readonly LatinTextBox _code = new() { Width = 260, MaxLength = 12, RightToLeft = RightToLeft.No, CharacterCasing = CharacterCasing.Upper, Font = new Font("Consolas", 16f), Margin = new Padding(4, 8, 4, 4), TextAlign = HorizontalAlignment.Center };
+    readonly LatinTextBox _code = new() { Width = Ui.Px(260), MaxLength = 14, RightToLeft = RightToLeft.No, CharacterCasing = CharacterCasing.Upper, Font = new Font("Consolas", 16f), Margin = new Padding(4, 8, 4, 4), TextAlign = HorizontalAlignment.Center };
     readonly RoundButton _usecode = Ui.Primary("ربط"), _retry = Ui.Primary("إعادة المحاولة"), _yes = Ui.Primary("نعم، خرجت"), _no = Ui.Secondary("لا، لم تخرج"), _again = Ui.Secondary("أعد الفحص"), _show = Ui.Secondary("حدّد السطرين"), _ok = Ui.Primary("تمام"), _start = Ui.Primary("تشغيل");
     readonly LinkLabel _otherShop = Link("ليس محلك؟"), _wrong = Link("الأرقام غير صحيحة"), _examine = Link("افحص الجهاز"), _copy = Link("انسخ التقرير"), _details = Link("تفاصيل"), _remove = Link("إزالة البرنامج");
     readonly FlowLayoutPanel _codeRow, _question, _slots, _stack;
@@ -43,7 +43,7 @@ sealed class SetupForm : Form
         RightToLeftLayout = true;
         Font = Ui.Body;
         BackColor = Ui.Canvas;
-        ClientSize = new Size(W + 60, 690);
+        ClientSize = new Size(W + 60, Ui.Px(690));
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
@@ -359,7 +359,7 @@ sealed class SetupForm : Form
         {
             c.Margin = new Padding(8, 10, 4, 0);
             _head.Controls.Add(c);
-            _title.MaximumSize = new Size(TextW - 110, 0);
+            _title.MaximumSize = new Size(TextW - Ui.Px(110), 0);
         }
 
         public void Set(StepState state, string title, string note)
