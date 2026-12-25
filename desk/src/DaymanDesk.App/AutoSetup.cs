@@ -353,11 +353,8 @@ sealed class AutoSetup : IDisposable
             _rt.Log.Info("doctor: " + (ids.Count == 0 ? "all well" : string.Join(", ", found.Where(x => x.Problem).Select(x => x.Id + " (" + x.Detail + ")"))));
             var before = _rt.Cfg.Current.Doctor;
             _rt.Cfg.Update(c => c.Doctor = ids);
-            if (before == null || !before.SequenceEqual(ids))
-            {
-                Tell();
-                if (ids.Count > 0) _ = _rt.Agent.ReportAsync("warn", "other", "doctor: " + string.Join("; ", found.Where(x => x.Problem).Select(x => $"{x.Id} ({x.Detail})")), force: true);
-            }
+            // By code only (the heartbeat's doctor field): details may name a program or a printer, they stay in this PC's log and report.
+            if (before == null || !before.SequenceEqual(ids)) Tell();
         }
         catch (Exception ex) { _rt.Log.Error("doctor: " + ex); }
         finally
