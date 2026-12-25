@@ -90,19 +90,31 @@ sealed class FakePrinter
     public int BytesPerSecond { get; set; }
     long _last = Environment.TickCount64;
 
+    volatile bool _off;
+    TcpListener _listener;
+    readonly int _port;
+    /// <summary>Its switch: off, nothing answers on its port, and what came of a page in the middle is lost.</summary>
+    public void Off() { _off = true; _listener.Stop(); }
+    public void On() { _listener = new TcpListener(IPAddress.Loopback, _port); _listener.Server.ReceiveBufferSize = 4096; _listener.Start(); _off = false; }
+
     public FakePrinter(int port, int bytesPerSecond)
     {
         BytesPerSecond = bytesPerSecond;
-        var l = new TcpListener(IPAddress.Loopback, port);
-        l.Server.ReceiveBufferSize = 4096;
-        l.Start();
+        _port = port;
+        _listener = null!;
+        On();
         new Thread(() =>
         {
             while (true)
             {
-                using var c = l.AcceptTcpClient();
-                c.ReceiveBufferSize = 4096;
-                try { Take(c.GetStream()); } catch (IOException) { }
+                if (_off) { Thread.Sleep(20); continue; }
+                try
+                {
+                    using var c = _listener.AcceptTcpClient();
+                    c.ReceiveBufferSize = 4096;
+                    Take(c.GetStream());
+                }
+                catch (Exception ex) when (ex is IOException or SocketException or InvalidOperationException) { }
             }
         }) { IsBackground = true }.Start();
     }
@@ -110,9 +122,9 @@ sealed class FakePrinter
     void Take(NetworkStream s)
     {
         var b = new byte[Math.Max(256, BytesPerSecond / 20)];
-        int n, all = 0;
+        int n = 0, all = 0;
         var from = DateTime.Now;
-        while ((n = s.Read(b, 0, b.Length)) > 0)
+        while (!_off && (n = s.Read(b, 0, b.Length)) > 0)
         {
             all += n;
             lock (_paper) _paper.Write(b, 0, n);
@@ -153,7 +165,7 @@ sealed class FakePrinter
     public string Head() => "begins " + BitConverter.ToString(Bytes.Take(300).ToArray()).Replace("-", "");
 
     /// <summary>The invoice number inside a signed QR (docs/desk-api.md: 13 bytes, then the number).</summary>
-    static string InvoiceOf(string payload)
+    internal static string InvoiceOf(string payload)
     {
         string s = payload.Replace('-', '+').Replace('_', '/');
         var b = Convert.FromBase64String(s.PadRight((s.Length + 3) / 4 * 4, '='));

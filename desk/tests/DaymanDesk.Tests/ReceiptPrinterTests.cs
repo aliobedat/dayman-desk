@@ -125,6 +125,42 @@ public static class ReceiptPrinterTests
         Assert.True(rig.Steps.Printer == "XP-80" && rig.Shown() == "1001 2.000, 1002 3.000", rig.Steps.Printer + ": " + rig.Shown());
     }
 
+    /// <summary>A listener of ours that throws, or a paper nobody can read, never silences the printer.</summary>
+    public static async Task TestAnErrorNeverSilencesThePrinter()
+    {
+        var rig = new PaperTests.Rig();
+        int throws = 2;
+        rig.Agent.ReceiptProcessed += _ => { if (throws-- > 0) throw new IOException("disk full"); };
+        var broken = rig.Agent.ProcessPaperAsync("XP-80", () => throw new InvalidOperationException("broken"), _ => true);
+        var first = rig.Paper("SALE one", "INVOICE 501", "TOTAL 6.670");
+        var next = rig.Paper("SALE two", "INVOICE 502", "TOTAL 7.000");
+        var all = Task.WhenAll(broken, first, next);
+        Assert.True(await Task.WhenAny(all, Task.Delay(8000)) == all, "the lane goes on");
+        Assert.True((await first).QrPrinted && (await next).QrPrinted, "and both receipts have their slips");
+        Assert.Equal(0, await rig.Agent.SendWaitingAsync(TimeSpan.FromSeconds(3)), "nothing hangs");
+    }
+
+    /// <summary>How many receipts got a QR, and why the others did not, is one number; how many QRs were wrong another.</summary>
+    public static async Task TestCoverageIsCountedApartFromCorrectness()
+    {
+        var rig = new PaperTests.Rig();
+        for (int i = 1; i <= 8; i++) await rig.Paper("SALE " + i, "INVOICE " + (500 + i), "TOTAL 6.670");
+        rig.TooLate = true;
+        await rig.Paper("SALE late", "INVOICE 509", "TOTAL 6.670");
+        rig.TooLate = false;
+        await rig.Paper("SALE torn", "INVOICE 510");
+        await rig.Paper("REFUND", "INVOICE 9", "TOTAL 5.000");
+        rig.Agent.SlipLost(); // Windows printed a newer paper before the eighth slip
+        var c = rig.Cfg.Current;
+        Assert.True(c.TodayQr == 7 && c.TodayMissed["late"] == 2 && c.TodayMissed["unsure_total"] == 1 && c.TodayMissed.Count == 2, $"{c.TodayQr}: {string.Join(", ", c.TodayMissed)}");
+        rig.Now += TimeSpan.FromDays(1);
+        await rig.Paper("SALE next", "INVOICE 511", "TOTAL 6.670");
+        for (int i = 0; i < 100 && !rig.Bodies("/report").Any(b => b.GetProperty("message").GetString()!.StartsWith("coverage")); i++) await Task.Delay(20);
+        Assert.Equal("coverage 2026-12-25: qr 7 of 10 (70.0%), late 2, unsure_total 1; corrected by the owner 0",
+            rig.Bodies("/report").Select(b => b.GetProperty("message").GetString()).Single(m => m!.StartsWith("coverage")));
+        Assert.True(c.TodayQr == 1 && c.TodayMissed.Count == 0, "a new day");
+    }
+
     // ---------- one slip and one claim for each sale ----------
 
     /// <summary>Two customers, the same amount, one right after the other: two QRs. A reprint, also after a restart and without internet: the same one.</summary>

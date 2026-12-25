@@ -150,11 +150,20 @@ public sealed partial class DeskAgent
             }
             catch (Exception ex)
             {
-                // Bad bytes must never take the program down: the paper already printed.
-                _log.Error("paper failed: " + ex);
-                await ReportAsync("error", "crash", "paper: " + ex.GetType().Name + ": " + ex.Message).ConfigureAwait(false);
-                var rec = new ReceiptRecord { At = p.At, Kind = ReceiptKind.Unknown, Status = "تعذّر تحليل الفاتورة: بلا QR" };
-                if (p.Done.TrySetResult(rec)) ReceiptProcessed?.Invoke(rec);
+                // Bad bytes must never take the program down: the paper already printed. Nor may telling of it silence the printer.
+                var rec = new ReceiptRecord { At = p.At, Kind = ReceiptKind.Unknown, Status = "تعذّر تحليل الفاتورة: بلا QR", Printer = printer, Unconfirmed = !Trusted(printer), Missed = Missed.Error };
+                bool mine = p.Done.TrySetResult(rec);
+                try
+                {
+                    _log.Error("paper failed: " + ex);
+                    if (Trusted(printer))
+                    {
+                        if (mine) Count(c => Add(c, Missed.Error));
+                        await ReportAsync("error", "crash", "paper: " + ex.GetType().Name).ConfigureAwait(false);
+                    }
+                    if (mine) ReceiptProcessed?.Invoke(rec);
+                }
+                catch (Exception again) { _log.Error("paper failed, and telling of it: " + again.GetType().Name + ": " + again.Message); }
             }
         }
     }
@@ -491,8 +500,13 @@ public sealed partial class DeskAgent
             if (rec.Registered) c.TodayRegistered++;
             else if (paired && !r.Old && rec.Status != StatusCashier && rec.Status != StatusVoided) c.TodayNotRegistered++;
             if (rec.QrPrinted) c.TodayQr++;
+            // Asked for a QR and got none: a receipt of this day that the shop's customer stands with.
+            else if (paired && c.QrEnabled && !r.Old && rec.Status != StatusCashier && rec.Status != StatusVoided)
+                Add(c, rec.Missed ??= !r.Certain ? Missed.Error : rec.Status.StartsWith("رفضها", StringComparison.Ordinal) ? Missed.Refused
+                    : r.Total is < MinAmount or > MaxAmount ? Missed.OutOfRange : Missed.Late);
         });
-        ReceiptProcessed?.Invoke(rec);
+        try { ReceiptProcessed?.Invoke(rec); }
+        catch (Exception ex) { _log.Error("paper: its listener failed: " + ex.GetType().Name + ": " + ex.Message); }
         p.Done.TrySetResult(rec);
         ReserveSeqs();
         if (rec.Registered) await RefillPoolAsync().ConfigureAwait(false);
@@ -519,6 +533,7 @@ public sealed partial class DeskAgent
         if (read.Page == null)
         {
             rec.Status = read.Status;
+            rec.Missed = Missed.Unreadable;
             if (read.NoEngine)
             {
                 SetProblem(Problems.OcrUnavailable, _ocr?.Failure);
@@ -537,6 +552,7 @@ public sealed partial class DeskAgent
         {
             // We hear that it happened (a shop may have changed its receipt), never what stands on it.
             rec.Status = "لا تشبه فواتير المحل: بلا QR";
+            rec.Missed = Missed.Unlike;
             rec.Unsure = true;
             await ReportAsync("info", "other", "a paper unlike the shop's receipts: " + PaperSummary(read, r)).ConfigureAwait(false);
             return;
@@ -569,6 +585,7 @@ public sealed partial class DeskAgent
         {
             rec.Status = r.TotalWhy == Disagree ? "قراءتا الصورة مختلفتان: بلا QR"
                 : !r.TotalCertain ? "لم يتأكد البرنامج من المجموع: بلا QR" : "لم يتأكد البرنامج من رقم الفاتورة: بلا QR";
+            rec.Missed = r.TotalCertain ? Missed.UnsureNumber : Missed.UnsureTotal;
             SetProblem(read.Kind == ReceiptKind.Image ? Problems.ImageUnreadable : Problems.ParseFailed);
             rec.Unsure = true;
             if (++lane.Unsure >= AskAfter) await AskOwnerAsync(read, r, printer).ConfigureAwait(false);

@@ -24,6 +24,8 @@ public sealed class ReceiptRecord
     public bool Unsure { get; set; }
     /// <summary>Desk 3: it came from a printer the owner has not confirmed: only shown to him, nothing of it is kept or sent.</summary>
     public bool Unconfirmed { get; set; }
+    /// <summary>Desk 3: why this receipt got no QR (Missed), null when it did or needed none.</summary>
+    public string? Missed { get; set; }
     /// <summary>Desk 3: the paper's text with places and what the reader said of it, while this record lives (never stored).</summary>
     public ReceiptPage? Page { get; init; }
     public ReadResult? Result { get; init; }
@@ -1376,7 +1378,8 @@ public sealed partial class DeskAgent
         catch (Exception ex) { _log.Warn("unknown format not saved: " + ex.GetType().Name); }
         if (!first) return;
         string head = BitConverter.ToString(job, 0, Math.Min(job.Length, 8)).Replace("-", "");
-        await ReportAsync("warn", "unknown_format", $"format {format}: {reason}, first bytes {head}", job, force: true).ConfigureAwait(false);
+        // Desk 3 reads whole documents of the PC: never one of their bytes. On a port only receipts come.
+        await ReportAsync("warn", "unknown_format", $"format {format}: {reason}, first bytes {head}", _cfg.Current.Listen ? null : job, force: true).ConfigureAwait(false);
     }
 
     static FieldConfirmation BuildConfirmation(IReadOnlyList<string> lines, ExtractResult? ext, bool fromImage, string? ocrLanguage, MonoBitmap? picture = null)
@@ -1744,7 +1747,8 @@ public sealed partial class DeskAgent
         {
             c.ShopName = null; c.PairedCode = null; c.SetupCode = code; c.SetupStage = null; c.Doctor = null;
             c.Shapes.Clear(); c.SalePrinters.Clear(); c.ReceiptPrinters.Clear(); c.LastPaperAt = null; c.CodePage = null; c.CodeTable = null; c.LastPrintKind = "unknown";
-            c.StatsDay = null; c.TodayReceipts = c.TodayRegistered = c.TodayQr = c.TodayNotRegistered = 0;
+            c.StatsDay = null; c.TodayReceipts = c.TodayRegistered = c.TodayQr = c.TodayNotRegistered = c.TodayCorrected = 0;
+            c.TodayMissed.Clear();
             c.LastProblem = null; c.LastProblemDetail = null; c.LastProblemAt = null;
         });
         lock (_reader) { _tried.Clear(); _triedShapes.Clear(); }
@@ -1765,9 +1769,35 @@ public sealed partial class DeskAgent
         });
     }
 
+    /// <summary>Why a receipt got no QR. Codes only: they go to the server once a day, with counts.</summary>
+    public static class Missed
+    {
+        public const string Late = "late", UnsureTotal = "unsure_total", UnsureNumber = "unsure_number", Unlike = "unlike", Unreadable = "unreadable",
+            NoCode = "no_code", OutOfRange = "out_of_range", Refused = "refused", Error = "error";
+    }
+
+    /// <summary>A slip that had its place did not come out: its receipt was registered, its customer has no QR.</summary>
+    public void SlipLost() => Count(c =>
+    {
+        c.TodayQr = Math.Max(0, c.TodayQr - 1);
+        Add(c, Missed.Late);
+    });
+
+    static void Add(DeskConfig c, string why) => c.TodayMissed[why] = (c.TodayMissed.TryGetValue(why, out int n) ? n : 0) + 1;
+
+    /// <summary>One line about a day: how many receipts got a QR, and why the others did not; the wrong ones we know of apart.</summary>
+    static string? Coverage(DeskConfig c)
+    {
+        int asked = c.TodayQr + c.TodayMissed.Values.Sum();
+        if (!c.Listen || asked == 0) return null;
+        return $"coverage {c.StatsDay}: qr {c.TodayQr} of {asked} ({(100.0 * c.TodayQr / asked).ToString("0.0", CultureInfo.InvariantCulture)}%)"
+            + string.Concat(c.TodayMissed.OrderByDescending(m => m.Value).Select(m => $", {m.Key} {m.Value}")) + $"; corrected by the owner {c.TodayCorrected}";
+    }
+
     /// <summary>Today's counters roll over at local midnight. A disk error here is logged, never thrown.</summary>
     void Count(Action<DeskConfig> change)
     {
+        string? yesterday = null;
         try
         {
             _cfg.Update(c =>
@@ -1775,11 +1805,14 @@ public sealed partial class DeskAgent
                 string day = _now().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                 if (c.StatsDay != day)
                 {
+                    yesterday = Coverage(c);
                     c.StatsDay = day;
-                    c.TodayReceipts = c.TodayRegistered = c.TodayQr = c.TodayNotRegistered = 0;
+                    c.TodayReceipts = c.TodayRegistered = c.TodayQr = c.TodayNotRegistered = c.TodayCorrected = 0;
+                    c.TodayMissed.Clear();
                 }
                 change(c);
             });
+            if (yesterday != null) _ = ReportAsync("info", "other", yesterday, force: true);
         }
         catch (Exception ex) { _log.Warn("counters not saved: " + ex.GetType().Name); }
     }

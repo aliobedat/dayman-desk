@@ -16,6 +16,8 @@
     <Compile Include="..\..\src\DaymanDesk.App\SpoolNative.cs" Link="SpoolNative.cs" />
     <Compile Include="..\..\src\DaymanDesk.App\GdiFontOutlines.cs" Link="GdiFontOutlines.cs" />
     <Compile Include="..\..\src\DaymanDesk.App\GdiGlyphMap.cs" Link="GdiGlyphMap.cs" />
+    <!-- The test alone: scans the slips it finds in the queue. -->
+    <PackageReference Include="ZXing.Net" Version="0.16.9" />
     <ProjectReference Include="..\..\src\DaymanDesk.Core\DaymanDesk.Core.csproj" />
   </ItemGroup>
 

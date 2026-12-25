@@ -4,7 +4,7 @@ name: bursts
 on:
   push:
     branches: ['desk3']
-    paths: ['desk/src/DaymanDesk.App/Spool*', 'desk/src/DaymanDesk.App/DriverSlip.cs', 'desk/tests/SpoolE2E/Bursts.cs', 'desk/tests/SpoolE2E/Probe.cs', '.github/workflows/bursts.yml']
+    paths: ['desk/src/DaymanDesk.App/Spool*', 'desk/src/DaymanDesk.App/DriverSlip.cs', 'desk/tests/SpoolE2E/Bursts.cs', 'desk/tests/SpoolE2E/Probe.cs', 'desk/tests/SpoolE2E/Stress.cs', 'desk/tests/SpoolE2E/Eyes.cs', '.github/workflows/bursts.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-11-arm, windows-2025, windows-2022]
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -45,4 +45,13 @@ jobs:
           [Environment]::SetEnvironmentVariable('CI', 'true', 'Machine')
           & desk/e2e/SpoolE2E.exe probe
           & desk/e2e/SpoolE2E.exe bursts desk/src/DaymanDesk.App/bin/Release/net48/DaymanDesk.exe 24
+          exit $LASTEXITCODE
+
+      - name: Coverage under pressure
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Remove-Item "$env:ProgramData\DaymanDesk" -Recurse -Force -ErrorAction SilentlyContinue
+          & desk/e2e/SpoolE2E.exe stress desk/src/DaymanDesk.App/bin/Release/net48/DaymanDesk.exe
           exit $LASTEXITCODE

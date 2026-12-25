@@ -230,6 +230,10 @@ public sealed class DeskConfig
     public int TodayRegistered { get; set; }
     public int TodayQr { get; set; }
     public int TodayNotRegistered { get; set; }
+    /// <summary>Desk 3: today's receipts that got no QR, by reason (Missed). How right the QRs are is another number (TodayCorrected).</summary>
+    public Dictionary<string, int> TodayMissed { get; set; } = new();
+    /// <summary>Desk 3: receipts read as certain that the owner corrected: the wrong QRs we know of.</summary>
+    public int TodayCorrected { get; set; }
     public string? LastProblem { get; set; }
     public string? LastProblemDetail { get; set; }
     public DateTimeOffset? LastProblemAt { get; set; }
@@ -276,6 +280,7 @@ public sealed class DeskConfig
         SalePrinters ??= new();
         ReceiptPrinters ??= new();
         FormerShops ??= new();
+        TodayMissed ??= new();
         SlipWay ??= new();
         Shapes ??= new();
         if (Printers.Count == 0 && !string.IsNullOrEmpty(PrinterName))

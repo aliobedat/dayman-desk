@@ -50,6 +50,7 @@ public sealed partial class DeskAgent
         {
             // The one thing that must never happen: sure, and wrong. We want to know of each.
             _log.Error("the owner corrected a receipt that was read as certain");
+            Count(c => c.TodayCorrected++);
             _ = ReportAsync("error", "other", $"the owner corrected a certain receipt: total row {was.TotalRow} -> {totalRow} ({was.TotalWhy}), invoice row {was.InvoiceRow} -> {invoiceRow} ({was.InvoiceWhy})",
                 SampleOf(page), force: true);
         }
@@ -123,7 +124,11 @@ public sealed partial class DeskAgent
             if (paper.Unconfirmed) c.TodayReceipts++;
             c.TodayRegistered++;
             if (!paper.Unconfirmed) c.TodayNotRegistered = Math.Max(0, c.TodayNotRegistered - 1);
-            if (rec.QrPrinted) c.TodayQr++;
+            if (rec.QrPrinted)
+            {
+                c.TodayQr++;
+                if (paper.Missed is { } was && c.TodayMissed.TryGetValue(was, out int n)) c.TodayMissed[was] = Math.Max(0, n - 1);
+            }
         });
         return rec;
     }

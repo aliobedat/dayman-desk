@@ -58,6 +58,7 @@ sealed partial class Runtime : IDisposable
         Server.PrinterUnreachable += OnNetworkPrinterUnreachable;
         Queues = new SpoolWatcher(Cfg, Log, new DriverSlip(Cfg, Log, DataDir));
         Queues.JobRead += OnQueueJob;
+        Queues.SlipLost += _ => Agent.SlipLost();
         Queues.Changed += () => StateChanged?.Invoke();
         Agent = BuildAgent();
         if (Cfg.TokenUnreadable) Agent.SetProblem(Problems.TokenUnreadable);

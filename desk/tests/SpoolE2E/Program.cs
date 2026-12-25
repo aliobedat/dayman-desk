@@ -40,10 +40,12 @@ static partial class Program
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         if (Environment.GetEnvironmentVariable("CI") != "true") { Console.WriteLine("CI only"); return 2; }
         if (args[0] == "setup") return SetupRun(Path.GetFullPath(args[1]));
+        if (args[0] == "stress") return Stress(Path.GetFullPath(args[1]));
         if (args[0] == "probe") return Probe();
         if (args[0] == "bursts") return Bursts(Path.GetFullPath(args[1]), int.Parse(args[2]));
         if (args[0] == "doctor") return DoctorRun(Path.GetFullPath(args[1]));
         _exe = Path.GetFullPath(args[0]);
+        Eyes.Open();
         try { Run(); }
         catch (Exception ex) { Check("the test ran to its end", false, ex.ToString()); }
         finally { ShowLog(); }
@@ -143,7 +145,7 @@ static partial class Program
                     for (int i = 0; i < 6; i++) { sent.Add(Print(printer)); Thread.Sleep(gap); }
                     Settle(paper);
                 }
-                Expect($"six receipts {gap} ms apart, {name}", printer, paper, string.Join(" ", sent.Select(i => $"R{i} Q{i}")), mayMiss: printer != Slow);
+                Expect($"six receipts {gap} ms apart, {name}", printer, paper, string.Join(" ", sent.Select(i => $"R{i} Q{i}")), mayMiss: printer != Slow || !_raw);
             }
         const string keeps = "a POS that sends its own text keeps «advanced printing features» off";
         if (_raw && (before[Direct] & SpoolNative.AttrRawOnly) != 0) Check(keeps, (Attributes()[Direct] & SpoolNative.AttrRawOnly) != 0);
@@ -199,6 +201,22 @@ static partial class Program
         Expect("a receipt on it", New, fresh, $"R{onNew} Q{onNew}");
 
         foreach (var t in tills) DrawnSales(t, 6);
+
+        // The printer is switched off in the middle of a sale and on again: nothing has to be done on the PC.
+        slow.Off();
+        int off1 = Print(Slow), off2 = Print(Slow);
+        Thread.Sleep(12_000);
+        slow.On();
+        Until(90, () => _raw ? slow.Order().Count(o => o[0] == 'R') >= 2 : Left().Length == 0);
+        Settle(slow, 6000);
+        var back = Order(Slow, slow);
+        Say("   after the printer was off for 12 s: " + string.Join(" ", back));
+        Check("the printer was off: both receipts came out, no slip under another one", back.Contains("R" + off1) && back.Contains("R" + off2)
+            && back.Select((x, i) => x[0] != 'Q' || (i > 0 && back[i - 1] == "R" + x[1..])).All(x => x), string.Join(" ", back));
+        slow.Tear();
+        int on = Print(Slow);
+        Settle(slow);
+        Expect("and the next receipt has its slip by itself", Slow, slow, $"R{on} Q{on}");
 
         Ps("Restart-Service Spooler -Force");
         Thread.Sleep(4000);
@@ -291,7 +309,7 @@ static partial class Program
     }
 
     /// <summary>What came out of a printer since the last question: read from its paper, or (drawn) from Windows' print log.</summary>
-    static List<string> Order(string printer, FakePrinter paper) => _raw ? paper.Order() : Documents(printer).Select(Token).OfType<string>().ToList();
+    static List<string> Order(string printer, FakePrinter paper) => _raw ? paper.Order() : Printed307(printer).Select(d => d.Name == "Dayman QR" ? "Q" + (Eyes.Invoice.TryGetValue(d.Id, out var no) ? no : "?") : Token(d.Name)).OfType<string>().ToList();
 
     /// <summary>Windows writes its print log a moment after the paper: asks again until so many lines came, 15 s at most. A line that never comes stays missing.</summary>
     static List<string> Logged(int count, Func<List<string>> more)
@@ -306,7 +324,9 @@ static partial class Program
     static readonly Dictionary<string, int> Seen = new();
 
     /// <summary>The names of the documents Windows printed on a printer since the last question, in their order (its own print log, event 307).</summary>
-    static List<string> Documents(string printer)
+    static List<string> Documents(string printer) => Printed307(printer).Select(d => d.Name).ToList();
+
+    static List<(string Name, int Id)> Printed307(string printer)
     {
         var all = Output("powershell.exe", "-NoProfile -NonInteractive -Command \"Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-PrintService/Operational';Id=307} -Oldest -ErrorAction SilentlyContinue"
             + " | ForEach-Object { $p = ([xml]$_.ToXml()).Event.UserData.DocumentPrinted; $p.Param5 + '|' + $p.Param2 + '|' + $p.Param1 + ' ' + $_.TimeCreated.ToString('ss.fff') + ' ' + $p.Param7 + ' B' }\"")
@@ -314,7 +334,7 @@ static partial class Program
         int from = Seen.TryGetValue(printer, out int n) ? n : 0;
         Seen[printer] = all.Count;
         _log.AddRange(all.Skip(from).Select(p => $"{p[1]} #{p[2]}"));
-        return all.Skip(from).Select(p => p[1]).ToList();
+        return all.Skip(from).Select(p => (p[1], int.Parse(p[2].Split(' ')[0]))).ToList();
     }
 
     /// <summary>The lines of the print log since the last check, with job number, time and size, for a check that failed.</summary>
@@ -354,17 +374,11 @@ static partial class Program
         if (missing.Count > 0) Explain(count);
         Say($"   read from the first papers: {sent.Take(free).Count(Got)} of {free}");
         Settle(t.Paper);
-        // The classic driver writes each page's name on it (PostScript); of the others Windows' print log tells.
-        var order = t.V3 ? t.Paper.Order().Where(o => o[0] == 'T').Select(o => o[2..]).ToList()
-            : Logged(sent.Count + sent.Count(Got), () => Documents(t.Name).Where(d => Token(d) != null).ToList());
-        Say($"   printed: {string.Join(", ", order)} ({t.Paper.Bytes.Length} B on paper)");
-        bool right = order.Count(o => o == "Dayman QR") == sent.Count(Got);
-        foreach (var no in sent)
-        {
-            int at = order.IndexOf("POS " + no);
-            right &= at >= 0 && (at + 1 < order.Count && order[at + 1] == "Dayman QR") == Got(no);
-        }
-        Check($"{what}: each slip came out right behind its receipt", right, string.Join(", ", order));
+        // Windows' print log tells the order, and the QR inside each slip's own document whose it is.
+        var order = Logged(sent.Count + sent.Count(Got), () => Printed307(t.Name).Where(d => Token(d.Name) != null).Select(d => d.Name == "Dayman QR" ? "Q" + (Eyes.Invoice.TryGetValue(d.Id, out var no) ? no : "?") : Token(d.Name)!).ToList());
+        Say($"   printed: {string.Join(" ", order)} ({t.Paper.Bytes.Length} B on paper)");
+        bool right = order.SequenceEqual(sent.SelectMany(no => Got(no) ? new[] { "R" + no, "Q" + no } : new[] { "R" + no }));
+        Check($"{what}: each slip came out right behind its receipt", right, string.Join(" ", order));
         t.Paper.Tear();
     }
 
@@ -481,7 +495,6 @@ static partial class Program
             // Every receipt that should have a slip was registered; the print log tells the order, not whose slip it is.
             var missing = want.Split(' ').Where(x => x[0] == 'Q').Select(x => x[1..]).Where(no => !Until(20, () => _server.Of("/receipt").Any(r => r.GetProperty("invoiceNo").GetString() == no))).ToList();
             Check(what + " (registered)", missing.Count == 0, "missing " + string.Join(" ", missing));
-            want = string.Join(" ", want.Split(' ').Select(x => x[0] == 'Q' ? "Q" : x));
         }
         var order = _raw ? Order(printer, paper) : Logged(want.Split(' ').Length, () => Order(printer, paper));
         string got = string.Join(" ", order);
@@ -489,8 +502,10 @@ static partial class Program
         if (!ok && mayMiss)
         {
             // A printer faster than the program: a slip may be missing, never under another receipt.
-            ok = order.Where(x => x[0] == 'R').SequenceEqual(want.Split(' ').Where(x => x[0] == 'R'))
-                && order.Select((x, i) => x[0] != 'Q' || (i > 0 && order[i - 1][0] == 'R' && (x == "Q" || order[i - 1] == "R" + x[1..]))).All(x => x);
+            // (Drawn documents sent within milliseconds: Windows itself may print a later one first, see Probe.cs.)
+            var receipts = want.Split(' ').Where(x => x[0] == 'R');
+            ok = (_raw ? order.Where(x => x[0] == 'R').SequenceEqual(receipts) : order.Where(x => x[0] == 'R').OrderBy(x => x).SequenceEqual(receipts.OrderBy(x => x)))
+                && order.Select((x, i) => x[0] != 'Q' || (i > 0 && order[i - 1][0] == 'R' && order[i - 1] == "R" + x[1..])).All(x => x);
             if (ok) what += $" ({order.Count(x => x[0] == 'Q')} of {want.Split(' ').Count(x => x[0] == 'Q')} slips)";
         }
         Check(what, ok, $"want {want}\n        got  {got}" + (_raw ? "" : $"\n        print log: {string.Join(", ", _log)}\n        paper: {paper.Jobs()}"));

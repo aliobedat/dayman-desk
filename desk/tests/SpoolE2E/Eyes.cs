@@ -1,0 +1,99 @@
+using System.Collections.Concurrent;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Text;
+using DaymanDesk.App;
+using DaymanDesk.Core;
+
+namespace DaymanDesk.E2E;
+
+/// <summary>
+/// Reads the QR of each drawn slip as a phone would: the slip's own document is taken from the Windows queue, painted, and its QR
+/// decoded (ZXing). So a check knows whose slip came out, not only that one did.
+/// </summary>
+static class Eyes
+{
+    /// <summary>The slip's job number (they start again with the spooler) and the invoice inside its signed QR; "?" when it cannot be scanned.</summary>
+    public static readonly ConcurrentDictionary<int, string> Invoice = new();
+    static readonly ConcurrentDictionary<string, long> Known = new();
+    static readonly GdiGlyphMap Glyphs = new();
+
+    public static void Open() => new Thread(() =>
+    {
+        for (; ; Thread.Sleep(15))
+            try
+            {
+                foreach (var p in SpoolNative.LocalPrinters().Where(p => p.Name.StartsWith("E2E")))
+                {
+                    var h = SpoolNative.Open(p.Name);
+                    try
+                    {
+                        foreach (var j in SpoolNative.Jobs(h).Where(j => j.Ours && !j.Has(SpoolNative.Spooling | SpoolNative.Deleting)))
+                        {
+                            if (Known.TryGetValue(p.Name + j.Id, out long at) && at == j.Submitted) continue;
+                            if (SpoolNative.Read(h, p.Name, j.Id) is not { Length: > 200 } data) continue;
+                            Known[p.Name + j.Id] = j.Submitted;
+                            Invoice[(int)j.Id] = Scan(data);
+                        }
+                    }
+                    finally { SpoolNative.Close(h); }
+                }
+            }
+            catch (System.ComponentModel.Win32Exception) { }
+    }) { IsBackground = true }.Start();
+
+    static string Scan(byte[] job)
+    {
+        try
+        {
+            string? url = null;
+            if (!(job[0] == 'P' && job[1] == 'K') && Encoding.Latin1.GetString(job) is var raw && raw.IndexOf("/r/", StringComparison.Ordinal) is > 0 and var i) url = raw[(i - 40 < 0 ? 0 : i - 40)..Math.Min(raw.Length, i + 200)];
+            else
+            {
+                var c = SpoolReader.Read(job, Glyphs);
+                foreach (var picture in Paint(c))
+                    using (picture)
+                    {
+                        var bits = picture.LockBits(new Rectangle(Point.Empty, picture.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                        var b = new byte[bits.Stride * bits.Height];
+                        System.Runtime.InteropServices.Marshal.Copy(bits.Scan0, b, 0, b.Length);
+                        picture.UnlockBits(bits);
+                        var reader = new ZXing.BarcodeReaderGeneric { Options = { TryHarder = true, PossibleFormats = new[] { ZXing.BarcodeFormat.QR_CODE } } };
+                        url ??= reader.Decode(new ZXing.RGBLuminanceSource(b, picture.Width, picture.Height, ZXing.RGBLuminanceSource.BitmapFormat.BGRA32))?.Text;
+                    }
+                if (url == null) return $"?({c.Kind} {c.Why}, {c.Metafiles.Count} emf, {c.Outlines.Count} shapes)";
+            }
+            var m = System.Text.RegularExpressions.Regex.Match(url, @"/r/([\w-]+)\.");
+            return m.Success ? FakePrinter.InvoiceOf(m.Groups[1].Value) : "?(" + url + ")";
+        }
+        catch (Exception ex) { return "?(" + ex.GetType().Name + " " + ex.Message + ")"; }
+    }
+
+    static IEnumerable<Bitmap> Paint(SpoolContent c)
+    {
+        foreach (var emf in c.Metafiles)
+        {
+            using var ms = new MemoryStream(emf);
+            using var mf = new Metafile(ms);
+            var b = new Bitmap(1400, Math.Max(200, Math.Min(4000, 1400 * mf.Height / Math.Max(1, mf.Width))));
+            using (var g = Graphics.FromImage(b)) { g.Clear(Color.White); g.DrawImage(mf, 0, 0, b.Width, b.Height); }
+            yield return b;
+        }
+        if (c.Metafiles.Count > 0 || c.Outlines.Count == 0) yield break;
+        double left = c.Outlines.Min(o => o.X), top = c.Outlines.Min(o => o.Y), w = c.Outlines.Max(o => o.X + o.Width) - left, h = c.Outlines.Max(o => o.Y + o.Height) - top;
+        float k = (float)(1000 / Math.Max(w, h));
+        var all = new Bitmap((int)(w * k) + 200, (int)(h * k) + 200);
+        using (var g = Graphics.FromImage(all))
+        {
+            g.Clear(Color.White);
+            foreach (var o in c.Outlines)
+            {
+                using var path = new GraphicsPath(FillMode.Alternate);
+                foreach (var contour in o.Contours.Where(p => p.Count >= 3)) path.AddPolygon(contour.Select(p => new PointF(100 + (float)(p.X - left) * k, 100 + (float)(p.Y - top) * k)).ToArray());
+                g.FillPath(Brushes.Black, path);
+            }
+        }
+        yield return all;
+    }
+}
