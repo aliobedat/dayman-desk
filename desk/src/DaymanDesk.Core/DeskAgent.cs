@@ -1538,16 +1538,16 @@ public sealed class DeskAgent
     const string PairAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
     /// <summary>
-    /// WO-91: the pairing code as the server makes it (6 characters of PairAlphabet, case-insensitive). Null when
-    /// valid, else the Arabic reason; Arabic letters mean the keyboard is on Arabic.
+    /// WO-91: the pairing code as the server makes it (6 characters of PairAlphabet, case-insensitive; contract v1.6:
+    /// 10 in an install link). Null when valid, else the Arabic reason; Arabic letters mean the keyboard is on Arabic.
     /// </summary>
     public static string? PairCodeProblem(string? code)
     {
         string c = (code ?? "").Trim().ToUpperInvariant();
         if (c.Any(TextNormalizer.IsArabicLetter))
             return "لوحة المفاتيح على العربية. بدّل لوحة المفاتيح إلى الإنجليزية (Alt+Shift) ثم اكتب رمز الربط.";
-        if (c.Length != 6 || !c.All(ch => PairAlphabet.Contains(ch)))
-            return "رمز الربط 6 خانات من حروف إنجليزية وأرقام (بلا 0 ولا 1 ولا O ولا I ولا L). انسخه كما يظهر في لوحة التحكم.";
+        if (c.Length is not (6 or 10) || !c.All(ch => PairAlphabet.Contains(ch)))
+            return "رمز الربط 6 خانات (أو 10) من حروف إنجليزية وأرقام (بلا 0 ولا 1 ولا O ولا I ولا L). انسخه كما يظهر في لوحة التحكم.";
         return null;
     }
 
@@ -1653,7 +1653,7 @@ public sealed class DeskAgent
         if (problemText?.Length > 400) problemText = problemText[..400];
         var sentAt = _clock();
         var res = await _api.HeartbeatAsync(cfg.DeviceToken!, new HeartbeatRequest(_version, cfg.LastPrintKind, _queue.Count, LastForwardMs,
-            string.IsNullOrEmpty(cfg.LastProblem) ? null : cfg.LastProblem, problemText, AppliedSampleId)).ConfigureAwait(false);
+            string.IsNullOrEmpty(cfg.LastProblem) ? null : cfg.LastProblem, problemText, AppliedSampleId, cfg.SetupStage, cfg.Doctor)).ConfigureAwait(false);
         NoteReach(res.Status);
         if (res.Ok && res.Value != null)
         {

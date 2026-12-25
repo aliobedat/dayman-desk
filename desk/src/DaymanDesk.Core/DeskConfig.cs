@@ -70,6 +70,9 @@ public sealed class DeskConfig
     /// <summary>True while the program should hold the POS printers on their DAYMAN_ ports.</summary>
     public bool Active { get; set; }
 
+    // Desk 3: read the Windows print queue instead of standing on the printer's port. Off: the DAYMAN_ ports as before.
+    public bool Listen { get; set; }
+
     // Server
     public string ServerUrl { get; set; } = DeskApiClient.DefaultBaseUrl;
     /// <summary>The device token in memory. Never written as is when a protector is set (see ConfigStore).</summary>
@@ -174,6 +177,12 @@ public sealed class DeskConfig
     public string? LastProblem { get; set; }
     public string? LastProblemDetail { get; set; }
     public DateTimeOffset? LastProblemAt { get; set; }
+
+    // Desk 3 (contract v1.6): how far the setup went (SetupSteps), what the doctor found wrong last (null: it never ran,
+    // empty: all is well), and when the last paper of a sale was read.
+    public string? SetupStage { get; set; }
+    public List<string>? Doctor { get; set; }
+    public DateTimeOffset? LastPaperAt { get; set; }
 
     // Unknown print formats already reported today (WO-89: one report per format per day).
     public string? UnknownFormatsDay { get; set; }

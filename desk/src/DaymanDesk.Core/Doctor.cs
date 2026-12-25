@@ -1,0 +1,410 @@
+using System.Globalization;
+using System.Text;
+
+namespace DaymanDesk.Core;
+
+public enum FindingState { Ok, Fixed, Problem }
+
+/// <summary>One thing the doctor looked at: what is wrong (or was, or is not) and the one next step for the owner.</summary>
+public sealed class Finding
+{
+    public Finding(string id, FindingState state, string title, string next = "", string detail = "", string? whenFixed = null)
+    { Id = id; State = state; Title = title; Next = next; Detail = detail; WhenFixed = whenFixed; }
+
+    /// <summary>[a-z_], what the server and our support see (docs/desk-api.md lists them).</summary>
+    public string Id { get; }
+    public FindingState State { get; }
+    public string Title { get; }
+    public string Next { get; }
+    /// <summary>Short English for our support, never personal data.</summary>
+    public string Detail { get; }
+    /// <summary>Set when Desk can repair it by itself: the title once it did.</summary>
+    public string? WhenFixed { get; }
+    public bool Problem => State == FindingState.Problem;
+}
+
+/// <summary>One printer as Windows describes it.</summary>
+public sealed class PrinterFact
+{
+    public string Name { get; set; } = "";
+    public string Driver { get; set; } = "";
+    public string Port { get; set; } = "";
+    /// <summary>The PC that shares it, null for a printer of this PC.</summary>
+    public string? OtherPc { get; set; }
+    public bool Default { get; set; }
+    /// <summary>A receipt came through it since Desk listens.</summary>
+    public bool Used { get; set; }
+    /// <summary>«Print directly to the printer»: its jobs never stay in the queue.</summary>
+    public bool Direct { get; set; }
+    public bool Paused { get; set; }
+    public bool Offline { get; set; }
+    public bool PaperOut { get; set; }
+    public bool Error { get; set; }
+    /// <summary>Jobs still to print, and how long the oldest has waited.</summary>
+    public int Waiting { get; set; }
+    public double OldestMinutes { get; set; }
+
+    public bool Raw => Name.StartsWith("Dayman Raw (", StringComparison.Ordinal);
+
+    /// <summary>Never prints on paper here: PDF, fax, OneNote, a remote-control program's printer.</summary>
+    public bool Virtual => (OtherPc == null && new PrinterInfo(Name, Port, Driver).Unsupported != null)
+        || Virtuals.Any(v => Name.IndexOf(v, StringComparison.OrdinalIgnoreCase) >= 0 || Driver.IndexOf(v, StringComparison.OrdinalIgnoreCase) >= 0)
+        || (Port.Length > 2 && Port.StartsWith("TS", StringComparison.Ordinal) && Port.Skip(2).All(char.IsDigit));
+
+    static readonly string[] Virtuals = { "PDF", "AnyDesk", "TeamViewer", "RustDesk", "Remote Desktop", "OneNote", "Fax", "Image Writer", "Document Writer" };
+    /// <summary>A real printer of this PC.</summary>
+    public bool Real => OtherPc == null && !Virtual && !Raw;
+}
+
+/// <summary>What the PC looks like. Unknown (a probe that failed or took too long) is null or empty: it gives no finding.</summary>
+public sealed class PcFacts
+{
+    public Version? Windows { get; set; }
+    public int ServicePack { get; set; }
+    public bool SMode { get; set; }
+    public bool? Admin { get; set; }
+    /// <summary>The .NET Framework Release number (528040 = 4.8).</summary>
+    public int? NetRelease { get; set; }
+    public long? FreeMb { get; set; }
+
+    /// <summary>The program was installed on this PC (its file must be there).</summary>
+    public bool Installed { get; set; }
+    public bool? ExeFound { get; set; }
+    /// <summary>Why Windows refused to write or run our file, when it looks like an antivirus (English).</summary>
+    public string? Blocked { get; set; }
+    public List<string> Antivirus { get; set; } = new();
+    /// <summary>The scheduled tasks that are missing or disabled.</summary>
+    public List<string> BadTasks { get; set; } = new();
+    /// <summary>Programs that undo every change at a restart (Deep Freeze and the like).</summary>
+    public List<string> Freezers { get; set; } = new();
+    /// <summary>Our settings are older than the last start of Windows: whatever freezes the PC, it kept them.</summary>
+    public bool SurvivedRestart { get; set; }
+
+    public bool? ServerOk { get; set; }
+    /// <summary>The server's own answer when it was reached (0: not reached).</summary>
+    public int ServerStatus { get; set; }
+    public bool? NetworkUp { get; set; }
+    /// <summary>Microsoft's connection test: true the open internet, false nothing answered.</summary>
+    public bool? Internet { get; set; }
+    /// <summary>Something else answered that test: the login page of a hotel, mall or guest network.</summary>
+    public bool LoginPage { get; set; }
+    public bool? DnsOk { get; set; }
+    /// <summary>An address on the internet answers without DNS.</summary>
+    public bool? RawInternet { get; set; }
+    public string? Proxy { get; set; }
+    /// <summary>What Windows said about the server's certificate: "", "root", "other" (someone else's certificate), "time" or "failed".</summary>
+    public string Tls { get; set; } = "";
+    /// <summary>Who issued the certificate we were shown (an antivirus or a company, when it is not ours).</summary>
+    public string? TlsIssuer { get; set; }
+    public List<string> MissingRoots { get; set; } = new();
+    public DateTimeOffset PcNow { get; set; } = DateTimeOffset.UtcNow;
+    /// <summary>The server's clock (the Date of its answer), when it was read.</summary>
+    public DateTimeOffset? ServerNow { get; set; }
+    public DateTime? Build { get; set; }
+
+    /// <summary>"running", "stopped", "disabled" or "missing".</summary>
+    public string? Spooler { get; set; }
+    /// <summary>Null: the list could not be read.</summary>
+    public List<PrinterFact>? Printers { get; set; }
+    /// <summary>This PC is meant to listen to the Windows queue only: a DAYMAN port or a raw queue is an old Desk's leftover.</summary>
+    public bool Listening { get; set; }
+    /// <summary>Desk waits for a receipt and none came through Windows.</summary>
+    public bool NoPaper { get; set; }
+    /// <summary>Programs of this PC seen talking to a printer's network port (9100 to 9109).</summary>
+    public List<string> NetworkPrinting { get; set; } = new();
+    /// <summary>Receipt printers registered for OPOS programs.</summary>
+    public List<string> Opos { get; set; } = new();
+    /// <summary>"COM3|pos.exe": a program that holds a serial port open.</summary>
+    public List<string> Serial { get; set; } = new();
+    /// <summary>The shop's receipts are pictures, and why reading pictures does not work.</summary>
+    public bool PrintsPictures { get; set; }
+    public string? OcrFailure { get; set; }
+    /// <summary>The owner said twice that no paper with the QR came out.</summary>
+    public bool SlipFailed { get; set; }
+
+    /// <summary>The probes that did not answer in time.</summary>
+    public List<string> TimedOut { get; set; } = new();
+}
+
+/// <summary>The PC the doctor works on (App/DoctorFacts.cs; a made-up one in the tests).</summary>
+public interface IDoctorPc
+{
+    PcFacts Collect();
+    /// <summary>Repairs one finding. True when Windows accepted it; the next Collect says whether it helped.</summary>
+    bool Fix(string id, PcFacts facts);
+}
+
+/// <summary>
+/// Desk 3: why a till does not work, in the order of what blocks what: at most one finding per area, so the first problem
+/// is the real cause and not its symptoms. It decides on facts only; DoctorFacts reads them and does the repairs.
+/// </summary>
+public static class Doctor
+{
+    public const string WindowsOld = "windows_old", WindowsS = "windows_s_mode", NetMissing = "net_missing", NoAdmin = "no_admin", DiskFull = "disk_full",
+        AntivirusBlock = "antivirus_block", TasksMissing = "tasks_missing", ForgetsAll = "forgets_everything",
+        NoNetwork = "no_network", LoginPage = "login_page", NoInternet = "no_internet", DnsBroken = "dns_broken", ProxyNeeded = "proxy_needed",
+        ClockWrong = "clock_wrong", RootsMissing = "roots_missing", TlsIntercepted = "tls_intercepted", ServerBlocked = "server_blocked", ServerDown = "server_down",
+        SpoolerOff = "spooler_off", SpoolerMissing = "spooler_missing", OldDesk = "old_desk", OldDeskPort = "old_desk_port",
+        PrinterDirect = "printer_direct", PrinterPaused = "printer_paused",
+        NoPrinter = "no_printer", OnlyVirtual = "only_virtual_printers", OtherPc = "printer_other_pc", PrinterOffline = "printer_offline", PaperOut = "paper_out",
+        PrinterError = "printer_error", JobsStuck = "jobs_stuck",
+        PosNetwork = "pos_prints_to_network", PosOpos = "pos_prints_with_opos", PosSerial = "pos_prints_to_serial", NoPaper = "no_paper",
+        OcrBroken = "ocr_broken", SlipFailed = "slip_failed";
+
+    /// <summary>The heartbeat carries at most this many problem ids.</summary>
+    public const int MaxIds = 12;
+    /// <summary>The program corrects a smaller clock error by itself (the server's time); a bigger one breaks HTTPS.</summary>
+    public static readonly TimeSpan ClockLimit = TimeSpan.FromHours(24);
+
+    /// <summary>Looks, repairs what it can, looks again. A repair is tried once.</summary>
+    public static List<Finding> Run(IDoctorPc pc, bool repair = true)
+    {
+        var facts = pc.Collect();
+        var found = Examine(facts);
+        var tried = new List<Finding>();
+        for (int round = 0; repair && round < 3; round++)
+        {
+            var todo = found.Where(x => x.Problem && x.WhenFixed != null && tried.All(t => t.Id != x.Id)).ToList();
+            if (todo.Count == 0) break;
+            tried.AddRange(todo);
+            bool any = false;
+            foreach (var x in todo) any |= pc.Fix(x.Id, facts);
+            if (!any) continue;
+            facts = pc.Collect();
+            found = Examine(facts);
+        }
+        var done = tried.Where(t => found.All(x => x.Id != t.Id)).Select(t => new Finding(t.Id, FindingState.Fixed, t.WhenFixed!, "", t.Detail));
+        return found.Where(x => x.Problem).Concat(done).Concat(found.Where(x => !x.Problem)).ToList();
+    }
+
+    /// <summary>The first real cause, or null when nothing is wrong.</summary>
+    public static Finding? First(IEnumerable<Finding> findings) => findings.FirstOrDefault(x => x.Problem);
+
+    public static List<string> Ids(IEnumerable<Finding> findings) =>
+        findings.Where(x => x.Problem).Select(x => x.Id).Distinct().Take(MaxIds).ToList();
+
+    /// <summary>A till that was busy before and is quiet now: no paper for more than a day while the PC has been on for hours.</summary>
+    public static bool QuietTooLong(DateTimeOffset? lastPaper, DateTimeOffset now, DateTimeOffset startedAt) =>
+        lastPaper is { } last && now - last >= TimeSpan.FromHours(26) && now - startedAt >= TimeSpan.FromHours(4);
+
+    public static List<Finding> Examine(PcFacts f)
+    {
+        var list = new List<Finding>();
+        void Area(string id, string ok, Finding? problem) => list.Add(problem ?? new Finding(id, FindingState.Ok, ok));
+
+        Area("windows", "Windows مناسب", Windows(f));
+        Area("program", "البرنامج مثبّت", Program(f));
+        Area("internet", "الاتصال بدايماً يعمل", Internet(f));
+        var queue = Queue(f);
+        var pos = f.NoPaper ? Pos(f) : null;
+        var printers = queue == null ? Printers(f) : null;
+        if (queue != null) list.Add(queue);
+        // A POS seen printing past Windows is the cause; that Windows has no printer is then only its symptom.
+        if (pos != null) list.Add(pos);
+        if (printers != null && !(pos != null && (printers.Id is NoPrinter or OnlyVirtual or OtherPc))) list.Add(printers);
+        if (queue == null && pos == null && printers == null)
+            Area("printers", "الطابعات جاهزة", f.NoPaper ? Nothing(f) : !f.SlipFailed ? null
+                : P(SlipFailed, "ورقة كود QR لا تخرج من الطابعة", "انسخ التقرير وأرسله لنا: نضبط طباعتها على طابعتك. تطبع الفواتير كالمعتاد.", "both ways of printing the slip refused by the owner"));
+        Area("reading", "قراءة الفواتير جاهزة", f.PrintsPictures && f.OcrFailure != null
+            ? P(OcrBroken, "قراءة الفواتير المصوّرة لا تعمل على هذا الجهاز", "أعد تشغيل الجهاز. إن بقيت المشكلة فأرسل لنا التقرير.", f.OcrFailure) : null);
+        Area("restart", "يعمل مع تشغيل الجهاز", Restart(f));
+        return list;
+    }
+
+    static Finding P(string id, string title, string next, string detail = "", string? whenFixed = null) =>
+        new(id, FindingState.Problem, title, next, detail, whenFixed);
+
+    static Finding? Windows(PcFacts f)
+    {
+        var v = f.Windows;
+        if (v != null && (v < new Version(6, 1) || (v.Major == 6 && v.Minor == 1 && f.ServicePack < 1) || (v.Major == 6 && v.Minor == 2)))
+            return P(WindowsOld, "إصدار Windows على هذا الجهاز قديم", "حدّث Windows إلى إصدار أحدث (Windows 7 SP1 أو 8.1 أو 10 أو 11)، ثم شغّل ملف التثبيت مرة أخرى.",
+                $"windows {v} sp{f.ServicePack}");
+        if (f.SMode)
+            return P(WindowsS, "Windows على هذا الجهاز بوضع S الذي يمنع البرامج", "افتح Settings ← System ← Activation واختر الخروج من وضع S (Switch out of S mode)، ثم شغّل ملف التثبيت.", "s mode");
+        if (f.NetRelease is int r && r < 528040)
+            return P(NetMissing, "ينقص هذا الجهاز ‎.NET Framework 4.8", "شغّل ملف التثبيت DaymanDeskSetup مرة أخرى والجهاز متصل بالإنترنت، فيثبّته وحده.", $"net release {r}");
+        if (f.Admin == false)
+            return P(NoAdmin, "البرنامج يعمل بلا صلاحيات المدير", "أغلق البرنامج، ثم افتحه ووافق على رسالة Windows (نعم). إن طُلبت كلمة مرور فاطلبها ممن جهّز الجهاز.", "not elevated");
+        if (f.FreeMb is long mb && mb < 300)
+            return P(DiskFull, "القرص C ممتلئ", "احذف ملفات لا تحتاجها أو أفرغ سلة المحذوفات، ثم أعد الفحص.", $"free {mb} MB");
+        return null;
+    }
+
+    static Finding? Program(PcFacts f)
+    {
+        if (f.Blocked == null && !(f.Installed && f.ExeFound == false)) return null;
+        string name = Names(f.Antivirus.Where(a => !Defender(a)).DefaultIfEmpty(f.Antivirus.FirstOrDefault()));
+        return P(AntivirusBlock, name.Length > 0 ? $"برنامج الحماية {name} يمنع دايماً ديسك" : "برنامج الحماية يمنع دايماً ديسك",
+            $@"افتح {(name.Length > 0 ? name : "برنامج الحماية")} وأضف المجلد C:\Program Files\DaymanDesk إلى الاستثناءات (Exclusions)، ثم شغّل ملف التثبيت مرة أخرى.",
+            $"{(f.Blocked ?? "installed exe is gone")}; av: {(f.Antivirus.Count > 0 ? string.Join(", ", f.Antivirus) : "unknown")}");
+    }
+
+    static bool Defender(string name) => name.IndexOf("Defender", StringComparison.OrdinalIgnoreCase) >= 0;
+
+    static Finding? Internet(PcFacts f)
+    {
+        var clock = Clock(f);
+        if (f.ServerOk == true) return clock; // connected: nothing else matters, but such a clock spoils every date
+        if (f.ServerOk == null) return clock;
+        if (f.NetworkUp == false)
+            return P(NoNetwork, "الجهاز غير متصل بالشبكة", "صِل كابل الإنترنت أو اختر شبكة Wi-Fi من أيقونة الشبكة بجانب الساعة.", "no network adapter with a gateway");
+        if (clock != null) return clock;
+        if (f.LoginPage)
+            return P(LoginPage, "الشبكة تطلب تسجيل الدخول", "افتح المتصفح على هذا الجهاز وسجّل الدخول في صفحة الشبكة التي تظهر.", "connection test answered by another page");
+        if (f.Internet == false)
+        {
+            if (!string.IsNullOrEmpty(f.Proxy)) return Proxy(f);
+            if (f.RawInternet == true) return Dns("internet answers by address only");
+            return P(NoInternet, "الإنترنت مقطوع عن هذا الجهاز", "أطفئ الراوتر نصف دقيقة ثم شغّله، وتأكد أن الإنترنت يعمل على جهاز آخر.", "connection test: no answer");
+        }
+        if (f.DnsOk == false) return Dns("server name not resolved, internet works");
+        if (f.MissingRoots.Count > 0 && (f.Tls is "root" or "failed"))
+            return P(RootsMissing, "تنقص هذا الجهاز شهادات الاتصال الآمن", "شغّل ملف التثبيت DaymanDeskSetup مرة أخرى، فيضيفها وحده.",
+                "missing: " + string.Join(", ", f.MissingRoots), "أضفنا شهادات الاتصال الآمن الناقصة");
+        if (f.Tls is "other" or "root")
+        {
+            string who = f.TlsIssuer ?? "";
+            return P(TlsIntercepted, who.Length > 0 ? $"«{who}» يعترض الاتصال الآمن بخادم دايماً" : "برنامج أو شبكة تعترض الاتصال الآمن بخادم دايماً",
+                "أضف الموقع daymanjo.com إلى المواقع المستثناة من فحص HTTPS في برنامج الحماية أو عند مسؤول الشبكة.", $"certificate from: {(who.Length > 0 ? who : "unknown")}");
+        }
+        if (f.ServerStatus >= 500)
+            return P(ServerDown, "خادم دايماً متوقف مؤقتاً", "لا تفعل شيئاً: تطبع الفواتير كالمعتاد، ويعود الاتصال وحده.", $"server answered {f.ServerStatus}");
+        if (!string.IsNullOrEmpty(f.Proxy)) return Proxy(f);
+        return P(ServerBlocked, "الإنترنت يعمل، لكن خادم دايماً لا يُفتح من هذه الشبكة", "افتح daymanjo.com من هاتفك بلا Wi-Fi. إن فتح فاطلب من مسؤول الشبكة السماح به، وإن لم يفتح فانتظر قليلاً.",
+            $"server not reached, tls {(f.Tls.Length > 0 ? f.Tls : "-")}");
+    }
+
+    static Finding Dns(string detail) =>
+        P(DnsBroken, "الشبكة لا تجد عناوين المواقع (DNS)", "أطفئ الراوتر نصف دقيقة ثم شغّله. إن بقيت المشكلة فاطلب من مزود الإنترنت إصلاح DNS.", detail);
+
+    static Finding Proxy(PcFacts f) =>
+        P(ProxyNeeded, "هذا الجهاز يدخل الإنترنت عبر خادم وسيط (Proxy)", "اطلب من مسؤول الشبكة السماح لهذا الجهاز بالاتصال المباشر بالموقع daymanjo.com.", "proxy set in windows");
+
+    static Finding? Clock(PcFacts f)
+    {
+        bool wrong = f.ServerNow is { } server ? (f.PcNow - server).Duration() > ClockLimit : DeskAgent.WrongClock(f.PcNow, f.Build) != null;
+        if (!wrong) return null;
+        string day = f.PcNow.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture);
+        return P(ClockWrong, $"تاريخ الجهاز خاطئ ({day})", "اضغط بزر الفأرة الأيمن على الساعة ← Adjust date/time، وصحّح التاريخ والساعة.",
+            f.ServerNow is { } s ? $"pc clock off by {(f.PcNow - s).TotalHours:0} h" : "pc clock before the build day", "صحّحنا تاريخ الجهاز وساعته");
+    }
+
+    /// <summary>What stops the Windows queue itself. Desk repairs all but a missing service.</summary>
+    static Finding? Queue(PcFacts f)
+    {
+        if (f.Spooler is "stopped" or "disabled")
+            return P(SpoolerOff, "خدمة الطباعة في Windows متوقفة", "أعد تشغيل الجهاز، ثم أعد الفحص.", "spooler " + f.Spooler, "شغّلنا خدمة الطباعة في Windows");
+        if (f.Spooler == "missing")
+            return P(SpoolerMissing, "خدمة الطباعة محذوفة من Windows", "يحتاج Windows على هذا الجهاز إلى إصلاح: أرسل لنا التقرير.", "no spooler service");
+        if (f.Printers is not { } all) return null;
+        if (f.Listening)
+        {
+            var old = all.Where(p => p.OtherPc == null && (DeskConfig.IsDaymanPort(p.Port) || p.Raw)).ToList();
+            var stuck = old.Where(p => !p.Raw && !all.Any(r => r.Raw && !DeskConfig.IsDaymanPort(r.Port) && r.Name.StartsWith($"Dayman Raw ({p.Name})", StringComparison.Ordinal))).ToList();
+            if (stuck.Count > 0) // its own port is known to nobody
+                return P(OldDeskPort, $"الطابعة «{stuck[0].Name}» موجّهة إلى نسخة قديمة من دايماً ديسك",
+                    $"افتح خصائص الطابعة «{stuck[0].Name}» ← Ports واختر منفذها الحقيقي (USB أو عنوان الطابعة).", $"{stuck.Count} on a dayman port, original unknown");
+            if (old.Count > 0)
+                return P(OldDesk, "بقايا نسخة قديمة من دايماً ديسك على الطابعات", "أعد تشغيل الجهاز، ثم أعد الفحص.", $"{old.Count} old queues or ports", "أزلنا بقايا النسخة القديمة من دايماً ديسك");
+        }
+        var direct = all.Where(p => p.Real && p.Direct).ToList();
+        if (direct.Count > 0)
+            return P(PrinterDirect, $"الطابعة «{direct[0].Name}» مضبوطة على الطباعة المباشرة", $"افتح خصائص الطابعة «{direct[0].Name}» ← Advanced واختر Spool print documents.",
+                $"{direct.Count} printer(s) print directly", $"غيّرنا «{direct[0].Name}» من الطباعة المباشرة إلى طابور Windows");
+        var paused = all.Where(p => p.Real && p.Paused).ToList();
+        if (paused.Count > 0)
+            return P(PrinterPaused, $"الطابعة «{paused[0].Name}» موقوفة مؤقتاً", $"افتح نافذة الطابعة «{paused[0].Name}» وألغِ Pause Printing.",
+                $"{paused.Count} paused", $"أعدنا تشغيل الطابعة «{paused[0].Name}» بعد أن كانت موقوفة");
+        return null;
+    }
+
+    static Finding? Printers(PcFacts f)
+    {
+        if (f.Printers is not { } all) return null;
+        var real = all.Where(p => p.Real).ToList();
+        var other = all.FirstOrDefault(p => p.OtherPc != null);
+        // A printer of another PC: its jobs wait in the queue there, so Desk belongs there.
+        if (other != null && (real.Count == 0 || (f.NoPaper && other.Default)))
+            return P(OtherPc, $"الطابعة موصولة بجهاز آخر اسمه «{other.OtherPc}»", $"شغّل ملف التثبيت على الجهاز «{other.OtherPc}» بدل هذا الجهاز.", "printer shared by another pc");
+        if (real.Count == 0)
+            return all.Any(p => p.Virtual)
+                ? P(OnlyVirtual, "لا توجد طابعة فواتير على هذا الجهاز", "الموجود يحفظ ملفات فقط (مثل PDF). ثبّت طابعة الفواتير في Windows وجرّب ورقة منها، ثم أعد الفحص.", $"{all.Count} virtual printers only")
+                : P(NoPrinter, "لا توجد أي طابعة في Windows", "ثبّت طابعة الفواتير في Windows وجرّب ورقة منها، ثم أعد الفحص.", "no printers");
+        // Only a printer that matters here: one that printed receipts, else the default one and those with waiting jobs.
+        var ours = real.Any(p => p.Used) ? real.Where(p => p.Used).ToList() : real.Where(p => p.Default || p.Waiting > 0 || real.Count == 1).ToList();
+        if (ours.FirstOrDefault(p => p.PaperOut) is { } empty)
+            return P(PaperOut, $"لا ورق في الطابعة «{empty.Name}»", "ضع لفّة ورق وأغلق الغطاء جيداً.", "paper out");
+        if (ours.FirstOrDefault(p => p.Offline) is { } off)
+            return P(PrinterOffline, $"الطابعة «{off.Name}» غير متصلة", "شغّل الطابعة وتأكد من كابلها، ثم أعد الفحص.", $"offline, {off.Waiting} waiting");
+        if (ours.FirstOrDefault(p => p.Error) is { } bad)
+            return P(PrinterError, $"الطابعة «{bad.Name}» فيها عطل", "أطفئ الطابعة ثم شغّلها، وتأكد أن الورق غير عالق وأن الغطاء مغلق.", $"error state, {bad.Waiting} waiting");
+        if (ours.FirstOrDefault(p => p.Waiting > 0 && p.OldestMinutes >= 2) is { } stuck)
+            return P(JobsStuck, $"أوراق عالقة في طابور الطابعة «{stuck.Name}»", $"أطفئ الطابعة ثم شغّلها. إن لم تطبع فافتح نافذة «{stuck.Name}» واحذف أول ورقة عالقة.",
+                $"{stuck.Waiting} waiting, oldest {stuck.OldestMinutes:0} min");
+        return null;
+    }
+
+    /// <summary>The POS prints past Windows, with proof of how.</summary>
+    static Finding? Pos(PcFacts f)
+    {
+        string choose = Target(f) is { } printer
+            ? $"واختر «{printer}» كطابعة Windows، ثم اطبع فاتورة."
+            : "واختر طابعة Windows. إن لم تكن الطابعة في Windows فثبّتها أولاً.";
+        if (f.NetworkPrinting.Count > 0)
+            return P(PosNetwork, $"البرنامج «{f.NetworkPrinting[0]}» يطبع على عنوان الطابعة في الشبكة، لا عبر Windows",
+                $"افتح إعدادات الطباعة في «{f.NetworkPrinting[0]}» {choose}", "network printing by: " + string.Join(", ", f.NetworkPrinting));
+        // A serial port is only proof when a program holds it and no receipt comes; OPOS programs hold one too.
+        var serial = f.Serial.Select(s => s.Split('|')).FirstOrDefault(s => s.Length == 2);
+        if (f.Opos.Count > 0)
+            return P(PosOpos, serial != null ? $"البرنامج «{serial[1]}» يطبع بطريقة OPOS، لا عبر Windows" : "برنامج الكاشير يطبع بطريقة OPOS، لا عبر Windows",
+                $"افتح إعدادات الطباعة في برنامج الكاشير، وغيّر نوع الطابعة من OPOS إلى Windows {choose}", $"opos printers: {f.Opos.Count}{(serial != null ? ", " + serial[0] + " held" : "")}");
+        if (serial != null)
+            return P(PosSerial, $"البرنامج «{serial[1]}» يطبع على المنفذ {serial[0]} مباشرة، لا عبر Windows",
+                $"افتح إعدادات الطباعة في «{serial[1]}» {choose}", "serial: " + string.Join(", ", f.Serial));
+        return null;
+    }
+
+    static Finding Nothing(PcFacts f) =>
+        P(NoPaper, "لم تصل أي فاتورة إلى Windows", Target(f) is { } printer
+            ? $"افتح إعدادات الطباعة في برنامج الكاشير واختر الطابعة «{printer}»، ثم اطبع فاتورة."
+            : "افتح إعدادات الطباعة في برنامج الكاشير واختر طابعة الفواتير من طابعات Windows، ثم اطبع فاتورة.", "no job seen in any queue");
+
+    /// <summary>The printer the POS should print on: the one that printed receipts, the default one, or the only one.</summary>
+    static string? Target(PcFacts f)
+    {
+        var real = f.Printers?.Where(p => p.Real).ToList() ?? new List<PrinterFact>();
+        return (real.FirstOrDefault(p => p.Used) ?? real.FirstOrDefault(p => p.Default) ?? (real.Count == 1 ? real[0] : null))?.Name;
+    }
+
+    static Finding? Restart(PcFacts f)
+    {
+        if (f.Installed && f.BadTasks.Count > 0)
+            return P(TasksMissing, "لن يعمل دايماً ديسك وحده مع تشغيل الجهاز", "شغّل ملف التثبيت DaymanDeskSetup مرة أخرى.", "tasks: " + string.Join(", ", f.BadTasks),
+                "أعدنا تشغيل دايماً ديسك التلقائي مع الجهاز");
+        if (f.Freezers.Count > 0 && !f.SurvivedRestart)
+            return P(ForgetsAll, $"البرنامج «{f.Freezers[0]}» يمسح كل جديد عند إعادة تشغيل الجهاز",
+                $"أوقف الحماية في «{f.Freezers[0]}»، شغّل ملف التثبيت، ثم أعد الحماية. إن لم تعرف كلمة مروره فاسأل من جهّز الجهاز.", "freezer: " + string.Join(", ", f.Freezers));
+        return null;
+    }
+
+    static string Names(IEnumerable<string?> names) => string.Join(" و", names.Where(n => !string.IsNullOrWhiteSpace(n)).Distinct());
+
+    /// <summary>«نسخ التقرير»: what the owner sends us. No receipt, code, token, phone or address in it.</summary>
+    public static string Report(IEnumerable<Finding> findings, string version, string windows, string? shop, string? stage, DateTimeOffset at)
+    {
+        var sb = new StringBuilder("تقرير دايماً ديسك\n");
+        sb.Append("المحل: ").Append(string.IsNullOrEmpty(shop) ? "غير مربوط" : shop).Append('\n');
+        sb.Append($"v{version} | {windows} | {stage ?? "-"} | {at.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}\n");
+        foreach (var x in findings)
+        {
+            if (x.State == FindingState.Ok) continue;
+            sb.Append(x.Problem ? "✗ " : "✓ ").Append(x.Title).Append("\n   ").Append(x.Id);
+            if (x.Detail.Length > 0) sb.Append(": ").Append(x.Detail);
+            sb.Append('\n');
+        }
+        var ok = findings.Where(x => x.State == FindingState.Ok).Select(x => x.Id).ToList();
+        if (ok.Count > 0) sb.Append("ok: ").Append(string.Join(", ", ok)).Append('\n');
+        return sb.ToString();
+    }
+}
