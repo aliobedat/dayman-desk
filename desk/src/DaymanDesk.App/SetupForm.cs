@@ -17,11 +17,11 @@ sealed class SetupForm : Form
 
     readonly Label _heading = Ui.Text("", Ui.Huge), _sub = Ui.Text("", Ui.Large, Ui.Muted, W - 80);
     readonly StepLine _pair = new(1), _print = new(2), _qr = new(3);
-    readonly Card _ready = new("", W);
+    readonly Card _ready = new("", W), _stopped = new("", W);
     readonly Label _today = Ui.Text("", Ui.Large, Ui.Ink2, W - 60);
     readonly Callout _callout = new(W);
     readonly LatinTextBox _code = new() { Width = 260, MaxLength = 12, RightToLeft = RightToLeft.No, CharacterCasing = CharacterCasing.Upper, Font = new Font("Consolas", 16f), Margin = new Padding(4, 8, 4, 4), TextAlign = HorizontalAlignment.Center };
-    readonly RoundButton _usecode = Ui.Primary("ربط"), _retry = Ui.Primary("إعادة المحاولة"), _yes = Ui.Primary("نعم، خرجت"), _no = Ui.Secondary("لا، لم تخرج"), _again = Ui.Secondary("أعد الفحص"), _ok = Ui.Primary("تمام");
+    readonly RoundButton _usecode = Ui.Primary("ربط"), _retry = Ui.Primary("إعادة المحاولة"), _yes = Ui.Primary("نعم، خرجت"), _no = Ui.Secondary("لا، لم تخرج"), _again = Ui.Secondary("أعد الفحص"), _ok = Ui.Primary("تمام"), _start = Ui.Primary("تشغيل");
     readonly LinkLabel _otherShop = Link("ليس محلك؟"), _wrong = Link("الأرقام غير صحيحة"), _examine = Link("افحص الجهاز"), _copy = Link("انسخ التقرير"), _details = Link("تفاصيل"), _remove = Link("إزالة البرنامج");
     readonly FlowLayoutPanel _codeRow, _question, _slots;
     readonly SaleSlot _first = new("الفاتورة 1"), _second = new("الفاتورة 2");
@@ -77,6 +77,11 @@ sealed class SetupForm : Form
         _ready.Add(big, Ui.Text("تطبع الفواتير كالمعتاد، وتخرج بعد كل فاتورة ورقة عليها كود QR يمسحه الزبون فتصله نقاطه.", Ui.Large, Ui.Ink, W - 60),
             Ui.Text("يبقى دايماً ديسك يعمل بجانب الساعة، ويبدأ وحده مع تشغيل الجهاز.", Ui.Large, Ui.Muted, W - 60), _today, _ok);
 
+        _start.Font = Ui.Heading;
+        _start.MinimumSize = _ok.MinimumSize;
+        _stopped.Body.Controls.Clear();
+        _stopped.Add(Ui.Text("تطبع الفواتير كالمعتاد، بلا ورقة كود QR.", Ui.Large, Ui.Ink, W - 60), _start);
+        stack.Controls.Add(_stopped);
         stack.Controls.Add(_pair);
         stack.Controls.Add(_print);
         stack.Controls.Add(_qr);
@@ -94,6 +99,7 @@ sealed class SetupForm : Form
         _wrong.LinkClicked += (_, _) => WrongNumbers();
         _yes.Click += (_, _) => _auto.SlipCame(true);
         _no.Click += (_, _) => _auto.SlipCame(false);
+        _start.Click += (_, _) => _auto.Begin(null);
         _again.Click += (_, _) => Examine();
         _examine.LinkClicked += (_, _) => Examine();
         _copy.LinkClicked += async (_, _) => await CopyReport();
@@ -143,12 +149,15 @@ sealed class SetupForm : Form
         var c = _rt.Cfg.Current;
         var now = _auto.Now;
         var steps = _auto.Steps;
-        bool ready = now == AutoSetup.Step.Ready, paired = now > AutoSetup.Step.NeedCode;
+        bool paired = now > AutoSetup.Step.NeedCode;
+        // «إيقاف» in the details window: this one says it and starts it again.
+        bool stopped = paired && !c.Listen && !_auto.IsPreview, ready = now == AutoSetup.Step.Ready && !stopped;
         SuspendLayout();
-        _heading.Text = ready ? "كل شيء جاهز" : "إعداد دايماً ديسك";
-        _sub.Text = ready ? c.ShopName ?? "" : "ثلاث خطوات، ثم يعمل وحده.";
-        _pair.Visible = _print.Visible = _qr.Visible = !ready;
+        _heading.Text = stopped ? "دايماً ديسك متوقف" : ready ? "كل شيء جاهز" : "إعداد دايماً ديسك";
+        _sub.Text = ready || stopped ? c.ShopName ?? "" : "ثلاث خطوات، ثم يعمل وحده.";
+        _pair.Visible = _print.Visible = _qr.Visible = !ready && !stopped;
         _ready.Visible = ready;
+        _stopped.Visible = stopped;
 
         // 1. The shop.
         _codeRow.Visible = now == AutoSetup.Step.NeedCode;

@@ -172,7 +172,7 @@ static class Program
     /// <summary>The windows: the setup window on a PC that listens, or that has no Desk yet and was started by the setup file; else as in 2.x.</summary>
     static void Run(Runtime rt, bool tray, bool setup, string? code, bool uninstall)
     {
-        bool listens = rt.Cfg.Current.Listen || (setup && AutoSetup.Fresh(rt.Cfg.Current));
+        bool open = rt.Cfg.Current.SetupCode != null, listens = rt.Cfg.Current.Listen || open || (setup && AutoSetup.Fresh(rt.Cfg.Current));
         using var main = new MainForm(rt, startHidden: tray || listens || uninstall);
         using var auto = listens ? new AutoSetup(rt) : null;
         using var window = auto != null ? new SetupForm(rt, auto, main) : null;
@@ -198,7 +198,7 @@ static class Program
             if (uninstall) main.BeginInvoke(new Action(() => { main.Uninstall(null); Application.Exit(); }));
             else if (window != null)
             {
-                if (!tray) window.Open();
+                if (!tray || open) window.Open(); // a setup that a restart interrupted still needs its owner
                 auto!.Begin(code);
             }
             else if (setup) _ = main.PairFromSetup(code);

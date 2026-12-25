@@ -38,6 +38,7 @@ sealed class AutoSetup : IDisposable
     public bool Examining => _examining != 0;
     /// <summary>The first real cause, shown in the window.</summary>
     public Finding? Blocker => Doctor.First(Findings);
+    internal bool IsPreview { get; }
     /// <summary>Raised on any thread.</summary>
     public event Action? Changed;
 
@@ -45,6 +46,7 @@ sealed class AutoSetup : IDisposable
     public AutoSetup(Runtime rt, bool preview = false)
     {
         _rt = rt;
+        IsPreview = preview;
         if (preview) return;
         _rt.ReceiptProcessed += OnPaper;
         _rt.StateChanged += OnState;
@@ -53,7 +55,7 @@ sealed class AutoSetup : IDisposable
     }
 
     /// <summary>No Desk was ever set up on this PC with its printers: it is set up to listen. A 2.x shop keeps its ways.</summary>
-    public static bool Fresh(DeskConfig c) => c.Listen || (!c.Active && c.Printers.Count == 0 && !c.Network.Enabled);
+    public static bool Fresh(DeskConfig c) => c.Listen || c.SetupCode != null || (!c.Active && c.Printers.Count == 0 && !c.Network.Enabled);
 
     /// <summary>The whole flow, in the background. Already done parts are passed over, so it can be started again any time.</summary>
     public void Begin(string? code) => Task.Run(async () =>
@@ -69,11 +71,16 @@ sealed class AutoSetup : IDisposable
 
     async Task RunAsync(string? code)
     {
+        // A restart before the pairing (a missing network often asks for one) goes on with the same code.
+        if (!_rt.Cfg.Current.Paired)
+        {
+            code ??= _rt.Cfg.Current.SetupCode;
+            _rt.Cfg.Update(c => c.SetupCode = code ?? "");
+        }
         if (!Install()) return;
         if (!_rt.Cfg.Current.Paired)
         {
-            string? text = DeskAgent.PairCodeProblem(code) == null ? null : "";
-            if (text != null) { AskCode(null); return; }
+            if (DeskAgent.PairCodeProblem(code) != null) { AskCode(null); return; }
             if (!await PairAsync(code!).ConfigureAwait(false)) return;
         }
         Listen();
@@ -113,6 +120,7 @@ sealed class AutoSetup : IDisposable
     {
         _pairing.Cancel();
         if (_rt.Cfg.Current.Paired) return;
+        _rt.Cfg.Update(c => c.SetupCode = code);
         if (await PairAsync(code).ConfigureAwait(false)) Listen();
     });
 
@@ -127,13 +135,14 @@ sealed class AutoSetup : IDisposable
             var r = await _rt.Agent.PairAsync(code, Environment.MachineName).ConfigureAwait(false);
             if (r.Ok)
             {
-                _rt.Cfg.Update(c => { c.SetupStage = SetupSteps.Paired; c.Doctor = null; });
+                _rt.Cfg.Update(c => { c.SetupStage = SetupSteps.Paired; c.SetupCode = null; c.Doctor = null; });
                 Steps.Restart();
                 return true;
             }
             if (cancel.IsCancellationRequested) return false;
             if (!r.Transient)
             {
+                _rt.Cfg.Update(c => c.SetupCode = "");
                 AskCode(r.Error switch
                 {
                     "CODE_EXPIRED" => "انتهت صلاحية رمز هذا الملف. نزّل ملف التثبيت من جديد من لوحة التحكم، أو اكتب هنا رمزاً جديداً.",
@@ -283,7 +292,11 @@ sealed class AutoSetup : IDisposable
             _rt.Log.Info("doctor: " + (ids.Count == 0 ? "all well" : string.Join(", ", found.Where(x => x.Problem).Select(x => x.Id + " (" + x.Detail + ")"))));
             var before = _rt.Cfg.Current.Doctor;
             _rt.Cfg.Update(c => c.Doctor = ids);
-            if (before == null || !before.SequenceEqual(ids)) Tell();
+            if (before == null || !before.SequenceEqual(ids))
+            {
+                Tell();
+                if (ids.Count > 0) _ = _rt.Agent.ReportAsync("warn", "other", "doctor: " + string.Join("; ", found.Where(x => x.Problem).Select(x => $"{x.Id} ({x.Detail})")), force: true);
+            }
         }
         catch (Exception ex) { _rt.Log.Error("doctor: " + ex); }
         finally
