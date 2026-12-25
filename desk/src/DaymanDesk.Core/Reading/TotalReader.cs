@@ -77,7 +77,8 @@ internal static class TotalReader
         var best = order[0];
         found.Best = best;
         found.Value = best.Value;
-        var shown = best.At.OrderByDescending(Word).ThenBy(a => a.Row).First();
+        // Without a word the last row of the value: the first one may be an item.
+        var shown = best.Word > 0 ? best.At.OrderByDescending(Word).ThenBy(a => a.Row).First() : best.At.OrderByDescending(a => a.Row).First();
         found.Row = shown.Token.PageRow;
         found.SheetRow = shown.Row;
         found.Why = string.Join("; ", best.Proofs.Values.OrderByDescending(p => p.Strength).Select(p => p.Why).Concat(best.Word >= 1.5 ? new[] { "word" } : Array.Empty<string>()));
@@ -98,15 +99,18 @@ internal static class TotalReader
             var fits = math.Agreed().Where(v => OneDigit(v, best.Value)).Distinct().ToList();
             if (fits.Count == 1) { found.Value = fits[0]; found.Certain = true; found.Why = "one digit repaired: items and payment agree"; return found; }
         }
-        // The owner showed this place: it stands unless the arithmetic clearly gives another total.
-        if (place is { } t && t.place.Taught && !best.Learned && !(best.Solid >= 2 || found.Certain) || place is { } u && u.place.Taught && best.Learned && !found.Certain)
+        // A place believed by itself (shown by the owner, or right on paper after paper): it stands unless the arithmetic
+        // of this paper says otherwise. OCR: a place tells nothing about a misread digit.
+        if (place is { } known && !found.Certain && s.Exact && Places.Trust(known.place) is var trust && trust > 0 && all.TryGetValue(known.amount.Units, out var there))
         {
-            var a = place.Value.amount;
-            found.Value = a.Units;
-            found.Row = a.Token.PageRow;
-            found.SheetRow = a.Row;
-            found.Certain = !s.Habit.Unsure;
-            found.Why = "the place the shop showed";
+            bool doubt = s.Habit.Unsure || there.Step || math.PaidOther(there.Value) || Nothing(s, there)
+                || order.Any(c => c != there && !c.Step && (c.Solid >= 2 || c.Solid >= 1 && c.Word >= 2.4)) || trust < 3 && math.Loose(there.Value) && there.Solid == 0;
+            found.Value = there.Value;
+            found.Best = there;
+            found.Row = known.amount.Token.PageRow;
+            found.SheetRow = known.amount.Row;
+            found.Certain = !doubt;
+            found.Why = trust == 3 ? "the place the shop showed" : trust == 2 ? "the place of the proven totals" : "the same place on paper after paper";
         }
         return found;
     }
@@ -127,6 +131,10 @@ internal static class TotalReader
         return a.Borrowed && w > 0 ? w * 0.5 : w;
     }
 
+    /// <summary>A discount as large as this total, and a total of zero under it.</summary>
+    static bool Nothing(Sheet s, Candidate c) =>
+        s.Amounts.Any(a => a.Units == 0 && a.Role is Role.Grand or Role.Total && !a.Borrowed && a.Row > c.At.Min(x => x.Row)) && s.Amounts.Any(a => a.Role == Role.Discount && a.Units == c.Value);
+
     static bool Certain(Candidate best, List<Candidate> order, Arithmetic math, Sheet s)
     {
         if (s.Habit.Unsure || best.Step) return false;
@@ -143,7 +151,7 @@ internal static class TotalReader
         // Without a word, a payment under its own word must agree.
         if (!word && best.Word < 1.4 && !paid && s.Amounts.Any(a => a.Money && a.Units > 0 && a.Role is Role.Paid or Role.Cash or Role.Card)) return false;
         // «OFFER 100% -4.000, BALANCE DUE 0.000»: nothing is payable.
-        if (s.Amounts.Any(a => a.Units == 0 && a.Role is Role.Grand or Role.Total && !a.Borrowed && a.Row > best.At.Min(x => x.Row)) && s.Amounts.Any(a => a.Role == Role.Discount && a.Units == best.Value)) return false;
+        if (Nothing(s, best)) return false;
         int row = best.At.Where(a => Word(a) >= 2.4).Select(a => a.Row).DefaultIfEmpty(best.At.Min(a => a.Row)).Min();
         foreach (var c in order)
         {

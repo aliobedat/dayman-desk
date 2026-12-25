@@ -5,13 +5,19 @@ internal static class Places
 {
     const int Most = 12;
 
+    /// <summary>
+    /// How far a place is believed without any arithmetic: the owner showed it (3), it held the proven total on two papers and
+    /// was not wrong since (2), or it was the best guess on six papers in a row (1).
+    /// </summary>
+    public static int Trust(LearnedPlace p) => p.Taught ? 3 : p.Wins >= 2 && p.Losses * 5 <= p.Wins ? 2 : p.Guesses >= 6 && p.Losses == 0 ? 1 : 0;
+
     /// <summary>The amount at the place this shop's papers were seen to hold the total, null when none of the places is on this paper.</summary>
     public static (Amount amount, LearnedPlace place)? Find(Sheet s, ReaderMemory memory)
     {
         (Amount amount, LearnedPlace place)? best = null;
         foreach (var p in memory.Totals)
         {
-            if (At(s, p) is not { } a) continue;
+            if (At(s, p) is not { } a || !SameLayout(s, p)) continue;
             // A «TOTAL» that loses whenever a «NET» is printed too: the one that never lost stands.
             if (best is { } b && Order(b.place, p) <= 0) continue;
             best = (a, p);
@@ -21,9 +27,58 @@ internal static class Places
 
     static int Order(LearnedPlace a, LearnedPlace b)
     {
-        if (a.Taught != b.Taught) return a.Taught ? -1 : 1;
+        if (Trust(a) != Trust(b)) return Trust(b).CompareTo(Trust(a));
         double x = (double)a.Losses / (a.Wins + a.Losses + 1), y = (double)b.Losses / (b.Wins + b.Losses + 1);
         return Math.Abs(x - y) > 0.05 ? x.CompareTo(y) : b.Wins.CompareTo(a.Wins);
+    }
+
+    /// <summary>Half of the static rows of the paper it was learned on are here too.</summary>
+    static bool SameLayout(Sheet s, LearnedPlace p)
+    {
+        if (p.Layout.Length == 0) return true;
+        var here = new HashSet<string>(Marks(s));
+        var there = p.Layout.Split(' ');
+        return there.Count(here.Contains) * 2 >= there.Length || !s.Exact;
+    }
+
+    /// <summary>The rows whose text is the same on every paper (letters without a price), each as four letters and digits.</summary>
+    static IEnumerable<string> Marks(Sheet s)
+    {
+        foreach (var row in s.Rows)
+        {
+            if (row.Static.Length < 3 || row.Index >= s.FirstItem && row.Index <= s.ItemsEnd && s.FirstItem >= 0) continue;
+            uint h = 2166136261;
+            foreach (char c in row.Static) { h ^= c; h *= 16777619; }
+            yield return (h % 1679616).ToString("x", System.Globalization.CultureInfo.InvariantCulture);
+        }
+    }
+
+    static string LayoutOf(Sheet s) => string.Join(" ", Marks(s).Distinct().Take(16));
+
+    /// <summary>A paper that proves nothing: the place of the best guess, which counts when it goes on being it.</summary>
+    public static void Guess(Sheet s, ReaderMemory memory, long value, int row)
+    {
+        LearnedPlace? mine = null;
+        foreach (var p in memory.Totals)
+        {
+            if (At(s, p) is not { } a) continue;
+            if (a.Units != value) { p.Guesses = 0; continue; }
+            if (mine == null || a.Row == row) mine = p;
+        }
+        if (mine == null) memory.Totals.Add(mine = New(s, row));
+        decimal amount = value / 1000m;
+        if (mine.Last != amount) mine.Guesses = Math.Min(mine.Guesses + 1, 50);
+        mine.Last = amount;
+        mine.Idle = 0;
+        mine.Layout = LayoutOf(s);
+        Trim(memory);
+    }
+
+    static LearnedPlace New(Sheet s, int row) => new() { Key = s.Rows[row].Static, Above = AboveOf(s, row), FromEnd = s.Rows.Count - 1 - row };
+
+    static void Trim(ReaderMemory memory)
+    {
+        while (memory.Totals.Count > Most) memory.Totals.Remove(memory.Totals.OrderBy(p => p.Taught ? 1 : 0).ThenByDescending(p => p.Idle).First());
     }
 
     public static Amount? At(Sheet s, LearnedPlace p)
@@ -81,12 +136,16 @@ internal static class Places
         {
             if (At(s, p) is not { } a) { p.Idle++; continue; }
             p.Idle = 0;
-            if (a.Units == value) { p.Wins = Math.Min(p.Wins + 1, 50); p.FromEnd = s.Rows.Count - 1 - a.Row; if (a.Row == row) known = true; }
+            if (a.Units == value) { p.Wins = Math.Min(p.Wins + 1, 50); p.FromEnd = s.Rows.Count - 1 - a.Row; p.Layout = LayoutOf(s); if (a.Row == row) known = true; }
             else { p.Losses++; if (p.Losses >= 3 && p.Losses > p.Wins || taught) memory.Totals.Remove(p); }
         }
         if (!known)
-            memory.Totals.Add(new LearnedPlace { Key = s.Rows[row].Static, Above = AboveOf(s, row), FromEnd = s.Rows.Count - 1 - row, Wins = 1, Taught = taught });
+        {
+            var p = New(s, row);
+            (p.Wins, p.Taught, p.Layout) = (1, taught, LayoutOf(s));
+            memory.Totals.Add(p);
+        }
         else if (taught) foreach (var p in memory.Totals.Where(p => At(s, p)?.Row == row)) p.Taught = true;
-        while (memory.Totals.Count > Most) memory.Totals.Remove(memory.Totals.OrderBy(p => p.Taught ? 1 : 0).ThenByDescending(p => p.Idle).First());
+        Trim(memory);
     }
 }

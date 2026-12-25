@@ -38,6 +38,13 @@ public sealed class LearnedPlace
     /// <summary>Papers where this place held the proven total, and where another one did.</summary>
     public int Wins { get; set; }
     public int Losses { get; set; }
+    /// <summary>
+    /// Papers in a row where nothing proved a total and this place was the best guess, each time with another amount.
+    /// </summary>
+    public int Guesses { get; set; }
+    public decimal Last { get; set; }
+    /// <summary>The static rows of the paper it was last right on, as short marks: it speaks only for papers of that layout.</summary>
+    public string Layout { get; set; } = "";
     /// <summary>Papers in a row without this place.</summary>
     public int Idle { get; set; }
     /// <summary>The shop owner pointed at it.</summary>
@@ -170,9 +177,10 @@ public static class SmartReader
         if (s.Habit.Shown && !s.Habit.Unsure && s.Exact) memory.Decimals = s.Habit.Decimals;
         // What the paper's own arithmetic proves, without the learned places.
         var bare = TotalReader.Read(s, null, r.Codes.Total);
-        if (bare.Certain && bare.Row >= 0 && r.Kind == PaperKind.Sale) Places.Learn(s, memory, bare.Value, bare.SheetRow);
         bool again = memory.Seen.Any(p => p.Paper == r.Content);
-        if (again || r.Kind != PaperKind.Sale) return;
+        if (again || r.Kind != PaperKind.Sale || r.Day.Old) return;
+        if (bare.SheetRow >= 0 && bare.Certain) Places.Learn(s, memory, bare.Value, bare.SheetRow);
+        else if (bare.SheetRow >= 0 && !s.Habit.Unsure) Places.Guess(s, memory, bare.Value, bare.SheetRow);
 
         LearnDay(r.Day, memory, now);
         LearnNumbers(s, r, memory);
