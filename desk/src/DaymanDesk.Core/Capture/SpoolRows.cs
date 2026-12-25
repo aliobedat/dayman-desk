@@ -1,0 +1,237 @@
+using System.Globalization;
+using System.Text;
+
+namespace DaymanDesk.Core;
+
+/// <summary>One character with its place, for a reader that finds the letters by itself (letters drawn as outlines).</summary>
+public sealed class PlacedChar
+{
+    /// <summary>The character as it is drawn (a presentation form or the plain letter), or U+FFFD when it is not known.</summary>
+    public string Text { get; init; } = "";
+    /// <summary>The left end and the height of the line the letters stand on, y down.</summary>
+    public double X { get; init; }
+    public double Foot { get; init; }
+    /// <summary>The step to the next letter as the font says it (the ink alone makes gaps too wide), or NaN: learned from its neighbours.</summary>
+    public double Width { get; init; } = double.NaN;
+    /// <summary>The size of the font (not of the letter).</summary>
+    public double Em { get; init; }
+    public bool Bold { get; init; }
+
+    /// <summary>The paper as rows of text in reading order: the same work for every kind of job.</summary>
+    public static ReceiptPage ToPage(IEnumerable<PlacedChar> chars, string source, bool exact, double width = 0)
+    {
+        var paper = new SpoolPaper { Width = width };
+        foreach (var c in chars)
+            if (c.Text.Length > 0) paper.Add(new Letter { Text = c.Text, X = c.X, Foot = c.Foot, Width = c.Width, Em = c.Em, Bold = c.Bold, Run = paper.NewRun() });
+        paper.Settle();
+        return paper.Page(source, exact);
+    }
+}
+
+/// <summary>
+/// How wide each letter stands. Most jobs say it (the step to the next letter); one that places letters one by one does not, and one
+/// that jumps to the next column inside one string says too much. A gap taken for a letter would glue two numbers into one.
+/// </summary>
+internal static class LetterWidths
+{
+    public static void Settle(List<Letter> letters)
+    {
+        foreach (var font in letters.GroupBy(l => (l.Font, Math.Round(l.Em, 1))))
+        {
+            var all = font.OrderBy(l => l.Order).ToList();
+            var said = new Dictionary<string, double>();
+            var near = new Dictionary<string, double>();
+            static void Least(Dictionary<string, double> d, Letter l, double w)
+            {
+                if (l.Digit) Put(d, "0", w);
+                Put(d, l.Text, w);
+            }
+            static void Put(Dictionary<string, double> d, string k, double w) { if (!d.TryGetValue(k, out var o) || w < o) d[k] = w; }
+            int digits = 0;
+            foreach (var l in all) if (l.Width > 0.02 * l.Em) { Least(said, l, l.Width); if (l.Digit) digits++; }
+            // Two letters set one after the other, both held at the left (or both at the right): the space between is one letter wide.
+            for (int i = 1; i < all.Count; i++)
+            {
+                var (a, b) = (all[i - 1], all[i]);
+                if (a.AtRight != b.AtRight || Math.Abs(a.Foot - b.Foot) > 0.1 * a.Em) continue;
+                double step = Math.Abs(a.X - b.X);
+                if (step < 0.02 * a.Em) continue;
+                var one = (a.X < b.X) == a.AtRight ? b : a;
+                if (double.IsNaN(one.Width)) Least(near, one, step);
+            }
+            // In a fixed font every letter is as wide as a digit.
+            double dot = said.Where(k => k.Key is "." or "," or ":").Select(k => k.Value).DefaultIfEmpty(0).Min(), digit = said.TryGetValue("0", out var d0) ? d0 : 0;
+            bool even = digit > 0 && dot > 0.9 * digit || font.Key.Font.IndexOf("courier", StringComparison.OrdinalIgnoreCase) >= 0
+                || font.Key.Font.IndexOf("mono", StringComparison.OrdinalIgnoreCase) >= 0 || font.Key.Font.IndexOf("consol", StringComparison.OrdinalIgnoreCase) >= 0;
+            foreach (var l in all)
+            {
+                double typical = (even && l.Text[0] < 0x600 ? Math.Max(Typical(l.Text), 0.6) : Typical(l.Text)) * l.Em;
+                string key = l.Digit ? "0" : l.Text;
+                if (double.IsNaN(l.Width))
+                {
+                    l.Guess = !said.TryGetValue(key, out var w);
+                    if (l.Guess) w = near.TryGetValue(key, out var s) ? Math.Min(s, 1.35 * typical) : typical;
+                    l.Width = w;
+                }
+                else if (l.Digit && digits >= 3 ? l.Width > 1.25 * digit : l.Width > Math.Max(1.35 * typical, 0.68 * l.Em) && (l.Text[0] < 0x590 || l.Width > 1.7 * l.Em))
+                    l.Width = l.Digit && digits >= 3 ? digit : typical;
+                if (l.AtRight) { l.X -= l.Width; l.AtRight = false; }
+            }
+        }
+    }
+
+    /// <summary>A usual width in em, for the few letters whose job and font say nothing.</summary>
+    static double Typical(string s)
+    {
+        char c = s[0];
+        if (c is >= '\uFE70' and <= '\uFEFC' || c is >= '\u0621' and <= '\u06D3')
+        {
+            char b = SpoolRows.Fold(s) is { Length: > 0 } f ? f[f.Length - 1] : c;
+            bool joined = c >= '\uFE70' && Joins(c);
+            return b switch
+            {
+                'ا' or 'أ' or 'إ' or 'آ' => 0.28, 'ل' or 'ن' or 'ي' or 'ئ' or 'ب' or 'ت' or 'ث' or 'پ' => joined ? 0.32 : 0.75,
+                'س' or 'ش' or 'ص' or 'ض' => joined ? 0.85 : 1.2, 'ف' or 'ق' => joined ? 0.5 : 0.8, 'ج' or 'ح' or 'خ' => 0.62, 'ر' or 'ز' or 'و' or 'د' or 'ذ' => 0.48, _ => 0.58,
+            };
+        }
+        if (c < 0x250)
+        {
+            if ("il.,:;!|'jI/\\ftr()[]- ".IndexOf(c) >= 0) return 0.3;
+            if ("mwMW@%".IndexOf(c) >= 0) return 0.87;
+            return char.IsUpper(c) ? 0.68 : 0.556;
+        }
+        return c >= 0x2E80 && c < 0xFB00 || c >= 0xFF01 && c <= 0xFF60 ? 1 : 0.556;
+    }
+
+    // Presentation forms come as isolated, final, initial, medial; letters that never join forward have only the first two.
+    static bool Joins(char c)
+    {
+        string f = SpoolRows.Fold(c.ToString());
+        if (f.Length != 1) return false;
+        int first = c;
+        while (first > 0xFE80 && SpoolRows.Fold(((char)(first - 1)).ToString()) == f) first--;
+        return c - first >= 2;
+    }
+}
+
+/// <summary>From letters with places to what the eye reads: rows, pieces and words by the gaps, each piece in reading order.</summary>
+internal static class SpoolRows
+{
+    public static List<TextRun> Runs(List<Letter> letters)
+    {
+        var spaces = Spaces(letters);
+        // Two rules draw no letter but touch some: the marks above and below Arabic letters, and the underline character.
+        var seen = letters.Where(l => l.Text.Trim().Length > 0 && !IsMark(l.Text)).OrderBy(l => l.Middle).ThenBy(l => l.X).ToList();
+        var rows = new List<List<Letter>>();
+        double sum = 0, tall = 0;
+        foreach (var l in seen)
+        {
+            var row = rows.Count > 0 ? rows[rows.Count - 1] : null;
+            // The rule ReceiptPage groups by, so both see the same rows.
+            if (row != null && Math.Abs(l.Middle - sum / row.Count) <= 0.5 * Math.Min(l.Height, tall)) { row.Add(l); sum += l.Middle; tall = Math.Max(tall, l.Height); }
+            else { rows.Add(new List<Letter> { l }); sum = l.Middle; tall = l.Height; }
+        }
+        var runs = new List<TextRun>();
+        foreach (var row in rows) Row(row, spaces, runs);
+        return runs;
+    }
+
+    // The width of a space per font: the space's own, else the point's or the comma's, which are as wide in nearly every font.
+    static Dictionary<(string, double), double> Spaces(List<Letter> letters)
+    {
+        var d = new Dictionary<(string, double), double>();
+        foreach (var g in letters.Where(l => !l.Guess && l.Text is " " or "\u00A0" or "." or "," or ":").GroupBy(Key))
+        {
+            var space = g.Where(l => l.Text is " " or "\u00A0").Select(l => l.Width).ToList();
+            double w = (space.Count > 0 ? space : g.Select(l => l.Width).ToList()).Min();
+            d[g.Key] = Math.Min(0.62 * g.Key.Item2, Math.Max(0.2 * g.Key.Item2, w));
+        }
+        return d;
+    }
+
+    static (string, double) Key(Letter l) => (l.Font, Math.Round(l.Em, 1));
+
+    static void Row(List<Letter> row, Dictionary<(string, double), double> spaces, List<TextRun> runs)
+    {
+        // Stable: letters at one place keep the order they were drawn in (a Thai vowel over its letter).
+        row = Clean(row.OrderBy(l => l.X).ThenBy(l => l.Order).ToList());
+        int arabic = row.Sum(l => l.Text.Count(IsRtl)), latin = row.Sum(l => l.Text.Count(c => char.IsLetter(c) && !IsRtl(c)));
+        double SpaceOf(Letter l) => spaces.TryGetValue(Key(l), out var s) ? s : 0.28 * l.Em;
+        var piece = new List<Unit>();
+        int from = 0;
+        for (int i = 0; i <= row.Count; i++)
+        {
+            bool end = i == row.Count, word = false;
+            if (i > 0 && !end)
+            {
+                var (a, b) = (row[i - 1], row[i]);
+                double gap = b.X - Right(row, i), sa = SpaceOf(a), sb = SpaceOf(b);
+                word = gap > (a.Guess || b.Guess ? 0.7 : 0.5) * Math.Min(sa, sb);
+                end = gap > 1.6 * Math.Max(sa, sb);
+            }
+            if (i > 0 && end)
+            {
+                var part = row.GetRange(from, i - from);
+                string text = VisualText.Read(piece, arabic > latin);
+                double x = part[0].X, right = part.Max(l => l.Right), top = part.Min(l => l.Top), foot = part.Max(l => l.Foot);
+                var weight = part.Where(l => l.Digit).ToList() is { Count: > 0 } n ? n : part;
+                if (text.Length > 0) runs.Add(new TextRun(text, x, top, right - x, foot - top, weight.Count(l => l.Bold) * 2 > weight.Count));
+                piece = new List<Unit>();
+                from = i;
+            }
+            if (i == row.Count) break;
+            if (word && !end) piece.Add(Unit.Space);
+            piece.Add(new Unit(Fold(row[i].Text)));
+        }
+    }
+
+    // The right end of what stands before letter i: a wide letter may reach over the narrow one after it.
+    static double Right(List<Letter> row, int i)
+    {
+        double r = row[i - 1].Right;
+        for (int k = i - 2; k >= 0 && k >= i - 4; k--) r = Math.Max(r, row[k].Right);
+        return r;
+    }
+
+    // Two different texts on one place: nobody can read them, so neither do we. An underline or a dash through a letter is only a line.
+    static List<Letter> Clean(List<Letter> row)
+    {
+        var gone = new HashSet<Letter>();
+        for (int i = 1; i < row.Count; i++)
+            for (int k = i - 1; k >= 0 && k >= i - 6; k--)
+            {
+                var (a, b) = (row[k], row[i]);
+                double both = Math.Min(a.Right, b.Right) - Math.Max(a.X, b.X), least = Math.Min(a.Width, b.Width);
+                if (a.Run == b.Run || least < 0.15 * Math.Min(a.Em, b.Em) || both <= 0.5 * least) continue;
+                if (IsLine(a) != IsLine(b)) { gone.Add(IsLine(a) ? a : b); continue; }
+                if (a.Guess || b.Guess) continue;
+                a.Text = b.Text = Letter.Hole;
+            }
+        return gone.Count == 0 ? row : row.Where(l => !gone.Contains(l)).ToList();
+    }
+
+    static bool IsLine(Letter l) => l.Text is "_" or "-" or "\u2013" or "\u2014" or "\u00AF" or "=";
+
+    /// <summary>What takes no place of its own and says nothing here: Arabic vowel marks, direction marks, zero-width characters.</summary>
+    static bool IsMark(string s)
+    {
+        foreach (char c in s)
+            if (!(c is >= '\u064B' and <= '\u065F' or '\u0670' or >= '\uFE70' and <= '\uFE7F' or >= '\u0591' and <= '\u05BD' or >= '\u200B' and <= '\u200D' or '\u2060' or '\uFEFF' or '\u00AD' or '\u0640'
+                || TextNormalizer.IsBidiMark(c) || char.IsControl(c))) return false;
+        return true;
+    }
+
+    public static bool IsRtl(char c) => c is >= '\u0590' and <= '\u08FF' or >= '\uFB1D' and <= '\uFDFF' or >= '\uFE70' and <= '\uFEFE' && !char.IsDigit(c) && char.IsLetter(c);
+
+    /// <summary>Presentation forms and full-width forms to plain letters; everything else as it is.</summary>
+    public static string Fold(string s)
+    {
+        bool plain = true;
+        foreach (char c in s) if (c is >= '\uFB00' and <= '\uFDFF' or >= '\uFE70' and <= '\uFEFC' or >= '\uFF00' and <= '\uFFEF') plain = false;
+        if (plain) return s;
+        var sb = new StringBuilder();
+        foreach (char c in s.Normalize(NormalizationForm.FormKC))
+            if (c != ' ' && !IsMark(c.ToString())) sb.Append(c);
+        return sb.ToString();
+    }
+}
