@@ -1,0 +1,516 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+
+namespace DaymanDesk.Core;
+
+/// <summary>
+/// Desk 3: papers read from the Windows print queue. They already went to the printer; here each is read by SmartReader
+/// and, when it is certainly a sale, gets its QR slip and is registered like a receipt that came through a port.
+/// </summary>
+public sealed partial class DeskAgent
+{
+    /// <summary>This many sale-like papers in a row that stay unsure: the owner is asked which rows hold the two fields.</summary>
+    public const int AskAfter = 3;
+
+    /// <summary>The reader (tests and CI put a simple one here).</summary>
+    public Func<ReceiptPage, ReaderMemory, DateTime, ReadResult> ReadPage { get; set; } = SmartReader.Read;
+    /// <summary>Draws a page of a job (a standard EMF file) for the OCR; null when it cannot. Set by the App.</summary>
+    public Func<byte[], MonoBitmap?>? RenderMetafile { get; set; }
+
+    /// <summary>One paper, as text with places. Page is null when it could not be read (Status and Why say why).</summary>
+    sealed class PaperRead
+    {
+        public ReceiptPage? Page;
+        /// <summary>The second OCR reading of a picture: both must give the same sale.</summary>
+        public ReceiptPage? Second;
+        public ReceiptKind Kind = ReceiptKind.Unknown;
+        /// <summary>A printer command (drawer kick, status query): no paper came out.</summary>
+        public bool Nothing;
+        public string Why = "";
+        public string Status = "صيغة غير معروفة: بلا QR";
+        /// <summary>The job came as ESC/POS bytes.</summary>
+        public byte[]? Raw;
+        public string? UnknownFormat;
+        public bool NoEngine;
+        public int? CodePage, CodeTable;
+        public long? OcrMs;
+        public string Wire => KindWire(Kind);
+    }
+
+    sealed class Paper
+    {
+        public Func<SpoolContent> Content = null!;
+        public Func<Slip, bool> Place = null!;
+        public Action? PrintedNothing;
+        public DateTimeOffset At;
+        public readonly Stopwatch Since = Stopwatch.StartNew();
+        public PaperRead? Read;
+        public readonly TaskCompletionSource<ReceiptRecord> Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    /// <summary>One printer's papers, handled one after another in print order.</summary>
+    sealed class PaperLane
+    {
+        public readonly Queue<Paper> Waiting = new();
+        public bool Running;
+        public TaskCompletionSource<bool> Arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Unsure;
+    }
+
+    readonly Dictionary<string, PaperLane> _lanes = new();
+    /// <summary>SmartReader and the memories it changes, one at a time.</summary>
+    readonly object _reader = new();
+
+    /// <summary>A paper taken from the Windows queue of <paramref name="printer"/>. Call in print order; returns at once.</summary>
+    /// <param name="content">What the job holds (read here, in turn, never on the caller's thread).</param>
+    /// <param name="place">Prints a slip right behind this paper; false when it is too late.</param>
+    /// <param name="printedNothing">Called when the job is a printer command: it does not count as a newer paper.</param>
+    public Task<ReceiptRecord> ProcessPaperAsync(string printer, Func<SpoolContent> content, Func<Slip, bool> place, Action? printedNothing = null)
+    {
+        var p = new Paper { Content = content, Place = place, PrintedNothing = printedNothing, At = _now() };
+        PaperLane? lane;
+        bool start;
+        lock (_lock)
+        {
+            if (!_lanes.TryGetValue(printer, out lane)) _lanes[printer] = lane = new PaperLane();
+            lane.Waiting.Enqueue(p);
+            lane.Arrived.TrySetResult(true);
+            start = !lane.Running;
+            lane.Running = true;
+        }
+        if (start) _ = Task.Run(() => RunLaneAsync(printer, lane));
+        return p.Done.Task;
+    }
+
+    async Task RunLaneAsync(string printer, PaperLane lane)
+    {
+        Paper? next = null;
+        while (true)
+        {
+            Paper p;
+            lock (_lock)
+            {
+                if (next != null) p = next;
+                else if (lane.Waiting.Count > 0) p = lane.Waiting.Dequeue();
+                else { lane.Running = false; return; }
+                next = null;
+            }
+            try
+            {
+                p.Read ??= await ReadPaperAsync(p).ConfigureAwait(false);
+                var result = Judge(p.Read, printer);
+                if (p.Read.Page != null && !result.Certain && !result.Old && result.Kind is PaperKind.Sale or PaperKind.Unknown)
+                {
+                    next = await NextPartAsync(lane, p).ConfigureAwait(false);
+                    if (next != null)
+                    {
+                        next.Read ??= await ReadPaperAsync(next).ConfigureAwait(false);
+                        if (JoinParts(p.Read, result, next.Read, printer) is { } whole)
+                        {
+                            _log.Info("two jobs read as one receipt");
+                            // The slip goes behind the second part.
+                            var first = p;
+                            (p, next) = (next, null);
+                            p.Read = whole.Read;
+                            result = whole.Result;
+                            _ = p.Done.Task.ContinueWith(t => first.Done.TrySetResult(t.Result), TaskContinuationOptions.OnlyOnRanToCompletion);
+                        }
+                    }
+                }
+                // The next paper waits until this one's slip is placed, not for the server's answer after it.
+                var placed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var work = HandlePaperAsync(p, p.Read, result, printer, lane, placed);
+                await Task.WhenAny(work, placed.Task).ConfigureAwait(false);
+                if (p.Read.Page is { } page) Learn(printer, m => SmartReader.Remember(page, result, m, _now().DateTime));
+            }
+            catch (Exception ex)
+            {
+                // Bad bytes must never take the program down: the paper already printed.
+                _log.Error("paper failed: " + ex);
+                await ReportAsync("error", "crash", "paper: " + ex.GetType().Name + ": " + ex.Message).ConfigureAwait(false);
+                var rec = new ReceiptRecord { At = p.At, Kind = ReceiptKind.Unknown, Status = "تعذّر تحليل الفاتورة: بلا QR" };
+                if (p.Done.TrySetResult(rec)) ReceiptProcessed?.Invoke(rec);
+            }
+        }
+    }
+
+    /// <summary>The next job of this printer, when it came within PartWindow of p (the other half of a receipt sent as two jobs).</summary>
+    async Task<Paper?> NextPartAsync(PaperLane lane, Paper p)
+    {
+        while (true)
+        {
+            Task arrived;
+            lock (_lock)
+            {
+                if (lane.Waiting.Count > 0)
+                    return p.Since.Elapsed - lane.Waiting.Peek().Since.Elapsed <= PartWindow ? lane.Waiting.Dequeue() : null;
+                if (lane.Arrived.Task.IsCompleted) lane.Arrived = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                arrived = lane.Arrived.Task;
+            }
+            var left = PartWindow - p.Since.Elapsed;
+            if (left <= TimeSpan.Zero || await Task.WhenAny(arrived, Task.Delay(left)).ConfigureAwait(false) != arrived) return null;
+        }
+    }
+
+    // ---------- reading ----------
+
+    async Task<PaperRead> ReadPaperAsync(Paper p)
+    {
+        var c = p.Content();
+        var r = new PaperRead { Why = $"{c.Kind} {c.Why}".Trim() };
+        switch (c.Kind)
+        {
+            case SpoolKind.Page:
+                r.Kind = ReceiptKind.Text;
+                r.Page = c.Page;
+                break;
+            case SpoolKind.Raw:
+                var job = r.Raw = c.Raw ?? Array.Empty<byte>();
+                var a = ReceiptAnalyzer.Analyze(job);
+                r.Why = $"{a.Format} {a.Reason}";
+                r.Kind = a.Kind;
+                if (a.Kind == ReceiptKind.Text)
+                {
+                    (r.CodePage, r.CodeTable) = (a.CodePage, a.CodeTable);
+                    r.Page = ReceiptPage.FromLines(a.Lines, "escpos");
+                }
+                else if (a.Kind == ReceiptKind.Image) await ReadPictureAsync(r, _ocr == null ? null : RasterDecoder.Decode(job)).ConfigureAwait(false);
+                else if (IsPrinterCommand(a)) r.Nothing = true;
+                else r.UnknownFormat = a.Format;
+                break;
+            case SpoolKind.Picture:
+                r.Kind = ReceiptKind.Image;
+                await ReadPictureAsync(r, _ocr == null ? null : RenderAll(c.Metafiles)).ConfigureAwait(false);
+                break;
+        }
+        return r;
+    }
+
+    /// <summary>The job's pages drawn one under the other.</summary>
+    MonoBitmap? RenderAll(IReadOnlyList<byte[]> pages)
+    {
+        var parts = new List<MonoBitmap>();
+        long pixels = 0;
+        foreach (var emf in pages)
+        {
+            var m = RenderMetafile?.Invoke(emf);
+            if (m == null) return null;
+            if ((pixels += (long)m.Width * m.Height) > OcrText.MaxScaledPixels) return null;
+            parts.Add(m);
+        }
+        if (parts.Count <= 1) return parts.FirstOrDefault();
+        var o = new MonoBitmap(parts.Max(m => m.Width), parts.Sum(m => m.Height));
+        int y = 0;
+        foreach (var m in parts)
+            for (int row = 0; row < m.Height; row++, y++) Buffer.BlockCopy(m.Pixels, row * m.Width, o.Pixels, y * o.Width, m.Width);
+        return o;
+    }
+
+    /// <summary>Two independent readings of a picture: as a column of lines, and as one block at another size.</summary>
+    async Task ReadPictureAsync(PaperRead r, MonoBitmap? bmp)
+    {
+        if (_ocr == null) { r.Status = "فاتورة صورة: بلا QR"; return; }
+        if (bmp == null) { r.Status = "صيغة صورة غير معروفة: بلا QR"; r.UnknownFormat = "picture-undecodable"; return; }
+        var watch = Stopwatch.StartNew();
+        IReadOnlyList<OcrLine>? one = null, two = null;
+        int k = 1, k2 = 1;
+        try
+        {
+            var clean = bmp.Despeckled();
+            int h = clean.TextLineHeight();
+            (k, k2) = h is > 0 and < OcrText.SmallLine ? (2, 3) : h is > 0 and < 28 ? (1, 2) : (1, 1);
+            if ((long)clean.Width * k2 * clean.Height * k2 > OcrText.MaxScaledPixels) (k, k2) = (1, 1);
+            one = await _ocr.ReadAsync(k == 1 ? clean : clean.Scale(k)).ConfigureAwait(false);
+            if (one != null) two = await _ocr.ReadBlockAsync(k2 == 1 ? clean : clean.Scale(k2)).ConfigureAwait(false);
+        }
+        catch (Exception ex) { _log.Error("ocr failed: " + ex.GetType().Name + ": " + ex.Message); one = null; }
+        if (one == null)
+        {
+            r.NoEngine = true;
+            r.Status = "فاتورة صورة: قراءة صور الفواتير غير متاحة على هذا الجهاز، بلا QR";
+            return;
+        }
+        r.OcrMs = watch.ElapsedMilliseconds;
+        _log.Info($"ocr: {r.OcrMs} ms ({bmp.Width}x{bmp.Height})");
+        r.Page = OcrPage(one, k, bmp.Width);
+        r.Second = OcrPage(two ?? Array.Empty<OcrLine>(), k2, bmp.Width);
+    }
+
+    static ReceiptPage OcrPage(IReadOnlyList<OcrLine> lines, int k, double width)
+    {
+        var runs = new List<TextRun>();
+        foreach (var l in lines)
+        {
+            string t = OcrText.Clean(new[] { l.Text }).FirstOrDefault() ?? "";
+            if (t.Length == 0) continue;
+            double h = Math.Max(1, l.Bottom - l.Top);
+            runs.Add(new TextRun(t, l.Left / (double)k, l.Top / (double)k, l.Right > l.Left ? (l.Right - l.Left) / (double)k : t.Length * h / 2 / k, h / k));
+        }
+        return new ReceiptPage(runs, "ocr", exact: false, width);
+    }
+
+    /// <summary>What the reader says of a paper now, with what this printer's earlier papers taught it.</summary>
+    ReadResult Judge(PaperRead r, string printer)
+    {
+        if (r.Page == null) return new ReadResult();
+        lock (_reader)
+        {
+            var memory = _cfg.Read(c => c.Memories.TryGetValue(printer, out var m) ? m : null) ?? new ReaderMemory();
+            var now = _now().DateTime;
+            var first = ReadPage(r.Page, memory, now);
+            if (!first.Certain || r.Page.Exact) return first;
+            var second = r.Second == null ? new ReadResult() : ReadPage(r.Second, memory, now);
+            if (second.Certain && second.Total == first.Total && second.InvoiceNo == first.InvoiceNo) return first;
+            return new ReadResult
+            {
+                Kind = first.Kind, Total = first.Total, TotalRow = first.TotalRow, InvoiceNo = first.InvoiceNo, InvoiceRow = first.InvoiceRow,
+                InvoiceMade = first.InvoiceMade, PrintedTime = first.PrintedTime, TotalWhy = "the two ocr readings disagree", InvoiceWhy = "the two ocr readings disagree",
+            };
+        }
+    }
+
+    /// <summary>Changes what the reader knows of this printer; saved with the config.</summary>
+    void Learn(string printer, Action<ReaderMemory> change)
+    {
+        try
+        {
+            lock (_reader)
+                _cfg.Update(c =>
+                {
+                    if (!c.Memories.TryGetValue(printer, out var m)) c.Memories[printer] = m = new ReaderMemory();
+                    change(m);
+                });
+        }
+        catch (Exception ex) { _log.Warn("reader memory: " + ex.GetType().Name); }
+    }
+
+    /// <summary>
+    /// The two papers as one, only when neither is a certain sale alone and the join is. Two totals or two invoice numbers
+    /// are two receipts, never a header and a body.
+    /// </summary>
+    (PaperRead Read, ReadResult Result)? JoinParts(PaperRead a, ReadResult ra, PaperRead b, string printer)
+    {
+        if (a.Page == null || b.Page == null || a.Kind != b.Kind || a.Page.Source != b.Page.Source) return null;
+        var rb = Judge(b, printer);
+        if (rb.Certain || rb.Old || (rb.Kind != PaperKind.Sale && rb.Kind != PaperKind.Unknown)) return null;
+        if (ra.Total != null && rb.Total != null && ra.Total != rb.Total) return null;
+        if (ra.InvoiceNo != null && rb.InvoiceNo != null && !ra.InvoiceMade && !rb.InvoiceMade && ra.InvoiceNo != rb.InvoiceNo) return null;
+        var whole = new PaperRead
+        {
+            Kind = a.Kind, Why = a.Why + " + " + b.Why, Raw = b.Raw, CodePage = a.CodePage ?? b.CodePage, CodeTable = a.CodeTable ?? b.CodeTable,
+            Page = Under(a.Page, b.Page), Second = a.Second == null || b.Second == null ? null : Under(a.Second, b.Second),
+            OcrMs = a.OcrMs == null ? null : a.OcrMs + (b.OcrMs ?? 0),
+        };
+        var r = Judge(whole, printer);
+        return r.Certain ? (whole, r) : null;
+    }
+
+    static ReceiptPage Under(ReceiptPage a, ReceiptPage b)
+    {
+        if (a.Runs.Count == 0) return b;
+        double gap = a.Runs.Max(r => r.Y + 2 * r.Height);
+        double top = b.Runs.Count == 0 ? 0 : b.Runs.Min(r => r.Y);
+        return new ReceiptPage(a.Runs.Concat(b.Runs.Select(r => new TextRun(r.Text, r.X, r.Y - top + gap, r.Width, r.Height, r.Bold))),
+            a.Source, a.Exact && b.Exact, Math.Max(a.Width, b.Width), a.Codes.Concat(b.Codes));
+    }
+
+    // ---------- after reading ----------
+
+    static bool SaleLike(ReadResult r) => r.Kind == PaperKind.Sale || (r.Kind == PaperKind.Unknown && r.Total != null);
+
+    async Task HandlePaperAsync(Paper p, PaperRead read, ReadResult r, string printer, PaperLane lane, TaskCompletionSource<bool> placed)
+    {
+        var rec = new ReceiptRecord
+        {
+            At = p.At, Kind = read.Kind, InvoiceNo = r.InvoiceNo, Total = r.Total, Confidence = r.Certain ? 1 : r.TotalCertain || r.InvoiceCertain ? 0.5 : 0,
+            OcrMs = read.OcrMs, NonReceipt = read.Nothing || (read.Page != null && !SaleLike(r)),
+        };
+        _log.Info($"paper: {PaperSummary(read, r)}");
+        try { await JudgePaperAsync(p, read, r, printer, lane, rec, placed).ConfigureAwait(false); }
+        catch (Exception ex)
+        {
+            rec.Status = "خطأ داخلي: بلا QR";
+            _log.Error("paper: process failed: " + ex);
+            await ReportAsync("error", "crash", "process paper: " + ex.GetType().Name + ": " + ex.Message).ConfigureAwait(false);
+        }
+        finally { placed.TrySetResult(true); }
+        bool paired = _cfg.Current.Paired;
+        if (!rec.NonReceipt) Count(c =>
+        {
+            c.TodayReceipts++;
+            if (rec.Registered) c.TodayRegistered++;
+            else if (paired && !r.Old && rec.Status != StatusCashier && rec.Status != StatusVoided) c.TodayNotRegistered++;
+            if (rec.QrPrinted) c.TodayQr++;
+        });
+        ReceiptProcessed?.Invoke(rec);
+        p.Done.TrySetResult(rec);
+        if (rec.Registered) await RefillPoolAsync().ConfigureAwait(false);
+    }
+
+    async Task JudgePaperAsync(Paper p, PaperRead read, ReadResult r, string printer, PaperLane lane, ReceiptRecord rec, TaskCompletionSource<bool> placed)
+    {
+        if (read.Nothing) { p.PrintedNothing?.Invoke(); rec.Status = StatusCommand; return; }
+        var cfg = _cfg.Current;
+        if (cfg.LastPrintKind != read.Wire && read.Page != null && SaleLike(r)) _cfg.Update(c => c.LastPrintKind = read.Wire);
+        if (!r.Certain) placed.TrySetResult(true); // nothing will print: the next paper goes on
+        if (!cfg.Paired) { rec.Status = "الجهاز غير مربوط بالمحل"; return; }
+        if (read.Page == null)
+        {
+            rec.Status = read.Status;
+            if (read.NoEngine)
+            {
+                SetProblem(Problems.OcrUnavailable, _ocr?.Failure);
+                await ReportAsync("warn", "other", "picture receipt: no OCR engine (" + read.Why + ")").ConfigureAwait(false);
+            }
+            else await ReportUnknownFormatAsync(read.UnknownFormat ?? "spool", read.Why, read.Raw ?? Array.Empty<byte>()).ConfigureAwait(false);
+            return;
+        }
+        if (read.Kind == ReceiptKind.Image) ClearProblem(Problems.OcrUnavailable);
+        if (rec.NonReceipt)
+        {
+            rec.Status = r.Kind switch
+            {
+                PaperKind.Refund => StatusRefund,
+                PaperKind.Report => StatusReport,
+                PaperKind.PreBill => StatusPreBill,
+                PaperKind.Kitchen => StatusKitchen,
+                _ => "ليست فاتورة بيع: بلا QR",
+            };
+            return;
+        }
+        // The first papers that look like a sale, as rows with places (never another document of this PC).
+        byte[]? rows = null;
+        if (cfg.SamplesSent < FirstSamples)
+        {
+            _cfg.Update(c => c.SamplesSent++);
+            rows = SampleOf(read.Page);
+        }
+        if (r.Old) rec.Status = "نسخة من فاتورة سابقة: بلا QR";
+        else if (r.Certain && ReceiptExtractor.CleanInvoice(r.InvoiceNo ?? "") is { Length: > 0 and <= 40 } invoice)
+        {
+            lane.Unsure = 0;
+            if (!cfg.QrEnabled) placed.TrySetResult(true);
+            await RegisterAsync(new Sale
+            {
+                InvoiceNo = invoice, Total = Math.Round(r.Total!.Value, 3), Kind = read.Wire, Summary = PaperSummary(read, r),
+                OwnPage = true, CodePage = read.CodePage, CodeTable = read.CodeTable,
+                Print = (url, slip) =>
+                {
+                    bool ok = p.Place(new Slip(url, slip, r.InvoiceMade ? null : invoice, read.Raw != null));
+                    placed.TrySetResult(true);
+                    return ok;
+                },
+            }, rec, null).ConfigureAwait(false);
+        }
+        else
+        {
+            rec.Status = r.TotalWhy.StartsWith("the two ocr", StringComparison.Ordinal) ? "قراءتا الصورة مختلفتان: بلا QR"
+                : !r.TotalCertain ? "لم يتأكد البرنامج من المجموع: بلا QR" : "لم يتأكد البرنامج من رقم الفاتورة: بلا QR";
+            SetProblem(read.Kind == ReceiptKind.Image ? Problems.ImageUnreadable : Problems.ParseFailed);
+            if (++lane.Unsure >= AskAfter) await AskOwnerAsync(read, r, printer).ConfigureAwait(false);
+            await ReportAsync("warn", "parse_failed", PaperSummary(read, r), SampleOf(read.Page)).ConfigureAwait(false);
+        }
+        if (rows != null) await ReportAsync("info", "sample", PaperSummary(read, r), rows, force: true).ConfigureAwait(false);
+    }
+
+    static string PaperSummary(PaperRead read, ReadResult r)
+    {
+        string Sure(bool certain, bool any, string why) => (certain ? "certain" : any ? "unsure" : "none") + (why.Length > 0 ? " (" + why + ")" : "");
+        return $"{read.Why}, rows {read.Page?.Rows.Count ?? 0}, kind {r.Kind}{(r.Old ? ", old" : "")}, total {Sure(r.TotalCertain, r.Total != null, r.TotalWhy)}, "
+            + $"invoice {Sure(r.InvoiceCertain, r.InvoiceNo != null, r.InvoiceWhy)}{(r.InvoiceMade ? " made" : "")}";
+    }
+
+    /// <summary>The paper's rows with the place of each piece (x,y,width,height, b = bold), mobile numbers hidden.</summary>
+    static byte[] SampleOf(ReceiptPage page)
+    {
+        string N(double v) => Math.Round(v, 1).ToString(CultureInfo.InvariantCulture);
+        var o = new StringBuilder($"page {page.Source} width {N(page.Width)}\n");
+        foreach (var row in page.Rows)
+        {
+            foreach (var r in row) o.Append($"{N(r.X)},{N(r.Y)},{N(r.Width)},{N(r.Height)}{(r.Bold ? "b" : "")}:{ScrubLine(r.Text)}\t");
+            o.Append('\n');
+        }
+        return Encoding.UTF8.GetBytes(o.ToString());
+    }
+
+    // ---------- the owner teaches the reader ----------
+
+    /// <summary>Sends this paper's rows to the owner's dashboard («تأكيد الحقول»), unless one is waiting there already.</summary>
+    async Task AskOwnerAsync(PaperRead read, ReadResult r, string printer)
+    {
+        var ask = new FieldConfirmation
+        {
+            Lines = read.Page!.Lines, InvoiceLine = r.InvoiceRow, TotalLine = r.TotalRow, InvoiceNo = r.InvoiceNo, Total = r.Total, At = Amman.Now,
+            FromImage = read.Kind == ReceiptKind.Image, Page = read.Page, Printer = printer,
+        };
+        bool send = false;
+        lock (_lock)
+        {
+            _pending = ask;
+            if (_remote == null) { _remote = ask; _remoteSent = false; _remoteProblem = null; send = true; }
+        }
+        if (!send) return;
+        _log.Info($"{AskAfter} unsure papers in a row: asking the owner");
+        await SendFieldsAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>The owner's rows for a paper of the queue. Null on success, else the Arabic reason.</summary>
+    string? TeachReader(FieldConfirmation p, int invoiceRow, int totalRow)
+    {
+        if (totalRow < 0 || totalRow >= p.Page!.Rows.Count || !p.Lines[totalRow].Any(char.IsDigit)) return "اختر السطر الذي فيه مجموع الفاتورة.";
+        if (invoiceRow >= p.Page.Rows.Count || (invoiceRow >= 0 && !p.Lines[invoiceRow].Any(char.IsDigit))) return "اختر السطر الذي فيه رقم الفاتورة.";
+        Learn(p.Printer ?? "", m => SmartReader.Teach(p.Page, invoiceRow, totalRow, m, _now().DateTime));
+        lock (_lock)
+        {
+            if (_remote != null) _appliedSampleId = _remote.SampleId;
+            _pending = null; _remote = null; _remoteProblem = null;
+            foreach (var lane in _lanes.Values) lane.Unsure = 0;
+        }
+        _log.Info($"the owner showed the reader the fields (invoice row {invoiceRow}, total row {totalRow}, of {p.Lines.Count})");
+        _ = ReportAsync("info", "other", "the owner showed the reader the fields", force: true);
+        return null;
+    }
+
+    // ---------- shadow: a shop still on ports ----------
+
+    /// <summary>
+    /// After an old-path receipt is done: SmartReader reads it too and only counts are kept (same, different, only new,
+    /// only old), reported once a day. It changes nothing of what was printed or registered.
+    /// </summary>
+    /// <param name="old">What the old extractor was sure of; null when it would not register this paper.</param>
+    async Task ShadowAsync(IReadOnlyList<string> lines, bool ocr, string? printer, ExtractResult? old)
+    {
+        if (lines.Count == 0 || !_cfg.Current.Paired) return;
+        string? report = null;
+        try
+        {
+            var page = ReceiptPage.FromLines(lines, ocr ? "ocr" : "escpos", exact: !ocr);
+            string key = printer ?? "", day = _now().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            lock (_reader)
+            {
+                var now = _now().DateTime;
+                var memory = _cfg.Read(c => c.Memories.TryGetValue(key, out var m) ? m : null) ?? new ReaderMemory();
+                var r = ReadPage(page, memory, now);
+                Learn(key, m => SmartReader.Remember(page, r, m, now));
+                _cfg.Update(c =>
+                {
+                    if (c.ShadowDay != day)
+                    {
+                        if (c.ShadowDay != null && c.ShadowSame + c.ShadowDifferent + c.ShadowOnlyNew + c.ShadowOnlyOld > 0)
+                            report = $"shadow {c.ShadowDay}: same {c.ShadowSame}, different {c.ShadowDifferent}, only new {c.ShadowOnlyNew}, only old {c.ShadowOnlyOld}";
+                        c.ShadowDay = day;
+                        c.ShadowSame = c.ShadowDifferent = c.ShadowOnlyNew = c.ShadowOnlyOld = 0;
+                    }
+                    if (old == null) { if (r.Certain) c.ShadowOnlyNew++; }
+                    else if (!r.Certain) c.ShadowOnlyOld++;
+                    else if (Math.Round(old.Total!.Value, 3) == Math.Round(r.Total!.Value, 3)
+                        && ReceiptExtractor.CleanInvoice(old.InvoiceNo!) == ReceiptExtractor.CleanInvoice(r.InvoiceNo!)) c.ShadowSame++;
+                    else c.ShadowDifferent++;
+                });
+            }
+        }
+        catch (Exception ex) { _log.Warn("shadow: " + ex.GetType().Name); }
+        if (report != null) await ReportAsync("info", "other", report, force: true).ConfigureAwait(false);
+    }
+}

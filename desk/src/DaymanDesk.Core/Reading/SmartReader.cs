@@ -39,4 +39,7 @@ public static class SmartReader
 
     /// <summary>Learns from a paper after it was handled (called once per printed paper, in print order).</summary>
     public static void Remember(ReceiptPage page, ReadResult result, ReaderMemory memory, DateTime now) { }
+
+    /// <summary>The owner showed which rows hold the invoice number and the total (-1: the paper has none).</summary>
+    public static void Teach(ReceiptPage page, int invoiceRow, int totalRow, ReaderMemory memory, DateTime now) { }
 }
