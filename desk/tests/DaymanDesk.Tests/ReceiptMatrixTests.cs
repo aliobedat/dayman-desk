@@ -255,6 +255,9 @@ public static class ReceiptMatrixTests
         var (steps, lastParts, kitchen, expected) = Plan(c);
         var tasks = new List<(int seq, Task<ReceiptRecord> t)>();
         long seq = 0;
+        // When each job was asked to start, and when the program had it (its first part, up to the hold, runs at once).
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        long lastStart = 0, lateBy = 0;
         foreach (var s in steps)
         {
             if (s.DelayBeforeMs > 0) await Task.Delay(s.DelayBeforeMs);
@@ -265,7 +268,13 @@ public static class ReceiptMatrixTests
                 var r = await rig.Agent.ProcessJobAsync(s.Job, 5, me, printedNothing: () => rig.Revert(prev), printer: "POS");
                 if (r.QrPrinted) errs.Add("drawer kick got a QR");
             }
-            else tasks.Add(((int)me, rig.Agent.ProcessJobAsync(s.Job, 5, me, printer: "POS")));
+            else
+            {
+                long start = watch.ElapsedMilliseconds;
+                tasks.Add(((int)me, rig.Agent.ProcessJobAsync(s.Job, 5, me, printer: "POS")));
+                if (tasks.Count > 1) lateBy = Math.Max(lateBy, watch.ElapsedMilliseconds - lastStart);
+                lastStart = start;
+            }
         }
         var all = Task.WhenAll(tasks.Select(t => t.t));
         if (await Task.WhenAny(all, Task.Delay(20_000)) != all) return new() { "timed out" };
@@ -313,7 +322,7 @@ public static class ReceiptMatrixTests
         bool mayMiss = (c.X == Tx.TwoPartsInit && c.K != Kind.Image) || (c.X == Tx.TwoReceipts && c.K == Kind.Image);
         if (!mayMiss)
             foreach (var e in expected)
-                if (!sent.Any(s => s.inv == e.inv && s.tot == e.tot)) errs.Add($"NOT registered: invoice {e.inv} total {F(e.tot)}");
+                if (!sent.Any(s => s.inv == e.inv && s.tot == e.tot)) errs.Add($"NOT registered: invoice {e.inv} total {F(e.tot)} [gap {lateBy} ms; calls {string.Join(",", rig.Http.Calls.Select(x => x.req.RequestUri!.AbsolutePath.Split('/').Last()))}]");
         return errs;
     }
 
