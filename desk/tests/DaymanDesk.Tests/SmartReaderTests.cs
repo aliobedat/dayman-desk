@@ -506,6 +506,41 @@ public static class SmartReaderTests
         Assert.True(last.TotalCertain && last.Total == 11.40m, "the shown row gives its amount " + last.Total);
     }
 
+    // ---- Money in two columns ----
+
+    public static void TestDinarsAndFilsInTwoColumns()
+    {
+        string[] Form(string head, params string[] rows) => new[] { "محلات البركة", "فاتورة رقم 5512", "25/12/2026 18:00", head }.Concat(rows).ToArray();
+        Sure(3.600m, "5512", Page(Form("البيان        الكمية    دينار    فلس", "شاي              1         1       200", "سكر              2         2       400", "المجموع                    3       600")), "dinar then fils");
+        Sure(3.600m, "5512", Page(Form("Item          Qty      Fils     JD", "Tea            1        200      1", "Sugar          2        400      2", "Total                   600      3")), "fils then dinar");
+        Sure(12.050m, "5512", Page(Form("البيان       دينار   فلس     دينار   فلس", "قهوة  2       2      500      5      000", "كعك   3       2      350      7      050", "المجموع                     12      050")), "a price and an amount, each in two");
+        Sure(14.75m, "5512", Page(Form("الصنف        ريال    هللة", "عصير          4      25", "فطيرة        10      50", "الاجمالي     14      75")), "two digits");
+        Sure(5.200m, "5512", Page("محلات البركة", "فاتورة رقم 5512", "25/12/2026 18:00", "المبلغ المطلوب  5 دينار و 200 فلس", "نقدا  5 دينار و 200 فلس"), "in words");
+    }
+
+    public static void TestTwoColumnsWithoutAHeader()
+    {
+        // The header is lost: 600 adds up as well as 3.600, so neither is sure.
+        string[] Form(int no, int a, int b) => new[]
+        {
+            "محلات البركة", "فاتورة رقم " + no, $"25/12/2026 18:{no % 60:00}", $"شاي        {a / 1000}    {a % 1000:000}", $"سكر        {b / 1000}    {b % 1000:000}", $"المجموع    {(a + b) / 1000}    {(a + b) % 1000:000}",
+        };
+        var m = new ReaderMemory();
+        for (int i = 0; i < 9; i++) { var r = Print(m, Form(5510 + i, 1200 + 10 * i, 2400 + 25 * i)); Assert.True(!r.TotalCertain || r.Total == (3600 + 35 * i) / 1000m, "paper " + (i + 1) + " " + r.Total + " " + r.TotalWhy); }
+        // Printed again in one piece.
+        Sure(3.600m, "5512", Page(Form(5512, 1200, 2400).Append("نقدا   3.600").ToArray()), "whole on another row");
+        // The owner shows the row: its two cells are one amount, there and on later papers.
+        var shown = new ReaderMemory();
+        Assert.True(SmartReader.Teach(Page(Form(5520, 1200, 2400)), 1, 5, shown, Now), "shown");
+        shown = JsonSerializer.Deserialize<ReaderMemory>(JsonSerializer.Serialize(shown))!;
+        Sure(8.050m, "5521", Page(Form(5521, 3750, 4300)), "the next paper", shown);
+        // A shop of whole numbers whose total's row counts its things is no such form.
+        var dinars = new ReaderMemory();
+        string[] Whole(int no, int q) => new[] { "كشك النهر", "فاتورة رقم " + no, $"25/12/2026 18:{no % 60:00}", $"{q * 250}    250    {q}    شاي", $"{q * 250}    {q}    المجموع" };
+        Assert.True(SmartReader.Teach(Page(Whole(70, 2)), 1, 4, dinars, Now), "shown a whole number");
+        Sure(750m, "71", Page(Whole(71, 3)), "three things of 250", dinars);
+    }
+
     // ---- After the total ----
 
     public static void TestWhatIsTakenOffAfterTheTotal()
@@ -521,6 +556,79 @@ public static class SmartReaderTests
         // What the customer saved is no part of it; neither is a part paid now.
         Sure(10.55m, "300", Page(Foot("TOTAL 10.55", "YOU SAVED 1.20")), "savings");
         Sure(10.55m, "300", Page(Foot("TOTAL 10.55", "CASH 6.00", "REMAINING 4.55")), "a part paid now");
+    }
+
+    public static void TestRowsAfterTheTotalThatAddToIt()
+    {
+        string[] Foot(params string[] foot) => new[] { "Invoice No 300", "25/12/2026 11:00", "Soup 2 5.00 10.00", "Fish 1 10.00 10.00" }.Concat(foot).ToArray();
+        string[] tips = { "Suggested gratuity", "15%: Tip 3.30 Total 25.30", "18%: Tip 3.96 Total 25.96", "20%: Tip 4.40 Total 26.40" };
+        Sure(22.00m, "300", Page(Foot(new[] { "Subtotal 20.00", "Tax 10% 2.00", "Total 22.00" }.Concat(tips).ToArray())), "tip ideas");
+        Sure(22.00m, "300", Page(Foot(new[] { "Subtotal 20.00", "Tax 10% 2.00", "Total 22.00", "18%   3.96   25.96", "20%   4.40   26.40", "25%   5.50   27.50" })), "tip ideas without a word");
+        Sure(20.00m, "300", Page(Foot("Total 20.00", "Previous balance 75.00", "New balance 95.00")), "a customer's balance");
+        Sure(20.00m, "300", Page(Foot("Total 20.00", "Old account 75.00", "Now 95.00")), "a balance under other words");
+        Sure(20.00m, "300", Page(Foot("Total USD 20.00", "Rate 0.92", "Total EUR 18.40")), "another currency");
+        // No word can be read, and two amounts have an equation: neither is sure.
+        NotSure(Page("~~~ 300", "25/12/2026 11:00", "~~~ 2 5.00 10.00", "~~~ 1 13.50 13.50", "~~ 23.50", "~~~~ 75.00", "~~~ 98.50"), "two sums");
+        // Shown by the owner, with ideas for a tip under it.
+        var m = new ReaderMemory();
+        Assert.True(SmartReader.Teach(Page(Foot(new[] { "Subtotal 20.00", "Tax 10% 2.00", "Total 22.00" }.Concat(tips).ToArray())), 0, 6, m, Now), "shown");
+        Sure(33.00m, "301", Page("Invoice No 301", "25/12/2026 11:05", "Soup 4 5.00 20.00", "Fish 1 10.00 10.00", "Subtotal 30.00", "Tax 10% 3.00", "Total 33.00", "Suggested gratuity", "15%: Tip 4.95 Total 37.95", "18%: Tip 5.94 Total 38.94", "20%: Tip 6.60 Total 39.60"), "the next one", m);
+    }
+
+    public static void TestAProductIsNoRate()
+    {
+        var m = new ReaderMemory();
+        string[] Sale(string usd, string lbp) => new[] { "CEDAR KIOSK", "Receipt 88", "25/12/2026 18:00", $"Total {usd} USD", "Rate 89,500", $"{lbp} LBP" };
+        var r = Read(Page(Sale("2.75", "246,125")));
+        Assert.True(!(r.TotalCertain && r.Total == 246125m), "the other currency " + r.TotalWhy);
+        Assert.True(SmartReader.Teach(Page(Sale("4.50", "402,750")), 1, 3, m, Now), "shown");
+        var q = Read(Page(Sale("2.75", "246,125")), m);
+        Assert.True(!(q.TotalCertain && q.Total != 2.75m), "against the shown row " + q.Total);
+        // An item that is a product, and a total that is another amount.
+        NotSure(Page("CEDAR KIOSK", "Receipt 88", "25/12/2026 18:00", "Nuts 0.250 12.00 3.00", "Total 8.00"), "another total");
+    }
+
+    public static void TestARemarkInsideALabel()
+    {
+        string[] Sale(int no, string tax, string total) => new[] { "CAR CARE", "Job " + no, $"25/12/2026 18:{no % 60:00}", $"Total charges (VAT 5% included {tax})   {total}", "Thank you" };
+        var m = new ReaderMemory();
+        Assert.True(SmartReader.Teach(Page(Sale(41, "7.00", "147.00")), 1, 3, m, Now), "shown");
+        Sure(63.00m, "42", Page(Sale(42, "3.00", "63.00")), "the amount in its column", m);
+        Assert.Equal<decimal?>(63.00m, Read(Page(Sale(42, "3.00", "63.00"))).Total, "without the owner");
+    }
+
+    public static void TestAShownPlaceNeverBeatsTheItemsAndThePayment()
+    {
+        // The last amount is the total on the papers he showed, the change on this one.
+        var m = new ReaderMemory();
+        Assert.True(SmartReader.Teach(Page("KIOSK", "4470  2026-12-25 17:01", "2.49 AAA  13073", "BBB  1500", "14573"), 1, 4, m, Now), "shown");
+        Assert.True(SmartReader.Teach(Page("KIOSK", "4471  2026-12-25 17:11", "CCC  6750", "BBB  1500", "8250"), 1, 4, m, Now), "shown again");
+        var r = Read(Page("KIOSK", "4472  2026-12-25 17:21", "2.49 AAA  13073", "1.832 DDD  2290", "BBB  1500", "CCC  6750", "23613", "50000", "26387"), m);
+        Assert.True(!r.TotalCertain || r.Total == 23613m, "the change " + r.Total + " " + r.TotalWhy);
+        Assert.Equal<decimal?>(23613m, r.Total, "the items' sum, paid less change");
+    }
+
+    /// <summary>Every other kind of paper against a shop whose owner confirmed two sales: never a sale.</summary>
+    public static void TestOtherPapersOfAShopThatWasShown()
+    {
+        foreach (string heading in new[] { "", "DELIVERY ORDER", "PAYMENT VOUCHER" })
+        {
+            var m = new ReaderMemory();
+            string[] Order(int i) => (heading == "" ? Array.Empty<string>() : new[] { heading }).Concat(Sale(1201 + i, 5 + i, "Invoice No", 3.25m + i, 1.40m)).ToArray();
+            for (int i = 0; i < 2; i++) { var p = Page(Order(i)); SmartReader.Remember(p, Read(p, m), m, Now); Assert.True(SmartReader.Confirm(p, Read(p, m), m, Now), "confirmed " + heading); }
+            for (int i = 2; i < 5; i++) { var r = Print(m, Order(i)); Assert.True(r.Certain && r.Total == 4.65m + i, heading + ": his sale, paper " + (i + 1) + " " + r.Kind + " " + r.TotalWhy); }
+            void Never(params string[] lines) { var r = Read(Page(lines), m); Assert.True(!r.Certain, $"[{heading}] {lines[1]}: {r.Kind} {r.Total} {r.TotalWhy}"); }
+            string shop = "BLUE DOOR BAKERY", street = "12 Harbour Street", day = "25/12/2026  21:00";
+            Never(shop, "DAILY CLOSING", day, "Gross Sales   410.00", "Returns   10.00", "TOTAL   400.00", "Opening Balance   50.00", "Expected Cash   450.00");
+            Never(shop, "SHIFT 2 SUMMARY", day, "Cash Sales   300.00", "Card Sales   100.00", "TOTAL   400.00", "Number of receipts 41");
+            Never(shop, "Z REPORT", street, day, "Net sales 400.00", "TOTAL   400.00");
+            Never(shop, "REFUND", street, "Invoice No 1301", day, "Item A   1   3.25   3.25", "TOTAL   3.25", "Thank you");
+            Never(shop, "Exchange", street, "Invoice No 1302", "Original invoice 1201", day, "Item A   1   3.25   3.25", "TOTAL   3.25", "Thank you");
+            Never(shop, "QUOTATION", street, "Invoice No 1303", day, "Item A   1   3.25   3.25", "TOTAL   3.25", "Thank you");
+            Never(shop, "KITCHEN", "Order 14", day, "2 x Item A");
+            Never("MID 000530021", "TID 81042037", day, "VISA DEBIT **** 6472", "TOTAL   4.65", "APPROVED 00", "RRN 122548099106", "CUSTOMER COPY");
+            Never(shop, "CASH IN", day, "TOTAL   50.00");
+        }
     }
 
     public static void TestATaxTableRowIsOnlyAPart()
@@ -559,9 +667,10 @@ public static class SmartReaderTests
         lines.Add($"TOTAL   {sum:0.00}");
         var page = Page(lines.ToArray());
         Read(page);
-        var w = Stopwatch.StartNew();
-        for (int i = 0; i < 5; i++) Read(page);
-        Assert.True(w.ElapsedMilliseconds / 5 < 150, "300 rows in " + w.ElapsedMilliseconds / 5 + " ms");
+        // The best of some: other programs of the build machine cost time too.
+        double best = double.MaxValue;
+        for (int i = 0; i < 20; i++) { var w = Stopwatch.StartNew(); Read(page); best = Math.Min(best, w.Elapsed.TotalMilliseconds); }
+        Assert.True(best < 100, $"300 rows in {best:0} ms");
         Sure(sum, "77", page, "300 rows");
     }
 

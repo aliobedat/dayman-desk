@@ -112,6 +112,14 @@ internal sealed class Arithmetic
         if (money.Count is 0 or > 12 || money.Any(a => a.Negative || PayRole(a.Role) || a.Role == Role.Change)) return;
         var values = new HashSet<long>(money.Select(a => a.Units));
         if (values.Count > 3) return;
+        // «2.75 USD x 89,500 = 246,125 LBP»: the same money in another currency.
+        var coins = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var t in _s.Rows.SelectMany(r => r.Tokens).Where(t => t.Kind == TokenKind.Word))
+        {
+            if (t.Canon is "rate" or "exchange" or "صرف" or "سعرالصرف" or "taux" or "cambio" or "kurs" or "kur" or "tasso" or "курс") return;
+            if (Lexicon.IsCurrency(t.Text)) coins.Add(t.Canon);
+        }
+        if (coins.Count > 1) return;
         var found = new HashSet<long>();
         foreach (var c in money)
             foreach (var a in _s.Amounts)
@@ -121,8 +129,8 @@ internal sealed class Arithmetic
                     // On one row, or one number a row close to each other.
                     bool row = a.Row == c.Row && b.Row == c.Row;
                     if (!row && (!Alone(a) || !Alone(b) || !Alone(c) || Math.Max(a.Row, Math.Max(b.Row, c.Row)) - Math.Min(a.Row, Math.Min(b.Row, c.Row)) != 2)) continue;
-                    // The other money is these two numbers themselves, not some of the same value («Cola 3 0.500 1.500» under a «Burger 1.500», TOTAL 3.000).
-                    if (money.All(m => m == a || m == b || m.Units == c.Units)) found.Add(c.Units);
+                    // No other row holds money but the total's own.
+                    if (money.All(m => m.Units == c.Units || m.Row == c.Row || !row && (m == a || m == b)) && !money.Any(m => m.Units != c.Units && m.Role is Role.Grand or Role.Total && !m.Borrowed)) found.Add(c.Units);
                 }
         if (found.Count == 1) Product = found.First();
         bool Alone(Amount a) => _s.Rows[a.Row].Tokens.Count(t => t.Kind is not (TokenKind.Word or TokenKind.Mark)) == 1;
@@ -136,6 +144,7 @@ internal sealed class Arithmetic
         List<List<Amount>> rows = new(), factors = new();
         for (int r = 0; r < to; r++)
         {
+            if (_tips.Contains(r)) continue;
             var l = _s.ByRow[r].Where(a => a.Units != 0 && a.Role is not (Role.Change or Role.Points or Role.Balance or Role.Debt or Role.Tip or Role.Qty)).ToList();
             var line = l.Where(a => !a.Token.Factor).ToList();
             if (line.Count > 0) rows.Add(line); else if (l.Count > 0) { rows.Add(l); factors.Add(l); }
@@ -173,7 +182,7 @@ internal sealed class Arithmetic
         foreach (var l in rows)
         {
             var price = l[l.Count - 1];
-            var q = l.Count > 1 || price.Role != Role.None ? null : _s.Amounts.LastOrDefault(a => a.Row == price.Row && a.At < price.At && !a.Money && a.Units > 0 && !a.Token.Unit && !a.Token.Hash);
+            var q = l.Count > 1 || price.Role != Role.None ? null : _s.Numbers[price.Row].LastOrDefault(a => a.At < price.At && !a.Money && a.Units > 0 && !a.Token.Unit && !a.Token.Hash);
             long units = q == null ? 0 : (long)Math.Round((double)q.Units * price.Units / 1000);
             if (q == null || q.Units == 1000 || q.Units > 1_000_000 || units <= 0) { r.Add(price); continue; }
             any = true;
@@ -234,6 +243,7 @@ internal sealed class Arithmetic
         var r = new List<Amount>();
         for (int i = Math.Max(0, from); i < _s.Rows.Count && r.Count < 7; i++)
         {
+            if (_tips.Contains(i)) continue;
             var m = _s.ByRow[i].Where(a => ModRole(a.Role) && a.Units != 0).ToList();
             if (m.Count == 0) continue;
             var x = m.OrderBy(a => a.Units).First();
@@ -367,10 +377,10 @@ internal sealed class Arithmetic
     void RunningSums()
     {
         int variant = 0;
+        var sums = new HashSet<long>();
         foreach (var col in Columns(_s.Rows.Count))
         {
             variant++;
-            var sums = new HashSet<long>();
             for (int k = 1; k < col.Count; k++)
             {
                 var v = col[k];
@@ -386,6 +396,8 @@ internal sealed class Arithmetic
                     double luck = Luck(sum, g, (1 + i) * (variant <= 1 ? 1 : 2));
                     for (int j = i; j < k; j++) if (ModRole(col[j].Role)) Used.Add((sum, col[j].Units));
                     bool step = sums.Contains(col[i].Units);
+                    // «INVOICE 5.000, OLD 20.000, NEW 25.000»: the items' total and something that is no charge.
+                    if (step && !col.Skip(i + 1).Take(k - i - 1).All(a => ModRole(a.Role) || a.Negative || RateOf(a.Units, col[i].Units) > 0)) { Add(ProofKind.Foot, sum, luck, "more than the total"); continue; }
                     Add(step ? ProofKind.Foot : ProofKind.Items, sum, luck, (k - i) + " rows above");
                     if (step) Step(col[i].Units, sum, luck); else sums.Add(sum);
                 }
@@ -539,12 +551,39 @@ internal sealed class Arithmetic
             table.Clear();
             if (l.Count >= 2 && TaxRow(l)) table.Add((r, l));
         }
+        Ideas();
         foreach (var kv in _targets.ToList())
         {
             kv.Value.RemoveAll(a => Parts.Contains(a.Row));
             if (kv.Value.Count == 0) _targets.Remove(kv.Key);
         }
     }
+
+    /// <summary>
+    /// Ideas for a tip under the total («18%: Tip 3.60  Total 23.60», «20%: Tip 4.00  Total 24.00»): rows with the same words
+    /// whose amounts are other percentages of one value printed above. Nothing of them is payable.
+    /// </summary>
+    readonly HashSet<int> _tips = new();
+
+    void Ideas()
+    {
+        var rows = new List<(int row, long of, double rate)>();
+        for (int r = Math.Max(0, ItemsEnd + 1); r < _s.Rows.Count; r++)
+        {
+            var rates = _s.Rows[r].Tokens.Where(t => t.Kind == TokenKind.Percent).Select(t => Sheet.Percent(t.Text)).Where(p => p != null).Select(p => p!.Value).ToList();
+            if (rates.Count == 0 || _s.ByRow[r].Count == 0 || _s.ByRow[r].Any(a => a.Role == Role.Tax || a.Negative)) continue;
+            foreach (var v in _s.Amounts.Where(a => a.Money && a.Row < r && a.Row > ItemsEnd && a.Units > 0).Select(a => a.Units).Distinct())
+                foreach (double p in rates)
+                    if (_s.ByRow[r].Any(a => Math.Abs(a.Units - v * p) <= Unit * 1.01)) rows.Add((r, v, p));
+        }
+        foreach (var g in rows.GroupBy(x => x.of).Where(g => g.Select(x => x.rate).Distinct().Count() >= 2))
+            foreach (var x in g)
+                if (g.Any(y => y.rate != x.rate && _s.Rows[y.row].Static == _s.Rows[x.row].Static)) { Parts.Add(x.row); _tips.Add(x.row); }
+    }
+
+    /// <summary>The same value in another currency: some number of the paper is the rate between the two.</summary>
+    public bool Converted(long v, long w) =>
+        _s.Amounts.Any(x => x.Units > 0 && x.Units != 1000 && x.Units != v && x.Units != w && (Math.Abs((double)v * x.Units / 1000 - w) <= Unit * 1.01 || Math.Abs((double)w * x.Units / 1000 - v) <= Unit * 1.01));
 
     /// <summary>A net and its tax by a printed or known rate (or none: 0%), or net + tax = gross.</summary>
     bool TaxRow(List<Amount> l)
@@ -577,7 +616,7 @@ internal sealed class Arithmetic
         if (pairs.Count == 0) return;
         foreach (var (row, n, t) in pairs)
         {
-            if (t == 0 || Parts.Contains(row) || !_targets.ContainsKey(n + t)) continue;
+            if (t == 0 || t * 2 >= n || Parts.Contains(row) || !_targets.ContainsKey(n + t)) continue;
             double rate = RateOf(t, n);
             double luck = Luck(n + t, _s.Step, pairs.Count) + (rate == 0 ? -0.7 : _s.Rates.Contains(rate) ? 0.7 : 0.2);
             Add(ProofKind.Foot, n + t, luck, "net and tax");

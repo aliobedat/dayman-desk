@@ -52,8 +52,9 @@ internal static class TotalReader
             c.At.Add(a);
         }
         if (all.Count == 0) return found;
-        if (math.Product > 0 && all.TryGetValue(math.Product, out var only))
+        if (math.Product > 0 && all.TryGetValue(math.Product, out var only) && !(place is { } other && Places.Trust(other.place) == 3 && other.amount.Units != only.Value))
         {
+            only.Proofs[ProofKind.Items] = new Proof(ProofKind.Items, only.Value, 2.5, "a x b = c", true);
             var at = only.At.OrderByDescending(a => a.Row).First();
             (found.Value, found.Best, found.Row, found.SheetRow, found.Certain, found.Why) = (only.Value, only, at.Token.PageRow, at.Row, !s.Habit.Unsure, "a x b = c, the paper's only amounts");
             return found;
@@ -75,6 +76,14 @@ internal static class TotalReader
                 from.Step = true;
                 if (from.Proofs.TryGetValue(ProofKind.Items, out var p) && (!to.Proofs.TryGetValue(ProofKind.Items, out var q) || q.Strength < p.Strength))
                     to.Proofs[ProofKind.Items] = new Proof(ProofKind.Items, to.Value, Math.Min(p.Strength, st.Value.strength), p.Why + ", then charges");
+            }
+        // «TOTAL  3 | 600» and «3.600» elsewhere: the total in two cells, and whole.
+        for (int r = Math.Max(0, math.ItemsEnd); r < s.Rows.Count; r++)
+            if (s.Hits[r].Any(h => h.Role is Role.Grand or Role.Total) && s.Numbers[r].LastOrDefault() is { Decimals: 0 } cell && Coins.Beside(s, cell) is { } two && s.Habit.Decimals > 0 && all.TryGetValue(two.units, out var whole))
+            {
+                whole.Word = Math.Max(whole.Word, 2.5);
+                whole.Proofs[ProofKind.Foot] = new Proof(ProofKind.Foot, whole.Value, 1.5, "in two cells and in one");
+                foreach (var c in all.Values.Where(c => c.At.Any(a => a.Row == r))) c.Step = true;
             }
         if (code is { } qr && all.TryGetValue((long)(qr * 1000), out var byCode))
             byCode.Proofs[ProofKind.Code] = new Proof(ProofKind.Code, byCode.Value, 3, "tax code");
@@ -99,7 +108,9 @@ internal static class TotalReader
         bool proven = (order.Count < 2 || best.Score - order[1].Score >= 1) && Certain(best, order, math, s);
         // A tax QR that names another amount (beyond a cash rounding): one of the two is misread or not of this sale.
         if (code is { } said && Math.Abs(said * 1000 - best.Value) > s.Grid) proven = false;
-        found.Certain = proven && (place == null || best.Learned || best.Proofs.ContainsKey(ProofKind.Code));
+        // The items add up to what was paid less the change: whatever a place says.
+        bool both = best.Proofs.TryGetValue(ProofKind.Items, out var sold) && best.Proofs.TryGetValue(ProofKind.Pay, out var paid) && (sold.Plain || sold.Strength >= Enough) && paid.Strength >= Enough && paid.Why.Contains("change");
+        found.Certain = proven && (place == null || best.Learned || both || best.Proofs.ContainsKey(ProofKind.Code));
         // OCR: the total has one digit wrong, and two equations agree on the value that differs from it by just that digit.
         if (!s.Exact && !proven && best.Word >= 2.4 && best.Solid == 0 && !s.Habit.Unsure)
         {
@@ -113,16 +124,19 @@ internal static class TotalReader
 
         // A place believed by itself (shown by the owner, or right on paper after paper): it stands unless the arithmetic
         // of this paper says otherwise. When that arithmetic goes on from it («TOTAL 10.00, DISCOUNT 1.00, NET 9.00»), its end counts.
-        if (proven && best != there)
+        bool sure = trust == 3 && there.Word >= 2.4 && there.Solid >= 1 && !Leads(math, there.Value, best.Value);
+        if (proven && best != there && !sure)
         {
             found.Certain = Leads(math, there.Value, best.Value) && best.Word > 0;
             return found;
         }
-        bool doubt = s.Habit.Unsure || Nothing(s, there, trust == 3) || there.Step || math.PaidOther(there.Value) || math.TakenFrom(there.Value) || Factor(s, known.amount)
+        bool doubt = s.Habit.Unsure || Nothing(s, there, trust == 3) || there.Step && !sure || math.PaidOther(there.Value) || math.TakenFrom(there.Value) || Factor(s, known.amount)
             // OCR: the amount must also stand on another row, or in an equation.
             || !s.Exact && there.Solid == 0 && there.At.Select(a => a.Row).Distinct().Count() < 2
-            || order.Any(c => c != there && !c.Step && (c.Solid >= 2 || c.Solid >= 1 && c.Word >= 2.4 && (trust < 3 || there.Solid == 0)));
+            || !sure && order.Any(c => c != there && !c.Step && (c.Solid >= 2 || c.Solid >= 1 && c.Word >= 2.4 && (trust < 3 || there.Solid == 0)));
         if (trust < 3) doubt |= math.Loose(there.Value) && there.Solid == 0;
+        // Never against the exact sum of the items, printed under them.
+        doubt |= there.Solid == 0 && order.Any(c => c != there && !c.Step && c.Proofs.TryGetValue(ProofKind.Items, out var q) && q.Plain && c.At.Any(a => a.Row > math.ItemsEnd || math.Foot < 0));
         // A row without words is told only by its place: nothing else on the paper may look like the total.
         if (known.place.Key.Count(char.IsLetter) < 2) doubt |= there.Solid == 0 && order.Any(c => c != there && !c.Step && c.Proofs.Values.Any(p => p.Kind != ProofKind.Repeat && (p.Plain || p.Strength >= Enough)));
         found.Value = there.Value;
@@ -178,6 +192,8 @@ internal static class TotalReader
     {
         if (s.Habit.Unsure || best.Step) return false;
         if (best.Proofs.ContainsKey(ProofKind.Code)) return true;
+        // «TOTAL  3 | 600» with no header: 3.600 or 600? Only an amount that also stands alone is sure.
+        if (s.Habit.Decimals == 0 && best.At.All(a => Word(a) < 2.4 || Coins.Beside(s, a) != null) && best.At.Any(a => Coins.Beside(s, a) != null) && !best.At.Any(a => a.Row > math.ItemsEnd && Coins.Beside(s, a) == null)) return false;
         bool word = best.Word >= 2.4;
         int plain = best.Proofs.Values.Count(p => p.Plain && p.Kind != ProofKind.Repeat);
         // What makes it certain: an equation and a word, two equations that do not depend on each other, or an equation
@@ -192,10 +208,12 @@ internal static class TotalReader
         if (!paid && math.TakenFrom(best.Value)) return false;
         // «OFFER 100% -4.000, BALANCE DUE 0.000»: nothing is payable.
         if (Nothing(s, best)) return false;
+        // No word, and another amount with an equation of its own («OLD 20.000, NEW 25.000»): either may be it.
+        if (!word && best.Word < 1.4 && !(paid && best.Solid >= 2) && order.Any(c => c != best && !c.Step && c.Value > best.Value && c.Proofs.Values.Any(p => p.Kind is ProofKind.Items or ProofKind.Foot && p.Strength >= Enough))) return false;
         int row = best.At.Where(a => Word(a) >= 2.4).Select(a => a.Row).DefaultIfEmpty(best.At.Min(a => a.Row)).Min();
         foreach (var c in order)
         {
-            if (c == best || c.Step || c.Word < 2.4 || c.Value * 2 < best.Value && math.TaxOf(c.Value, best.Value)) continue;
+            if (c == best || c.Step || c.Word < 2.4 || c.Value * 2 < best.Value && math.TaxOf(c.Value, best.Value) || c.Solid == 0 && math.Converted(best.Value, c.Value)) continue;
             // Another total with a proof of its own, or a total word further down that nothing explains: a guess.
             if (c.Solid >= 1 || !(paid && best.Solid >= 2) && c.At.Any(a => Word(a) >= 2.4 && a.Row > row)) return false;
         }

@@ -14,6 +14,8 @@ internal sealed class Sheet
     public List<Amount> Amounts = null!;
     /// <summary>The money of each row, in reading order.</summary>
     public List<Amount>[] ByRow = null!;
+    /// <summary>All the numbers of each row, money or not.</summary>
+    public List<Amount>[] Numbers = null!;
     /// <summary>The percentages printed on the paper (0.16 for «16%»).</summary>
     public List<double> Rates = new();
     /// <summary>The first and last row of the items, and the first row after them (-1 when there is none).</summary>
@@ -26,7 +28,8 @@ internal sealed class Sheet
     /// <summary>
     /// The page read by its habit. Two readings when «2 500,00» may be one number or two: the arithmetic chooses.
     /// </summary>
-    public static List<Sheet> Read(ReceiptPage page, int? shopDecimals)
+    /// <param name="cells">How the shop prints its money over two columns (ReaderMemory.Cells), 0 when it does not.</param>
+    public static List<Sheet> Read(ReceiptPage page, int? shopDecimals, int cells = 0)
     {
         var rows = PageText.Read(page);
         Func<string, string>? repair = null;
@@ -40,6 +43,7 @@ internal sealed class Sheet
                 (rows, words, repair) = (fixedRows, n, fix);
             }
         if (page.Exact) Once(rows);
+        if (Coins.Join(rows, cells) is var digits && digits > 0) return new List<Sheet> { Make(page, rows, digits) };
         Money.SplitItems(rows);
         var r = new List<Sheet> { Make(page, rows, shopDecimals) };
         if (rows.Any(x => x.Tokens.Any(t => t.Spaced)))
@@ -81,8 +85,9 @@ internal sealed class Sheet
         s.Habit = Money.Learn(rows, s.Hits, s.Langs, shopDecimals);
         s.Amounts = Money.Read(rows, s.Hits, s.Habit);
         s.ByRow = new List<Amount>[rows.Count];
-        for (int i = 0; i < rows.Count; i++) s.ByRow[i] = new List<Amount>();
-        foreach (var a in s.Amounts) if (a.Money) s.ByRow[a.Row].Add(a);
+        s.Numbers = new List<Amount>[rows.Count];
+        for (int i = 0; i < rows.Count; i++) (s.ByRow[i], s.Numbers[i]) = (new List<Amount>(), new List<Amount>());
+        foreach (var a in s.Amounts) { s.Numbers[a.Row].Add(a); if (a.Money) s.ByRow[a.Row].Add(a); }
         foreach (var row in rows)
             foreach (var t in row.Tokens)
                 if (t.Kind == TokenKind.Percent && Percent(t.Text) is { } p && !s.Rates.Contains(p)) s.Rates.Add(p);
@@ -128,7 +133,7 @@ internal sealed class Sheet
         }
         int last = Foot < 0 ? Rows.Count : Foot;
         for (int r = 0; r < last; r++) if (ByRow[r].Any(a => a.Role == Role.None && a.Units != 0)) ItemsEnd = r;
-        for (int r = 0; r < last; r++) if (Product(Amounts.Where(a => a.Row == r).ToList())) Lines++;
+        for (int r = 0; r < last; r++) if (Product(Numbers[r])) Lines++;
     }
 
     /// <summary>One of the row's amounts is the product of two other numbers of it.</summary>
@@ -146,7 +151,8 @@ internal sealed class Sheet
     /// </summary>
     public Amount? Costs(int r)
     {
-        var row = Amounts.Where(a => a.Row == r && a.Units > 0).ToList();
+        if (Numbers[r].Count < 3) return null;
+        var row = Numbers[r].Where(a => a.Units > 0).ToList();
         if (row.Count is < 3 or > 8) return null;
         for (int i = row.Count - 1; i >= 0; i--)
             if (row[i].Money && row.Any(a => a != row[i] && row.Any(b => b.At > a.At && b != row[i] && Multiplies(a, b, row[i])))) return row[i];
@@ -190,7 +196,7 @@ internal sealed class Sheet
     {
         for (int r = 0; r < Rows.Count; r++)
         {
-            var row = Amounts.Where(a => a.Row == r).ToList();
+            var row = Numbers[r];
             if (row.Any(a => a.Money && a.Units > 0 && Sum(a.Role)) && r > 0 && ByRow.Take(r).Any(b => b.Count > 0)) break;
             if (row.All(a => a.Role == Role.None) || !Product(row)) continue;
             foreach (var a in row) if (a.Role != Role.Discount || !a.Negative) a.Role = Role.None;
@@ -218,7 +224,7 @@ internal sealed class Sheet
         for (int i = k - 1; i >= 0; i--)
         {
             var t = row.Tokens[i];
-            if (t.Kind != TokenKind.Number) continue;
+            if (t.Kind != TokenKind.Number || t.Remark && !a.Token.Remark) continue;
             var between = hits.Where(h => h.From > i && h.To < end).ToList();
             if (between.Count > 0) { mine.InsertRange(0, between); break; }
             // Only words without meaning in between, or nothing: the label may stand before that number («TOTAL 3 45.00»).
@@ -226,7 +232,9 @@ internal sealed class Sheet
             if (ByRow[a.Row].Any(x => x.At == i)) shared = true; else count = true;
             end = i;
         }
-        if (mine.Count == 0) mine.AddRange(hits.Where(h => h.To < end && !row.Tokens.Take(end).Skip(h.To + 1).Any(t => t.Kind == TokenKind.Number)));
+        if (mine.Count == 0) mine.AddRange(hits.Where(h => h.To < end && !row.Tokens.Take(end).Skip(h.To + 1).Any(t => t.Kind == TokenKind.Number && !(t.Remark && !a.Token.Remark))));
+        // «Total charges (VAT 5% included 7.00)  147.00»: the number in the brackets has its label there.
+        if (a.Token.Remark && mine.Any(h => row.Tokens[h.From].Remark)) mine.RemoveAll(h => !row.Tokens[h.From].Remark);
         if (mine.Count > 0)
         {
             // «ITEMS 3  45.00», «TOTAL QTY 1  80.91»: the count, then what the items come to.
@@ -253,7 +261,7 @@ internal sealed class Sheet
         var above = Rows[up];
         if (Hits[up].Count == 0 || ByRow[up].Count > 0 || above.Top + 3.2 * above.Height < Rows[a.Row].Top) return Role.None;
         if (above.Tokens.Any(t => t.Kind == TokenKind.Number)) return Role.None;
-        if (ByRow[a.Row].Count == 1 && Amounts.Count(x => x.Row == a.Row) == 1)
+        if (ByRow[a.Row].Count == 1 && Numbers[a.Row].Count == 1)
         {
             var hits = Hits[up];
             return hits.Any(h => h.Role is Role.Qty or Role.Item) ? Role.None : Resolve(hits, a, false);

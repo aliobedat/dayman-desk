@@ -90,6 +90,11 @@ public sealed class ReaderMemory
     /// when it knows the shop's currency. It decides only what a page leaves open: «12.500» with no currency.
     /// </summary>
     public int? Decimals { get; set; }
+    /// <summary>
+    /// The owner showed a total printed in two cells («3 | 600»): how many digits the small unit has, negative when it stands on
+    /// the left. 0: money stands in one piece.
+    /// </summary>
+    public int Cells { get; set; }
     public List<LearnedPlace> Totals { get; set; } = new();
     public List<LearnedNumber> Numbers { get; set; } = new();
     /// <summary>The last sale papers, newest last.</summary>
@@ -157,7 +162,7 @@ public static class SmartReader
         var codes = TaxCodes.Read(page.Codes);
         TotalFound? best = null;
         bool shown = memory.Totals.Any(p => p.Taught);
-        foreach (var sheet in Sheet.Read(page, memory.Decimals))
+        foreach (var sheet in Sheet.Read(page, memory.Decimals, memory.Cells))
         {
             var place = Places.Find(sheet, memory);
             var t = TotalReader.Read(sheet, place, codes.Total);
@@ -172,6 +177,8 @@ public static class SmartReader
         r.Content = PaperReader.Content(r.Sheet, r.Total, r.Day);
         r.Kind = PaperReader.Kind(r.Sheet, r.Total, codes, memory.Headings);
         if (r.Kind == PaperKind.Sale && Places.Negative(r.Sheet, memory)) r.Kind = PaperKind.Refund;
+        // One word of a report is enough on a paper that does not look like this till's sales.
+        if (r.Kind == PaperKind.Sale && PaperReader.Reports(r.Sheet) >= 1 && Places.Alike(r.Sheet, memory) < 0.5) r.Kind = PaperKind.Report;
         r.Number = NumberReader.Read(r.Sheet, memory, codes, r.Content, r.Total, r.Day);
         return r;
     }
@@ -243,7 +250,8 @@ public static class SmartReader
         // sales is not the invoice's, nor is one that jumps when the other grows.
         if (memory.Numbers.FirstOrDefault(n => n.Taught) is { Grew: 0 } wrong && wrong.Same + wrong.Changed > 0)
         {
-            var better = here.Where(c => His(c) && c.Key != wrong.Key).Select(c => memory.Numbers.First(n => n.Key == c.Key)).FirstOrDefault(n => n.Same == 0 && (n.Grew >= 1 || wrong.Changed == 0 && n.Changed >= 1));
+            bool named = wrong.Changed > 0 && here.Any(c => c.Key == wrong.Key && c.Rank >= 2);
+            var better = here.Where(c => His(c) && c.Key != wrong.Key && (!named || c.Rank >= 2)).Select(c => memory.Numbers.First(n => n.Key == c.Key)).FirstOrDefault(n => n.Same == 0 && (n.Grew >= 1 || wrong.Changed == 0 && n.Changed >= 1));
             if (better != null) { wrong.Taught = false; better.Taught = true; }
         }
         while (memory.Numbers.Count > NumberPlaces) memory.Numbers.Remove(memory.Numbers.OrderBy(n => n.Taught ? 1 : 0).ThenByDescending(n => n.Idle).First());
@@ -263,24 +271,33 @@ public static class SmartReader
     static bool Teach(ReceiptPage page, int invoiceRow, int totalRow, ReaderMemory memory, DateTime now, decimal? total)
     {
         if (page.Runs.Count == 0 || totalRow < 0 || totalRow >= page.Rows.Count || invoiceRow >= page.Rows.Count) return false;
-        var s = Sheet.Read(page, memory.Decimals)[0];
+        var s = Sheet.Read(page, memory.Decimals, memory.Cells)[0];
         int Mine(int pageRow) => s.Rows.FindIndex(r => r.Tokens.Any(t => t.PageRow == pageRow));
         int at = Mine(totalRow);
         if (at < 0 || Places.Shown(s, at, total) is not { } amount) return false;
+        // «TOTAL 3 | 600»: the row he showed holds two cells. They are one amount unless only the plain reading adds up.
+        if (total == null && Coins.Beside(s, amount) is { } two)
+        {
+            var joined = Sheet.Read(page, null, two.shown)[0];
+            bool Adds(Sheet x, long v) => TotalReader.Read(x, null, null) is var t && t.Value == v && t.Best!.Proofs.Values.Any(p => p.Kind != ProofKind.Repeat);
+            if (Places.Shown(joined, at, null) is { } whole && (Adds(joined, whole.Units) || !Adds(s, amount.Units))) (s, amount, memory.Cells) = (joined, whole, two.shown);
+        }
         NumberCandidate? number = null;
         if (invoiceRow >= 0)
         {
             int row = Mine(invoiceRow);
-            // Of several numbers on the row: the one that grew since the sale before, never one that stayed the same, then by its label.
+            // Of several numbers on the row: never one that stayed the same, then by a real label, then the one that grew since the
+            // sale before («Table 16  Invoice 290073», «Customer 51723  Order 41»).
             LearnedNumber? Known(NumberCandidate c) => memory.Numbers.FirstOrDefault(n => n.Key == c.Key);
             bool Grew(NumberCandidate c) => Known(c) is { } n && (n.Grew > 0 || NumberCandidate.Growth(NumberCandidate.Normal(n.Last), c.Text) is > 0 and <= 50);
             var on = row < 0 ? new List<NumberCandidate>() : NumberReader.Collect(s, TaxCodes.Read(page.Codes), c => c.Token.Row == row).Where(c => c.Token.Row == row)
-                .OrderByDescending(Grew).ThenBy(c => Known(c) is { Changed: 0 } n && (n.Same >= 1 || NumberCandidate.Normal(n.Last) == c.Text && memory.Sales > 1) ? 1 : 0)
-                .ThenByDescending(c => c.Rank).ThenByDescending(c => c.Order).ThenByDescending(c => c.Text.Count(char.IsDigit)).ToList();
+                .OrderBy(c => Known(c) is { Changed: 0 } n && (n.Same >= 1 || NumberCandidate.Normal(n.Last) == c.Text && memory.Sales > 1) ? 1 : 0)
+                .ThenByDescending(c => c.Rank >= 2 ? c.Rank : 0).ThenByDescending(Grew).ThenByDescending(c => c.Rank).ThenByDescending(c => c.Order).ThenByDescending(c => c.Text.Count(char.IsDigit)).ToList();
             number = on.FirstOrDefault();
             if (number == null) return false;
             foreach (var c in on.Skip(1).Where(c => Known(c) == null)) memory.Numbers.Add(new LearnedNumber { Key = c.Key, Last = c.Text });
         }
+        if (memory.Cells != 0) memory.Decimals = Math.Abs(memory.Cells);
         memory.Decimals ??= s.Habit.Decimals;
         Places.Learn(s, memory, amount.Units, at, taught: true);
         memory.TaughtNoNumber = invoiceRow < 0;

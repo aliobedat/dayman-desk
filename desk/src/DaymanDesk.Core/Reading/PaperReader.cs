@@ -22,6 +22,25 @@ internal static class PaperReader
 {
     // ---- The kind ----
 
+    /// <summary>
+    /// How many different things of a day's report the paper tells: its own words, and those a receipt may print too («gross
+    /// sales», «returns», «card sales»).
+    /// </summary>
+    public static int Reports(Sheet s)
+    {
+        int n = 0;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (int r = 0; r < s.Rows.Count; r++)
+        {
+            var hits = s.Hits[r];
+            if (hits.Any(h => h.Role == Role.Policy)) continue;
+            bool own = hits.Any(h => h.Role == Role.Report), sum = s.ByRow[r].Count > 0 && s.Rows[r].Tokens.Where(t => t.Kind == TokenKind.Word).Take(4).ToList() is var w
+                && (hits.Any(h => h.Role == Role.Refund) || w.Any(t => t.Canon is "sales" or "مبيعات" or "ventes" or "ventas" or "vendas" or "vendite" or "satis" or "penjualan" or "umsatz" or "продажи" or "فروش"));
+            if ((own || sum) && seen.Add(s.Rows[r].Static)) n++;
+        }
+        return n;
+    }
+
     /// <summary>A heading that says «no sale» but that the owner's own sales carry («DELIVERY ORDER», «سند قبض»).</summary>
     static bool Doubtful(Role r) => r is Role.PreBill or Role.Kitchen or Role.Check or Role.Voucher or Role.Slip;
 
@@ -73,7 +92,7 @@ internal static class PaperReader
         if (totals.Count > 0 && totals.All(a => a.Negative)) refund = true;
         bool proven = total.Best is { } b && b.Solid >= 1;
         if (refund) return PaperKind.Refund;
-        if (report >= 2 && !(report == 2 && total.Certain && s.Lines > 0)) return PaperKind.Report;
+        if (report >= 2 && !(report == 2 && total.Certain && s.Lines > 0) || Reports(s) >= 3) return PaperKind.Report;
         if (!money) return kitchen ? PaperKind.Kitchen : PaperKind.Other;
         if (prebill || check && !paid) return PaperKind.PreBill;
         if (kitchen && !proven) return PaperKind.Kitchen;
