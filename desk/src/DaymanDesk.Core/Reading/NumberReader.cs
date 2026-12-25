@@ -13,6 +13,8 @@ internal sealed class NumberCandidate
     public string Key = "";
     /// <summary>Printed again elsewhere on the paper, or held by a barcode or a tax QR.</summary>
     public bool Twice;
+    /// <summary>A barcode or a tax QR holds it too.</summary>
+    public bool Coded;
     public LearnedNumber? Learned;
 
     /// <summary>The digits at its end, and what stands before them: a number that grows keeps its prefix.</summary>
@@ -84,7 +86,7 @@ internal static class NumberReader
         if (grown.Count > 0) return Found(grown[0], s.Exact || Expected(grown[0], memory) || grown[0].Twice, "grows from paper to paper");
 
         // A barcode or a tax code that is also printed.
-        if (all.FirstOrDefault(c => c.Rank >= 1.2) is { } coded) return Found(coded, true, "printed and in a code");
+        if (all.Where(c => c.Rank > -1 && c.Coded).OrderByDescending(c => c.Rank).FirstOrDefault() is { } coded) return Found(coded, true, "printed and in a code");
         return Made(content, "no number printed", s, total, day, memory.Numbered >= 3);
     }
 
@@ -143,8 +145,8 @@ internal static class NumberReader
             c.Twice = r.Any(x => x != c && Plain(x.Text) == p);
             bool coded = codes.Plain.Any(x => Plain(x) == p || p.Length >= 5 && Plain(x).EndsWith(p, StringComparison.Ordinal)) || codes.Number != null && Plain(codes.Number).EndsWith(p, StringComparison.Ordinal);
             if (!coded) continue;
-            c.Twice = true;
-            if (c.Rank >= 0) c.Rank = Math.Max(c.Rank, codes.Number != null ? 3.5 : 1.2);
+            c.Twice = c.Coded = true;
+            if (c.Rank >= 0 && codes.Number != null) c.Rank = Math.Max(c.Rank, 3.5);
         }
         return r;
     }

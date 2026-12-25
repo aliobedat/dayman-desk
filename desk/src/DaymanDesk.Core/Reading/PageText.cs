@@ -406,7 +406,10 @@ internal static class PageText
         int i = a + 1;
         while (i + 1 < s.Length && s[i] == '.' && char.IsLetter(s[i + 1]) && (i + 2 >= s.Length || !IsWordChar(s[i + 2]))) { sb.Append(s[i + 1]); i += 2; }
         if (sb.Length > 1 && i < s.Length && s[i] == '.') i++;
-        return (i, sb.ToString());
+        string joined = sb.ToString();
+        // «أ.د» for «د.أ»: turned round by the print path.
+        if (joined.Length == 2 && !Lexicon.IsCurrency(joined) && Lexicon.IsCurrency(new string(new[] { joined[1], joined[0] }))) joined = new string(new[] { joined[1], joined[0] });
+        return (i, joined);
     }
 
     /// <summary>«GrandTotal» is two words; «TOTAL» and «Total» are one.</summary>

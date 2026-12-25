@@ -72,7 +72,7 @@ internal static class Money
                     int c = Lexicon.CurrencyDecimals(t.Text);
                     // A currency counts beside a number or among words of money, not inside a sentence («le», «us», «da»).
                     bool near = i > 0 && t.Height * 3 > Math.Abs(t.X - row.Tokens[i - 1].Right) && row.Tokens[i - 1].Kind == TokenKind.Number
-                        || i + 1 < row.Tokens.Count && row.Tokens[i + 1].Kind == TokenKind.Number || foot;
+                        || i + 1 < row.Tokens.Count && row.Tokens[i + 1].Kind == TokenKind.Number || foot || row.Tokens.Count == 1;
                     if (c >= 0 && near && (currency < 0 || c == 3 || c == 0)) currency = c;
                 }
                 if (t.Kind != TokenKind.Number || t.Unit) continue;
