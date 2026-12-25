@@ -105,6 +105,14 @@ public static class SetupPaperTests
         Assert.True(!rig.Memory().TaughtNoNumber, "nobody said that there is none");
         var next = await rig.Paper(Bare(4473, "15.500"));
         Assert.True(next.QrPrinted && next.InvoiceNo == "4473", $"found by its growth: {next.InvoiceNo} {next.Status}");
+
+        // The same receipt again: the reader knows its number from before and names no row. That is no «none» either.
+        var other = new Rig();
+        await other.Paper(Tailor(4471, "35.000"));
+        await other.Paper(Tailor(4471, "35.000"));
+        Assert.Equal(-1, other.Steps.Sales.Single().Result!.InvoiceRow);
+        other.Agent.ConfirmPapers(other.Steps.Sales);
+        Assert.True(!other.Memory().TaughtNoNumber, "a reprint");
     }
 
     public static async Task TestOwnerShowsTheTwoRows()

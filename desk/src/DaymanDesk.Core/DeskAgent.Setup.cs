@@ -60,7 +60,16 @@ public sealed partial class DeskAgent
     {
         foreach (var p in papers.Where(p => p.Page != null && p.Result?.Total != null).ToList())
         {
-            Learn(p.Printer ?? "", m => SetupReader.Confirm(p.Page!, p.Result!, m, TillTime));
+            Learn(p.Printer ?? "", m =>
+            {
+                var (none, shown) = (m.TaughtNoNumber, m.Numbers.Where(n => n.Taught).ToList());
+                SmartReader.Confirm(p.Page!, p.Result!, m, TillTime);
+                if (p.Result!.InvoiceRow >= 0) return;
+                // «بلا رقم» left standing is not his word that his papers print none: only the button of PickRowsForm says that. The
+                // reader may still find the number that grows from paper to paper, and the cashier's entry of it must meet ours.
+                m.TaughtNoNumber = none;
+                foreach (var n in shown) n.Taught = true;
+            });
             if (!p.Result!.Certain) Forget(p.Printer ?? "");
         }
     }
@@ -108,23 +117,4 @@ public sealed partial class DeskAgent
         Lines = read.Page!.Lines, InvoiceLine = r.InvoiceRow, TotalLine = r.TotalRow, InvoiceNo = r.InvoiceNo, Total = r.Total, At = Amman.Now,
         FromImage = read.Kind == ReceiptKind.Image, Page = read.Page, Printer = printer,
     };
-}
-
-/// <summary>
-/// Stands in for SmartReader.Confirm(page, result, memory, now) until the reader has it: the rows it read are taught as they are.
-/// A paper without a number is not «this shop prints none»: only the owner's own words say that, and the reader may still find
-/// the number that grows from paper to paper.
-/// </summary>
-static class SetupReader
-{
-    public static void Confirm(ReceiptPage page, ReadResult r, ReaderMemory memory, DateTime now)
-    {
-        if (r.TotalRow < 0) return;
-        var (none, numbers) = (memory.TaughtNoNumber, memory.Numbers.Where(n => n.Taught).ToList());
-        bool number = !r.InvoiceMade && r.InvoiceRow >= 0;
-        SmartReader.Teach(page, number ? r.InvoiceRow : -1, r.TotalRow, memory, now);
-        if (number) return;
-        memory.TaughtNoNumber = none;
-        foreach (var n in numbers) n.Taught = true;
-    }
 }
