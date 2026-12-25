@@ -6,10 +6,10 @@ internal static class Places
     const int Most = 12;
 
     /// <summary>
-    /// How far a place is believed without any arithmetic: the owner showed it (3), it held the proven total on two papers and
-    /// was not wrong since (2), or it was the best guess on six papers in a row (1).
+    /// How far a place is believed without any arithmetic: the owner showed it and no paper said otherwise (3), it held the
+    /// proven total on two papers and was not wrong since (2), or it was the best guess on six papers in a row (1).
     /// </summary>
-    public static int Trust(LearnedPlace p) => p.Taught ? 3 : p.Wins >= 2 && p.Losses * 5 <= p.Wins ? 2 : p.Guesses >= 6 && p.Losses == 0 ? 1 : 0;
+    public static int Trust(LearnedPlace p) => p.Taught && p.Losses == 0 ? 3 : p.Wins >= 2 && p.Losses * 5 <= p.Wins ? 2 : p.Guesses >= 6 && p.Losses == 0 ? 1 : 0;
 
     /// <summary>The amount at the place this shop's papers were seen to hold the total, null when none of the places is on this paper.</summary>
     public static (Amount amount, LearnedPlace place)? Find(Sheet s, ReaderMemory memory)

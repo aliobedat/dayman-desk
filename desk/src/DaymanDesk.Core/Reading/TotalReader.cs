@@ -89,30 +89,45 @@ internal static class TotalReader
             found.Certain = true;
             return found;
         }
-        if (order.Count > 1 && best.Score - order[1].Score < 1) return found;
-        found.Certain = Certain(best, order, math, s) && (place == null || best.Learned || best.Proofs.ContainsKey(ProofKind.Code));
+        // What this paper proves by itself.
+        bool proven = (order.Count < 2 || best.Score - order[1].Score >= 1) && Certain(best, order, math, s);
         // A tax QR that names another amount (beyond a cash rounding): one of the two is misread or not of this sale.
-        if (code is { } said && Math.Abs(said * 1000 - best.Value) > s.Grid) found.Certain = false;
+        if (code is { } said && Math.Abs(said * 1000 - best.Value) > s.Grid) proven = false;
+        found.Certain = proven && (place == null || best.Learned || best.Proofs.ContainsKey(ProofKind.Code));
         // OCR: the total has one digit wrong, and two equations agree on the value that differs from it by just that digit.
-        if (!s.Exact && !found.Certain && best.Word >= 2.4 && best.Solid == 0 && !s.Habit.Unsure)
+        if (!s.Exact && !proven && best.Word >= 2.4 && best.Solid == 0 && !s.Habit.Unsure)
         {
             var fits = math.Agreed().Where(v => OneDigit(v, best.Value)).Distinct().ToList();
             if (fits.Count == 1) { found.Value = fits[0]; found.Certain = true; found.Why = "one digit repaired: items and payment agree"; return found; }
         }
+        if (found.Certain || place is not { } known || Places.Trust(known.place) is var trust && trust == 0 || !all.TryGetValue(known.amount.Units, out var there)) return found;
+
         // A place believed by itself (shown by the owner, or right on paper after paper): it stands unless the arithmetic
-        // of this paper says otherwise. OCR: the amount must also stand on another row, or in an equation.
-        if (place is { } known && !(found.Certain && best.Learned) && Places.Trust(known.place) is var trust && trust > 0 && all.TryGetValue(known.amount.Units, out var there))
+        // of this paper says otherwise. When that arithmetic goes on from it («TOTAL 10.00, DISCOUNT 1.00, NET 9.00»), its end counts.
+        if (proven && best != there)
         {
-            bool doubt = s.Habit.Unsure || found.Certain || Nothing(s, there) || !s.Exact && there.Solid == 0;
-            if (trust < 3) doubt |= there.Step || math.PaidOther(there.Value) || order.Any(c => c != there && !c.Step && (c.Solid >= 2 || c.Solid >= 1 && c.Word >= 2.4)) || math.Loose(there.Value) && there.Solid == 0;
-            found.Value = there.Value;
-            found.Best = there;
-            found.Row = known.amount.Token.PageRow;
-            found.SheetRow = known.amount.Row;
-            found.Certain = !doubt;
-            found.Why = trust == 3 ? "the place the shop showed" : trust == 2 ? "the place of the proven totals" : "the same place on paper after paper";
+            found.Certain = Leads(math, there.Value, best.Value) && best.Word > 0;
+            return found;
         }
+        bool doubt = s.Habit.Unsure || Nothing(s, there) || there.Step || math.PaidOther(there.Value)
+            // OCR: the amount must also stand on another row, or in an equation.
+            || !s.Exact && there.Solid == 0
+            || order.Any(c => c != there && !c.Step && (c.Solid >= 2 || c.Solid >= 1 && c.Word >= 2.4 && (trust < 3 || there.Solid == 0)));
+        if (trust < 3) doubt |= math.Loose(there.Value) && there.Solid == 0;
+        found.Value = there.Value;
+        found.Best = there;
+        found.Row = known.amount.Token.PageRow;
+        found.SheetRow = known.amount.Row;
+        found.Certain = !doubt;
+        found.Why = trust == 3 ? "the place the shop showed" : trust == 2 ? "the place of the proven totals" : "the same place on paper after paper";
         return found;
+    }
+
+    /// <summary>The charges printed on the paper lead from one value to the other.</summary>
+    static bool Leads(Arithmetic math, long from, long to)
+    {
+        for (int i = 0; i < 5 && math.Steps.TryGetValue(from, out var next); i++) { if (next.to == to) return true; from = next.to; }
+        return false;
     }
 
     static bool OneDigit(long a, long b)

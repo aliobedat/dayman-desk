@@ -216,7 +216,8 @@ public static class SmartReader
 
     static void LearnNumbers(Sheet s, Reading r, ReaderMemory memory)
     {
-        var here = NumberReader.Collect(s, r.Codes).Where(c => c.Rank > -1).GroupBy(c => c.Key).Select(g => g.First()).ToList();
+        // (The owner's own row is followed whatever its label says.)
+        var here = NumberReader.Collect(s, r.Codes).Where(c => c.Rank > -1 || memory.Numbers.Any(n => n.Taught && n.Key == c.Key)).GroupBy(c => c.Key).Select(g => g.First()).ToList();
         foreach (var n in memory.Numbers) n.Idle++;
         foreach (var c in here)
         {
