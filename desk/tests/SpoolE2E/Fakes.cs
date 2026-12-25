@@ -61,12 +61,12 @@ sealed class FakeServer
 sealed class FakePrinter
 {
     readonly MemoryStream _paper = new();
-    readonly int _bytesPerSecond;
+    public int BytesPerSecond { get; set; }
     long _last = Environment.TickCount64;
 
     public FakePrinter(int port, int bytesPerSecond)
     {
-        _bytesPerSecond = bytesPerSecond;
+        BytesPerSecond = bytesPerSecond;
         var l = new TcpListener(IPAddress.Loopback, port);
         l.Server.ReceiveBufferSize = 4096;
         l.Start();
@@ -83,13 +83,13 @@ sealed class FakePrinter
 
     void Take(NetworkStream s)
     {
-        var b = new byte[Math.Max(256, _bytesPerSecond / 20)];
+        var b = new byte[Math.Max(256, BytesPerSecond / 20)];
         int n;
         while ((n = s.Read(b, 0, b.Length)) > 0)
         {
             lock (_paper) _paper.Write(b, 0, n);
             Interlocked.Exchange(ref _last, Environment.TickCount64);
-            Thread.Sleep(1000 * n / _bytesPerSecond);
+            Thread.Sleep(1000 * n / BytesPerSecond);
         }
     }
 

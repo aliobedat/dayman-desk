@@ -23,9 +23,12 @@ static class Program
     static readonly string Data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "DaymanDesk");
     static readonly string Work = Path.Combine(Path.GetTempPath(), "dayman-e2e");
     static string _exe = "";
-    /// <summary>The fake printers get their bytes (not on every Windows: a TCP port to this very PC may stay silent).</summary>
-    static bool _paper = true;
-    static int _failed, _passed;
+    /// <summary>
+    /// This Windows prints a RAW job on the test's printers. Where it does not (Windows on ARM has only the PCL6 class driver, which
+    /// refuses them with or without Desk), the same tills print the same receipts by drawing, and Windows' print log tells the order.
+    /// </summary>
+    static bool _raw = true;
+    static int _failed, _passed, _skipped;
     static FakeServer _server = null!;
     /// <summary>Every sale printed: its number and what the server must get.</summary>
     static readonly Dictionary<int, decimal> Printed = new();
@@ -40,7 +43,7 @@ static class Program
         try { Run(); }
         catch (Exception ex) { Check("the test ran to its end", false, ex.ToString()); }
         finally { ShowLog(); }
-        Say($"===== {_passed} passed, {_failed} failed");
+        Say($"===== {_passed} passed, {_failed} failed, {_skipped} skipped (this Windows cannot run them)");
         return _failed == 0 ? 0 : 1;
     }
 
@@ -83,15 +86,23 @@ static class Program
         Till("gdiplus", V3, ar: false, rawOnly: true);
         Till("picture", V3, ar: false);
         if (Browser() != null) { Till("chrome", V3, ar: true); Till("chrome", V4, ar: false); }
-        Set(Direct, SpoolNative.AttrDirect | SpoolNative.AttrRawOnly);
+        Set(Direct, SpoolNative.AttrDirect);
+        Set(Direct, SpoolNative.AttrRawOnly);
         foreach (var t in tills.Where(t => t.RawOnly)) Set(t.Name, SpoolNative.AttrRawOnly);
         var before = Attributes();
         Say("before: " + Show(before));
 
-        // Do the fake printers get paper at all, without the program?
+        // What this Windows prints on the test's printers, before Desk ever ran.
         Raw(Slow, "probe", Lines(new[] { "probe" }));
-        _paper = Until(15, () => slow.Bytes.Length > 0);
-        if (!_paper) { Say("NOTE: this Windows sends nothing to a TCP port of its own: the order is taken from its print log, not from paper"); Diagnose(Slow); }
+        _raw = Until(20, () => slow.Bytes.Length > 0);
+        if (!_raw)
+        {
+            Skip("everything printed as RAW text", "this Windows refuses a RAW job on this driver, and Desk is not running yet. The same tills print by drawing instead");
+            Diagnose(Slow);
+            foreach (var p in new[] { slow, fast, fresh, arabic }) p.BytesPerSecond = 60_000; // a drawn page is 40 KB
+            Draw(Slow, "gdiplus", false, "probe", Shops.English(1, DateTime.Now).Rows);
+            Check("the test's printer prints a drawn page", Until(30, () => slow.Bytes.Length > 0));
+        }
         Until(15, () => Left().Length == 0);
         slow.Tear();
         Say($"print log: {string.Join(", ", Documents(Slow))}");
@@ -107,7 +118,8 @@ static class Program
 
         // One receipt with a drawer kick right behind it, then the same receipt again.
         int one = Print(Slow);
-        Raw(Slow, "kick", new byte[] { 0x1B, 0x70, 0, 25, 250 });
+        if (_raw) Raw(Slow, "kick", new byte[] { 0x1B, 0x70, 0, 25, 250 });
+        else Skip("a drawer kick right behind a receipt", "it is a RAW job");
         Settle(slow);
         Expect("one receipt", Slow, slow, $"R{one} Q{one}");
         Print(Slow, one);
@@ -123,19 +135,28 @@ static class Program
                 Settle(paper);
                 Expect($"six receipts {gap} ms apart, {name}", printer, paper, string.Join(" ", sent.Select(i => $"R{i} Q{i}")), mayMiss: printer != Slow);
             }
-        Check("a POS that sends its own text keeps «advanced printing features» off", (Attributes()[Direct] & SpoolNative.AttrRawOnly) != 0);
+        const string keeps = "a POS that sends its own text keeps «advanced printing features» off";
+        if (_raw && (before[Direct] & SpoolNative.AttrRawOnly) != 0) Check(keeps, (Attributes()[Direct] & SpoolNative.AttrRawOnly) != 0);
+        else Skip(keeps, "they cannot be switched off on this driver");
 
         int before1 = Print(Slow);
-        Raw(Slow, "kitchen", Lines(new[] { "KITCHEN ORDER 55", "2 x Burger no onion please", "1 x Cola" }));
+        var ticket = new[] { "KITCHEN ORDER 55", "2 x Burger no onion please", "1 x Cola" };
+        if (_raw) Raw(Slow, "kitchen", Lines(ticket));
+        else Draw(Slow, "gdiplus", false, "kitchen", ticket.Select(l => new[] { (0, l) }));
         int after1 = Print(Slow);
         Settle(slow);
         Expect("a kitchen ticket between two receipts", Slow, slow, $"R{before1} Q{before1} K R{after1} Q{after1}");
 
         // The two halves of one receipt as two jobs.
-        var halves = NewSale(Slow).Lines();
-        int half = Next[Slow];
-        Raw(Slow, "head", Lines(halves.Take(4).ToArray()));
-        Raw(Slow, "POS " + half, Lines(halves.Skip(4).ToArray()));
+        var halves = NewSale(Slow);
+        int half = halves.No;
+        void Half(string name, Range part)
+        {
+            if (_raw) Raw(Slow, name, Lines(halves.Lines()[part]));
+            else Draw(Slow, "gdiplus", false, name, halves.Rows.Take(part));
+        }
+        Half("head", ..4);
+        Half("POS " + half, 4..);
         Settle(slow, 6000);
         Expect("a receipt sent as two jobs", Slow, slow, $"R{half} Q{half}");
 
@@ -202,11 +223,12 @@ static class Program
     static readonly HashSet<string> Arabic = new() { ArabicRaw };
     static bool IsArabic(string till) => Arabic.Contains(till);
 
-    /// <summary>A receipt as the POS's own ESC/POS text; its number.</summary>
+    /// <summary>A receipt as the POS's own ESC/POS text (or drawn, where Windows prints no RAW job); its number.</summary>
     static int Print(string printer, int no = 0)
     {
         var s = NewSale(printer, no);
-        Raw(printer, "POS " + s.No, IsArabic(printer) ? ArabicLines(s.Lines(fromRight: true)) : Lines(s.Lines()));
+        if (!_raw) Draw(printer, "gdiplus", IsArabic(printer), "POS " + s.No, s.Rows);
+        else Raw(printer, "POS " + s.No, IsArabic(printer) ? ArabicLines(s.Lines(fromRight: true)) : Lines(s.Lines()));
         return s.No;
     }
 
@@ -232,8 +254,8 @@ static class Program
         paper.Tear();
     }
 
-    /// <summary>What came out of a printer since the last question: read from its paper, or (without paper) from Windows' print log.</summary>
-    static List<string> Order(string printer, FakePrinter paper) => _paper ? paper.Order() : Documents(printer).Select(Token).OfType<string>().ToList();
+    /// <summary>What came out of a printer since the last question: read from its paper, or (drawn) from Windows' print log.</summary>
+    static List<string> Order(string printer, FakePrinter paper) => _raw ? paper.Order() : Documents(printer).Select(Token).OfType<string>().ToList();
 
     static string? Token(string document) => document.StartsWith("POS ") ? "R" + document[4..] : document == "Dayman QR" ? "Q" : document == "kitchen" ? "K" : null;
 
@@ -277,7 +299,7 @@ static class Program
             for (int i = 0; i < count; i++) Sold(sales[i], i == 0 ? free : i);
             foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(browser))) try { p.Kill(true); } catch (Exception) { }
         }
-        else for (int i = 0; i < count; i++) { var s = NewSale(t.Name); Draw(t, s); Sold(s, i); }
+        else for (int i = 0; i < count; i++) { var s = NewSale(t.Name); Draw(t.Name, t.Way, t.Arabic, "POS " + s.No, s.Rows); Sold(s, i); }
 
         var missing = sent.Skip(free).Where(no => !Got(no)).ToList();
         Check($"{what}: every sale after the first {free} is registered", missing.Count == 0, "missing " + string.Join(" ", missing));
@@ -285,7 +307,7 @@ static class Program
         Say($"   read from the first papers: {sent.Take(free).Count(Got)} of {free}");
         Settle(t.Paper);
         // The classic driver writes each page's name on it (PostScript); of the others Windows' print log tells.
-        var order = t.V3 && _paper ? t.Paper.Order().Where(o => o[0] == 'T').Select(o => o[2..]).ToList() : Documents(t.Name).Where(d => Token(d) != null).ToList();
+        var order = t.V3 ? t.Paper.Order().Where(o => o[0] == 'T').Select(o => o[2..]).ToList() : Documents(t.Name).Where(d => Token(d) != null).ToList();
         Say($"   printed: {string.Join(", ", order)} ({t.Paper.Bytes.Length} B on paper)");
         bool right = order.Count(o => o == "Dayman QR") == sent.Count(Got);
         foreach (var no in sent)
@@ -307,7 +329,7 @@ static class Program
         {
             var job = File.ReadAllBytes(f);
             var c = SpoolReader.Read(job, new GdiGlyphMap());
-            var read = c.Outlines.Count >= 20 ? OutlineReader.Read(c.Outlines, fonts) : null;
+            var read = c.Outlines.Count >= 20 ? OutlineReader.Read(c, fonts) : null;
             Say($"   job {Path.GetFileNameWithoutExtension(f)}: {c.Kind} {c.Why} {(read == null ? "" : (read.Exact ? "EXACT " : "in doubt ") + read.Why)}");
             foreach (var l in (read?.Page() ?? c.Page)?.Lines ?? Array.Empty<string>()) Say("      " + l);
             using var ms = new MemoryStream();
@@ -320,34 +342,35 @@ static class Program
         }
     }
 
-    static void Draw(DrawnTill t, Sale s)
+    static void Draw(string printer, string way, bool arabic, string name, IEnumerable<(int Column, string Text)[]> sale)
     {
-        using var d = new PrintDocument { DocumentName = "POS " + s.No, PrintController = new StandardPrintController() };
-        d.PrinterSettings.PrinterName = t.Name;
+        var rows = sale.ToList();
+        using var d = new PrintDocument { DocumentName = name, PrintController = new StandardPrintController() };
+        d.PrinterSettings.PrinterName = printer;
         d.PrintPage += (_, e) =>
         {
             var g = e.Graphics!;
-            if (t.Way == "picture")
+            if (way == "picture")
             {
-                using var b = new Bitmap(576, 60 + s.Rows.Count * 34);
+                using var b = new Bitmap(576, 60 + rows.Count * 34);
                 using (var p = Graphics.FromImage(b))
                 {
                     p.Clear(Color.White);
                     p.TextRenderingHint = System.Drawing.Text.TextRenderingHint.SingleBitPerPixelGridFit;
-                    Pieces(s, 13.5f, 34, (text, x, y, right) => { using var f = new Font("Arial", 22, GraphicsUnit.Pixel); p.DrawString(text, f, Brushes.Black, right ? x - p.MeasureString(text, f).Width : x, y); });
+                    Pieces(rows, 13.5f, 34, (text, x, y, right) => { using var f = new Font("Arial", 22, GraphicsUnit.Pixel); p.DrawString(text, f, Brushes.Black, right ? x - p.MeasureString(text, f).Width : x, y); });
                 }
                 g.DrawImage(b, 0, 0, 280, 280 * b.Height / b.Width);
                 return;
             }
-            using var font = new Font(t.Way == "gdiplus" ? "Arial" : "Tahoma", 9);
-            Pieces(s, 6.6f, 17, (text, x, y, right) =>
+            using var font = new Font(way == "gdiplus" ? "Arial" : "Tahoma", 9);
+            Pieces(rows, 6.6f, 17, (text, x, y, right) =>
             {
-                if (t.Way == "gdiplus")
-                    using (var f = new StringFormat(t.Arabic ? StringFormatFlags.DirectionRightToLeft : 0) { Alignment = right != t.Arabic ? StringAlignment.Far : StringAlignment.Near })
+                if (way == "gdiplus")
+                    using (var f = new StringFormat(arabic ? StringFormatFlags.DirectionRightToLeft : 0) { Alignment = right != arabic ? StringAlignment.Far : StringAlignment.Near })
                         g.DrawString(text, font, Brushes.Black, x, y, f);
                 else
                 {
-                    var flags = System.Windows.Forms.TextFormatFlags.NoPadding | (t.Arabic ? System.Windows.Forms.TextFormatFlags.RightToLeft : 0);
+                    var flags = System.Windows.Forms.TextFormatFlags.NoPadding | (arabic ? System.Windows.Forms.TextFormatFlags.RightToLeft : 0);
                     int w = System.Windows.Forms.TextRenderer.MeasureText(g, text, font, Size.Empty, flags).Width;
                     System.Windows.Forms.TextRenderer.DrawText(g, text, font, new Point((int)(right ? x - w : x), (int)y), Color.Black, flags);
                 }
@@ -357,10 +380,10 @@ static class Program
     }
 
     /// <summary>Each piece of a sale at its place: x is its left end, or its right end for a column that ends there.</summary>
-    static void Pieces(Sale s, float column, float row, Action<string, float, float, bool> draw)
+    static void Pieces(List<(int Column, string Text)[]> rows, float column, float row, Action<string, float, float, bool> draw)
     {
-        for (int y = 0; y < s.Rows.Count; y++)
-            foreach (var (c, text) in s.Rows[y])
+        for (int y = 0; y < rows.Count; y++)
+            foreach (var (c, text) in rows[y])
                 draw(text, 4 + (c >= 0 ? c : 43 + c) * column, 6 + y * row, c < 0);
     }
 
@@ -404,7 +427,7 @@ static class Program
 
     static void Expect(string what, string printer, FakePrinter paper, string want, bool mayMiss = false)
     {
-        if (!_paper)
+        if (!_raw)
         {
             // Every receipt that should have a slip was registered; the print log tells the order, not whose slip it is.
             var missing = want.Split(' ').Where(x => x[0] == 'Q').Select(x => x[1..]).Where(no => !Until(20, () => _server.Of("/receipt").Any(r => r.GetProperty("invoiceNo").GetString() == no))).ToList();
@@ -431,6 +454,9 @@ static class Program
         Say((ok ? "PASS " : "FAIL ") + what + (ok || detail.Length == 0 ? "" : "\n        " + detail));
     }
 
+    /// <summary>A check that this Windows cannot run, with or without Desk: said out loud, never counted as passed.</summary>
+    static void Skip(string what, string why) { _skipped++; Say($"SKIP {what}: {why}"); }
+
     static void Empty(string what)
     {
         string left = "";
@@ -448,7 +474,7 @@ static class Program
     /// <summary>Waits until the paper stopped growing for a while.</summary>
     static void Settle(FakePrinter paper, int quietMs = 3500)
     {
-        if (!_paper) { Thread.Sleep(quietMs); Until(20, () => Left().Length == 0); return; }
+        if (!_raw) { Thread.Sleep(quietMs); Until(120, () => Left().Length == 0); return; }
         int size = -1;
         var quiet = Stopwatch.StartNew();
         var all = Stopwatch.StartNew();
