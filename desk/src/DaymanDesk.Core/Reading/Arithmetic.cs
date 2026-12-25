@@ -121,7 +121,8 @@ internal sealed class Arithmetic
                     // On one row, or one number a row close to each other.
                     bool row = a.Row == c.Row && b.Row == c.Row;
                     if (!row && (!Alone(a) || !Alone(b) || !Alone(c) || Math.Max(a.Row, Math.Max(b.Row, c.Row)) - Math.Min(a.Row, Math.Min(b.Row, c.Row)) != 2)) continue;
-                    if (values.All(v => v == a.Units || v == b.Units || v == c.Units)) found.Add(c.Units);
+                    // The other money is these two numbers themselves, not some of the same value («Cola 3 0.500 1.500» under a «Burger 1.500», TOTAL 3.000).
+                    if (money.All(m => m == a || m == b || m.Units == c.Units)) found.Add(c.Units);
                 }
         if (found.Count == 1) Product = found.First();
         bool Alone(Amount a) => _s.Rows[a.Row].Tokens.Count(t => t.Kind is not (TokenKind.Word or TokenKind.Mark)) == 1;
