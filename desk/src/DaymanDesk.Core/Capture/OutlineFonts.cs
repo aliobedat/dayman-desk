@@ -103,9 +103,11 @@ public sealed class OutlineFonts
         for (char c = '\u0660'; c <= '\u0669'; c++) s.Append(c);
         for (char c = '\u06F0'; c <= '\u06F9'; c++) s.Append(c);
         for (char c = '\uFE80'; c <= '\uFEFC'; c++) s.Append(c);
-        s.Append("\u060C\u061B\u061F\u066A\u066B\u066C\u00D7\u2013\u2014\u2022\u20AC\u00A3\u00A5\u00B0\u00B7\u2019\u201C\u201D\u2026\u20BA\u20B9");
+        for (char c = '\u064B'; c <= '\u0652'; c++) s.Append(c);
+        s.Append("\uFB00\uFB01\uFB02\uFB03\uFB04\uFD3C\uFD3D\uFDF2\u060C\u061B\u061F\u066A\u066B\u066C\u00D7\u2013\u2014\u2022\u20AC\u00A3\u00A5\u00B0\u00B7\u2019\u201C\u201D\u2026\u20BA\u20B9");
         for (char c = '\u0621'; c <= '\u064A'; c++) if (c is < '\u063B' or > '\u0640') s.Append(c);
-        for (char c = '\u00C0'; c <= '\u017E'; c++) if (c != '\u00D7' && c != '\u00F7') s.Append(c);
+        for (char c = '\u00C0'; c <= '\u00FF'; c++) if (c != '\u00D7' && c != '\u00F7') s.Append(c);
+        s.Append("\u011E\u011F\u0130\u0131\u015E\u015F\u0152\u0153");
         s.Append("\uFB56\uFB57\uFB58\uFB59\uFB7A\uFB7B\uFB7C\uFB7D\uFB8E\uFB8F\uFB90\uFB91\uFB92\uFB93\uFB94\uFB95\uFBFC\uFBFD\uFBFE\uFBFF");
         return s.ToString();
     }
