@@ -34,7 +34,7 @@ jobs:
         run: |
           $d = "desk/src/DaymanDesk.App/tessdata"
           New-Item -ItemType Directory -Force $d | Out-Null
-          foreach ($l in "ara", "eng") { Invoke-WebRequest "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/$l.traineddata" -OutFile "$d/$l.traineddata" }
+          foreach ($l in "ara", "eng") { Invoke-WebRequest "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/$l.traineddata" -OutFile "$d/$l.traineddata" -MaximumRetryCount 8 -RetryIntervalSec 10 }
 
       - name: Build
         shell: pwsh
