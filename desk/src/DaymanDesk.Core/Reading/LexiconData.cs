@@ -65,7 +65,7 @@ ar Card بطاقة|فيزا|شبكة|مدى|ماستر|ماستر كارد|بط�
 ar Change الباقي|المتبقي|الباقي للزبون|الباقي للعميل|الفكة|الراجع|المبلغ المتبقي|المبلغ الباقي|الباقي نقدا|الباقي المستحق|باقي المبلغ|المرجع للزبون|المرجع للعميل|المرتجع للزبون|المرتجع للعميل|الراجع للزبون|الراجع للعميل
 ar Balance الرصيد
 ar Debt الرصيد السابق|ذمة|ذمم|الدين السابق|الرصيد الحالي|رصيد العميل|الرصيد الجديد|حساب سابق|الدين|مجموع الذمة|الرصيد بعد
-ar Points نقاط|نقطة|رصيد النقاط|نقاط الولاء|مجموع النقاط|إجمالي النقاط
+ar Points نقاط|نقطة|رصيد النقاط|نقاط الولاء|مجموع النقاط|إجمالي النقاط|نقاط هذه الزيارة|رصيدك من النقاط|نقاطك|النقاط المكتسبة
 ar Qty عدد|الكمية|عدد الأصناف|عدد القطع|عدد المواد|إجمالي الكمية|مجموع الكميات|إجمالي الكميات|مجموع الكمية|الكميات|القطع|حبة|حبات|مجموع القطع|إجمالي القطع|عدد السلع|عدد الوجبات|عدد الأشخاص|الأشخاص|إجمالي العدد|مجموع العدد|عدد المنتجات|كمية الأصناف|إجمالي عدد الأصناف
 ar Item الصنف|الأصناف|البيان|السعر|سعر الوحدة|المادة|الوصف|السلعة|الوحدة|المنتج|اسم الصنف|اسم المادة|السعر الإفرادي|إفرادي|التفاصيل|سعر القطعة
 ar Incl شامل|شاملة|يشمل|شاملا|متضمن|متضمنة|بعد|مع|مشمول
@@ -106,7 +106,7 @@ tr Card temassız|kredi kartı|kredi|banka kartı|k kartı|kart|kredi k|kkartı|
 tr Change para üstü|paraüstü|üstü|p üstü|kalan|para üstü tl
 tr Balance bakiye
 tr Debt önceki bakiye|devreden|eski bakiye
-tr Points puan|kazanılan puan|toplam puan
+tr Points puan|kazanılan puan|toplam puan|puan bakiyesi
 tr Qty adet|miktar|toplam adet|ürün sayısı|ürün adedi|kalem|adedi|toplam miktar|kişi sayısı|kişi|toplam ürün|ad
 tr Item ürün|açıklama|fiyat|birim fiyat|birim|cinsi|ürün adı|b fiyat|malzeme
 tr Incl dahil|dahildir|sonrası
@@ -145,7 +145,7 @@ fr Card carte bancaire|cb|carte bleue|carte|carte de crédit|cb emv|sans contact
 fr Change rendu|monnaie|monnaie rendue|rendu monnaie|à rendre|monnaie à rendre|rendu espèces|rendu client
 fr Balance solde
 fr Debt ancien solde|solde précédent|nouveau solde
-fr Points point fidélité|points fidélité|solde points
+fr Points point fidélité|points fidélité|solde points|points cumulés|vos points|points acquis
 fr Qty nombre d articles|nb articles|articles|article s|article|qté|quantité|nbre articles|nb d articles|nombre articles|couverts|nb couverts|nombre de couverts|total articles|pièces|nb lignes
 fr Item désignation|libellé|prix|prix unitaire|pu|p u|produit|pu ttc|p u ttc
 fr Incl compris|inclus|incluse|comprise|toutes taxes comprises|dont
@@ -187,7 +187,7 @@ es Change cambio|vuelto|su cambio|devuelta|vueltas|su vuelto|a devolver|devuelto
 es Balance saldo
 es Debt saldo anterior|saldo pendiente|saldo actual|deuda|nuevo saldo
 es Tip propina sugerida|sugerencia de propina|propinas sugeridas
-es Points puntos|puntos acumulados|total puntos
+es Points puntos|puntos acumulados|total puntos|saldo de puntos|sus puntos|puntos ganados
 es Qty cantidad|cant|artículos|total artículos|no artículos|unidades|núm artículos|total unidades|no de artículos|cant artículos|uds|piezas|total piezas|comensales|personas|articulos vendidos|total items vendidos|no de items|total productos|nro items
 es Item descripción|precio|producto|precio unitario|p unit|p unitario|concepto|detalle|pvp|artículo|ud|v unit|vr unit
 es Incl incluido|incluidos|incluye|con|incluida
@@ -226,7 +226,7 @@ pt Card cartão|cartão de crédito|cartão de débito|cartão crédito|cartão 
 pt Change troco|troco r|valor do troco
 pt Balance saldo
 pt Debt saldo devedor|fiado
-pt Points pontos|total de pontos|saldo de pontos
+pt Points pontos|total de pontos|saldo de pontos|pontos acumulados
 pt Qty quantidade|qtd|qtde|total de itens|qtd total de itens|qtd itens|itens|no de artigos|artigos|total artigos|número de artigos|peças|qtde total de itens|qtd de itens|quantidade de itens|quantidade total de itens|total itens|qtd artigos|no artigos|pessoas
 pt Item descrição|preço|artigo|produto|valor unitário|vl unit|vl item|vl total|preço unitário|un|valor item|vl tot
 pt Incl incluído|incluídos|incluso|inclui|com
@@ -263,7 +263,7 @@ de Card karte|ec karte|ec|kartenzahlung|girocard|kreditkarte|ec cash|giro|ec las
 de Change rückgeld|zurück|wechselgeld|rückgeld bar|retour|rückgabe|rueckgeld|zurueck
 de Balance saldo
 de Debt guthaben|restguthaben|offener betrag|kontostand
-de Points punkte|treuepunkte|gesammelte punkte
+de Points punkte|treuepunkte|gesammelte punkte|punktestand|punkte gesamt|punktesaldo|bonuspunkte
 de Qty menge|anzahl|artikelanzahl|anzahl artikel|posten|stück|stk|anz|artikel|anzahl posten|gesamtanzahl|summe artikel|personen|gäste|positionen
 de Item bezeichnung|einzelpreis|e preis|einzel|artikelbezeichnung|beschreibung|ep|ware
 de Incl inkl|enthalten|inklusive|einschl|einschließlich|darin|enth|davon|enthaltene
@@ -298,7 +298,7 @@ it Paid pagato|importo pagato|totale pagato|ricevuto|pagamento|buoni pasto|non r
 it Cash contanti|contante|pagamento contante|pagamento contanti|in contanti|pagato contanti
 it Card senza contatto|carta|bancomat|carta di credito|carta di debito|pagamento elettronico|elettronico|pagobancomat|carta credito|carta debito|pagato elettronico
 it Change resto|resto euro|resto contanti|resto eur
-it Points punti|totale punti|saldo punti
+it Points punti|totale punti|saldo punti|punti accumulati|punti fedeltà
 it Qty quantità|articoli|pezzi|n pezzi|n articoli|numero articoli|qtà|totale pezzi|pz|totale articoli|colli|numero pezzi
 it Item descrizione|prezzo|prezzo unitario|prezzo euro|reparto|articolo
 it Incl incluso|inclusa|compreso|compresa|di cui
@@ -424,7 +424,7 @@ id Card kartu|kartu kredit|kartu debit|debit bca|kad|kad kredit|kad debit|kredit
 id Change kembali|kembalian|baki|uang kembali|baki tunai|wang baki|baki dipulangkan|kmbali|uang kembalian|sisa uang
 id Balance sisa
 id Debt sisa tagihan|baki terdahulu|hutang|kekurangan
-id Points poin|mata ganjaran|total poin
+id Points poin|mata ganjaran|total poin|saldo poin|poin anda
 id Qty kuantiti|jumlah item|jml item|jumlah barang|total barang|bil item|jumlah kuantiti|jumlah unit|total qty item|bilangan item|banyaknya|total produk|jumlah produk|bilangan barang|item terjual
 id Item barang|harga|harga satuan|perihal|keterangan|nama barang|satuan|butiran|harga seunit|deskripsi
 id Incl termasuk|selepas|setelah|sudah termasuk|sesudah
@@ -491,7 +491,7 @@ ru Card безналичными|картой|карта|банковской к
 ru Change сдача|сдача наличными
 ru Balance остаток|баланс
 ru Debt долг
-ru Points баллы|бонусы|начислено баллов|начислено бонусов|списано бонусов|баллов|бонусов
+ru Points баллы|бонусы|начислено баллов|начислено бонусов|списано бонусов|баллов|бонусов|баланс баллов
 ru Qty кол во|количество|товаров|позиций|количество товаров|всего позиций|всего товаров|кол|шт|кол во товаров|гостей|кол во гостей|итого позиций|единиц
 ru Item наименование|цена|товар|название|блюдо|ед
 ru Incl в т ч|в том числе|в тч|с учетом|включая|включено|со скидкой|с ндс|с учетом скидки|с

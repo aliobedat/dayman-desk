@@ -128,6 +128,8 @@ internal static class Money
             // part thousands. A page in English only may be from Amman or Jakarta: a guess, never sure.
             // Only «5.000» and «145.000», and nothing tells whose money: both read well.
             else if (m == '.' && ar) { mark = m; h.Unsure = round; h.Shown = !round; }
+            // French with a point: 115.000 dinars in Tunis, 115 thousand francs in Dakar.
+            else if (m == '.' && Speaks("fr")) h.Unsure = true;
             // «2,690» in English is 2690. French prints it in Tunis (three decimals), Arabic in Baghdad and in Tunis.
             else if (m == ',' && !ar && !Speaks("fr") || other && !ar && m != ',') { }
             else { h.Unsure = true; if (m != '٬') mark = m; }

@@ -306,7 +306,8 @@ public static class SmartReader
             foreach (var c in on.Skip(1).Where(c => Known(c) == null)) memory.Numbers.Add(new LearnedNumber { Key = c.Key, Last = c.Text });
         }
         if (memory.Cells != 0) memory.Decimals = Math.Abs(memory.Cells);
-        memory.Decimals ??= s.Habit.Decimals;
+        // (A scale that nothing on the paper tells is fixed only by the total he saw and confirmed.)
+        if (total != null || !s.Habit.Unsure) memory.Decimals ??= s.Habit.Decimals;
         Places.Learn(s, memory, amount.Units, at, taught: true);
         memory.TaughtNoNumber = invoiceRow < 0;
         string? before = memory.Numbers.FirstOrDefault(n => n.Taught)?.Key;

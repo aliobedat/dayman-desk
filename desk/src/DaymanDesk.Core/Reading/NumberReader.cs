@@ -109,9 +109,9 @@ internal static class NumberReader
         }
 
         // No label: the number that grew by small steps over the last papers, at one place.
-        // One or two digits may be anything (a count, a table). A place known well also gives the number of a reprint.
+        // One or two digits may be anything (a count, a table). A balance of points grows too, by leaps: two of them are no series yet. A place known well also gives the number of a reprint.
         var grown = all.Where(c => c.Rank > -1 && c.Text.Count(char.IsDigit) >= 3 && c.Learned is { Same: 0, Grew: >= 1 } l
-                && (l.Grew >= 3 ? c.Text != l.Last || memory.Seen.Any(p => p.No == c.Text) : NumberCandidate.Growth(l.Last, c.Text) is > 0 and <= MaxStep || memory.Seen.Any(p => p.No == c.Text && !p.Made)))
+                && (l.Grew >= 3 ? c.Text != l.Last || memory.Seen.Any(p => p.No == c.Text) : NumberCandidate.Growth(l.Last, c.Text) is { } g && g > 0 && (g <= 3 && l.Step <= 3 || g <= MaxStep && l.Grew >= 2) || memory.Seen.Any(p => p.No == c.Text && !p.Made)))
             .OrderByDescending(c => c.Twice).ThenByDescending(c => c.Text.Count(char.IsDigit)).ThenByDescending(c => c.Learned!.Grew).ToList();
         if (grown.Count > 0) return Found(grown[0], s.Exact || Expected(grown[0], memory) || grown[0].Twice, "grows from paper to paper");
 

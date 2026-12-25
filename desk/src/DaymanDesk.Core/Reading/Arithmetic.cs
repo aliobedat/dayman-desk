@@ -503,7 +503,7 @@ internal sealed class Arithmetic
         {
             var l = _s.ByRow[r].Where(a => a.Borrowed).ToList();
             if (l.Count != 3 || l.FirstOrDefault(a => SumRole(a.Role)) is not { } due || l.FirstOrDefault(a => PayRole(a.Role)) is not { } paid || l.FirstOrDefault(a => a.Role == Role.Change) is not { } back) continue;
-            if (due.Units + back.Units != paid.Units || due.Units == back.Units || _sums.Contains(due.Units)) continue;
+            if (due.Units + back.Units != paid.Units || due.Units == back.Units || _sums.Contains(due.Units) || Proofs.Any(p => p.Kind == ProofKind.Items && p.Value == due.Units && p.Strength >= TotalReader.Enough)) continue;
             bool other = _sums.Contains(back.Units);
             if (_targets.TryGetValue(due.Units, out var t)) { t.Remove(due); if (t.Count == 0) _targets.Remove(due.Units); }
             (due.Role, back.Role) = other ? (Role.Change, due.Role) : (Role.None, Role.None);

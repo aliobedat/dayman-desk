@@ -71,9 +71,10 @@ internal static class TotalReader
             if (all.TryGetValue(p.Value, out var c) && (!c.Proofs.TryGetValue(p.Kind, out var old) || old.Strength < p.Strength)) c.Proofs[p.Kind] = p;
         // A subtotal that the items prove carries its proof to the total its charges give.
         foreach (var st in math.Steps.OrderBy(x => x.Key))
-            if (all.TryGetValue(st.Key, out var from) && all.TryGetValue(st.Value.to, out var to) && (st.Value.strength >= Enough || st.Value.plain))
+            if (all.TryGetValue(st.Key, out var from) && (st.Value.strength >= Enough || st.Value.plain))
             {
                 from.Step = true;
+                if (!all.TryGetValue(st.Value.to, out var to)) continue;
                 if (from.Proofs.TryGetValue(ProofKind.Items, out var p) && (!to.Proofs.TryGetValue(ProofKind.Items, out var q) || q.Strength < p.Strength))
                     to.Proofs[ProofKind.Items] = new Proof(ProofKind.Items, to.Value, Math.Min(p.Strength, st.Value.strength), p.Why + ", then charges");
             }
