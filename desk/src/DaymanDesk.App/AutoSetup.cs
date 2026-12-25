@@ -151,7 +151,7 @@ sealed class AutoSetup : IDisposable
 
     void Listen()
     {
-        _rt.StartListening();
+        _rt.ListenFromSetup();
         Findings = Array.Empty<Finding>();
         bool done = SetupSteps.Done(_rt.Cfg.Current);
         if (!done) { Reach(SetupSteps.Listening); WaitForPaper(); }
@@ -214,7 +214,14 @@ sealed class AutoSetup : IDisposable
     void OnPaper(ReceiptRecord r)
     {
         if (!_rt.Cfg.Current.Listen) return;
-        _rt.Cfg.Update(c => c.LastPaperAt = DateTimeOffset.UtcNow);
+        _rt.Cfg.Update(c =>
+        {
+            c.LastPaperAt = DateTimeOffset.UtcNow;
+            if (r.NonReceipt || r.Total is not > 0 || r.Printer == null || c.SalePrinters.FirstOrDefault() == r.Printer) return;
+            c.SalePrinters.Remove(r.Printer);
+            c.SalePrinters.Insert(0, r.Printer);
+            if (c.SalePrinters.Count > 3) c.SalePrinters.RemoveAt(3);
+        });
         if (_waitingSince != DateTimeOffset.MaxValue)
         {
             StopWaiting();
@@ -228,22 +235,26 @@ sealed class AutoSetup : IDisposable
     /// <summary>«هل خرجت ورقة عليها كود QR؟»</summary>
     public void SlipCame(bool yes)
     {
-        Steps.Answer(yes);
-        if (yes) { _hints.SlipFailed = false; Reach(SetupSteps.QrPrinted); Go(Step.Ready); return; }
-        if (!Steps.SlipFailed)
+        if (yes)
         {
-            Go(Step.OtherSlip);
-            Task.Run(() =>
-            {
-                bool printed = _rt.TryOtherSlip();
-                if (printed) Steps.SlipPrinted();
-                Go(printed ? Step.AskQr : Step.Papers);
-            });
+            Steps.Answer(true);
+            Findings = Array.Empty<Finding>();
+            Reach(SetupSteps.QrPrinted);
+            Go(Step.Ready);
             return;
         }
-        _hints.SlipFailed = true;
-        Go(Step.Papers);
-        _ = ExamineAsync();
+        Go(Step.OtherSlip);
+        Task.Run(async () =>
+        {
+            // First the printer itself: paused, out of paper or off, no way of printing helps. Repaired or explained, then asked again.
+            await ExamineAsync().ConfigureAwait(false);
+            if (Findings.Any(f => f.State != FindingState.Ok && Doctor.OfPrinter(f.Id))) { Go(Step.AskQr); return; }
+            Steps.Answer(false);
+            if (!Steps.SlipFailed && _rt.TryOtherSlip()) { Steps.SlipPrinted(); Go(Step.AskQr); return; }
+            _hints.SlipFailed = true;
+            Go(Step.Papers);
+            await ExamineAsync().ConfigureAwait(false);
+        });
     }
 
     /// <summary>After the owner corrected the numbers: two receipts again.</summary>
@@ -263,7 +274,7 @@ sealed class AutoSetup : IDisposable
         {
             if (_rt.Cfg.Current.LastPrintKind == "image") _hints.OcrFailure = _rt.Cfg.Current.LastProblem == Problems.OcrUnavailable ? _rt.Ocr.Failure ?? "unavailable" : null;
             _hints.NetworkPrinting = _pos?.Programs ?? new List<string>();
-            var pc = new DoctorPc(_rt.Cfg.Current, _rt.Log, _rt.Shell, () => _hints);
+            var pc = new DoctorPc(_rt.Cfg.Current, _rt.Log, _rt.Shell, () => _hints, _rt.Queues.Running);
             var found = await Task.Run(() => Doctor.Run(pc)).ConfigureAwait(false);
             // A receipt that came meanwhile answered the question.
             if (!_hints.NoPaper) found = found.Where(x => x.Id != Doctor.NoPaper).ToList();

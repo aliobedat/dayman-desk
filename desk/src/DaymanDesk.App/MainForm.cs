@@ -659,20 +659,22 @@ sealed class MainForm : Form
     {
         var c = _rt.Cfg.Current;
         bool on = _rt.On;
-        bool printersOn = c.Active && c.Printers.Any(r => _rt.Server.IsRunning(r.Id));
+        bool printersOn = (c.Active && c.Printers.Any(r => _rt.Server.IsRunning(r.Id))) || _rt.Queues.Running;
         var net = c.Network.Route();
         bool netOn = net != null && _rt.Server.IsRunning(net.Id);
+        bool ready = c.FieldsConfirmed || c.Listen; // Desk 3 reads a receipt it was never shown
 
-        if (on && c.Paired && c.FieldsConfirmed && !c.QrEnabled) SetHeadline("يعمل: تُسجَّل الفواتير بلا QR (أوقف صاحب المحل QR من لوحة التحكم).", Ui.Warning);
-        else if (on && c.Paired && c.FieldsConfirmed && c.LastPrintKind == "image" && c.LastProblem == Problems.OcrUnavailable)
+        if (on && c.Paired && ready && !c.QrEnabled) SetHeadline("يعمل: تُسجَّل الفواتير بلا QR (أوقف صاحب المحل QR من لوحة التحكم).", Ui.Warning);
+        else if (on && c.Paired && ready && c.LastPrintKind == "image" && c.LastProblem == Problems.OcrUnavailable)
             SetHeadline("يعمل، لكن قراءة صور الفواتير غير متاحة على هذا الجهاز: بلا QR. انظر «آخر مشكلة».", Ui.Warning);
+        else if (on && c.Paired && c.Listen) SetHeadline("يعمل: يُطبع QR بعد كل فاتورة بيع على هذا الجهاز.", Ui.Success);
         else if (on && c.Paired && c.FieldsConfirmed) SetHeadline("يعمل: كل فاتورة تمر عبر دايماً ديسك ويُطبع لها QR.", Ui.Success);
         else if (on && c.Paired) SetHeadline("يعمل: " + DeskAgent.AwaitingOwner + ".", Ui.Warning);
         else if (on) SetHeadline("يعمل بلا ربط: تُطبع الفواتير كالمعتاد بلا QR. اربط الجهاز من تبويب «الربط».", Ui.Warning);
         else SetHeadline("متوقف: الطابعة تطبع مباشرة بلا دايماً ديسك.", Ui.Muted);
 
         _start.Enabled = !printersOn && !_busy;
-        _stop.Enabled = (c.Active || c.Printers.Any(r => r.RawQueueName != null) || c.Network.Enabled) && !_busy;
+        _stop.Enabled = (c.Active || c.Listen || c.Printers.Any(r => r.RawQueueName != null) || c.Network.Enabled) && !_busy;
         _printers.Enabled = !printersOn && !_busy;
         _netSave.Enabled = !_busy;
 
@@ -700,11 +702,13 @@ sealed class MainForm : Form
             _ => "لم تُطبع فاتورة بعد",
         };
         _info["QR بعد الفاتورة"].Text = !c.Paired ? "بعد ربط الجهاز" : !c.QrEnabled ? "أوقفه صاحب المحل من لوحة التحكم"
-            : !c.FieldsConfirmed ? "بعد تأكيد صاحب المحل للحقول من لوحة التحكم" : "يعمل";
+            : !ready ? "بعد تأكيد صاحب المحل للحقول من لوحة التحكم" : "يعمل";
 
         // Printers: each configured one with its state, and the network route.
         var rows = c.Printers.Where(r => !string.IsNullOrEmpty(r.PrinterName))
             .Select(r => (name: r.PrinterName!, run: _rt.Server.IsRunning(r.Id), port: r.OriginalPort)).ToList();
+        rows.AddRange(_rt.Queues.Printers.Select(p => (p, true, (string?)null)));
+        rows.AddRange(_rt.Queues.SharedFrom.Select(pc => ($"طابعة مشتركة من الجهاز {pc}: ثبّت دايماً ديسك عليه", false, (string?)null)));
         if (net != null) rows.Add(("وضع الشبكة ← " + net.DirectHost, netOn, null));
         string key = string.Join("|", rows.Select(r => r.name + r.run + r.port));
         if (key != _printerKey || _printerRows.Controls.Count == 0)
@@ -767,12 +771,14 @@ sealed class MainForm : Form
         _code.Enabled = _pair.Enabled = _deviceName.Enabled = !c.Paired;
         if (!_url.Focused) _url.Text = c.ServerUrl;
         if (!c.Paired) _fieldsPill.Set("بعد الربط", Ui.Muted, Ui.Surface2);
+        else if (c.Listen) _fieldsPill.Set("تلقائية", Ui.Success, Ui.SuccessBg);
         else if (c.FieldsConfirmed) _fieldsPill.Set("مؤكَّدة", Ui.Success, Ui.SuccessBg);
         else _fieldsPill.Set("بانتظار التأكيد", Ui.Warning, Ui.WarningBg);
         _fieldsStatus.Text = !c.Paired ? "يُطلب التأكيد في أول فاتورة بعد الربط."
+            : c.Listen ? "يفهم البرنامج الفاتورة وحده. إن بقي غير متأكد من عدة فواتير فسيظهر طلب لصاحب المحل في لوحة التحكم."
             : c.FieldsConfirmed ? "أكّد صاحب المحل سطر رقم الفاتورة وسطر المجموع. إن تغيّر شكل الفاتورة فاضغط «إعادة تأكيد الحقول»."
             : "لم تُؤكَّد بعد: اطبع فاتورة من برنامج الكاشير، ثم يؤكد صاحب المحل سطريها من لوحة التحكم.";
-        _reconfirm.Enabled = c.Paired && c.FieldsConfirmed;
+        _reconfirm.Enabled = c.Paired && ready;
         var originals = c.Printers.Where(r => !string.IsNullOrEmpty(r.OriginalPort)).Select(r => $"«{r.PrinterName}» ← {r.OriginalPort}").ToList();
         _manualPort.Text = originals.Count > 0
             ? "إن لم تطبع الفواتير بعد الإيقاف: افتح خصائص الطابعة ← Ports واختر منفذها الأصلي: " + string.Join("، ", originals) + "."
@@ -782,7 +788,7 @@ sealed class MainForm : Form
         _confirmBanner.Visible = c.Paired && !c.FieldsConfirmed && (_rt.Agent.PendingConfirmation != null || PreviewConfirm);
         _updateBanner.Visible = c.UpdateVersion != null && c.UpdateUrl != null;
         _noJobBanner.Visible = printersOn && _startedAt is { } started && DateTimeOffset.UtcNow - started >= TimeSpan.FromMinutes(3)
-            && !(_rt.Server.LastJobAt >= started);
+            && !(_rt.LastJobAt >= started);
         _updateBanner.Set(Glyph.Update, Ui.Success, Ui.SuccessBg, Ui.Latin($"يوجد تحديث: الإصدار {c.UpdateVersion}"),
             "يحدّث البرنامج نفسه تلقائياً حين لا تُطبع فواتير. إن لم يتم، نزّله وأغلق البرنامج من الأيقونة بجانب الساعة وشغّل الملف الجديد.");
         _trayUpdate.Visible = _updateBanner.Visible;

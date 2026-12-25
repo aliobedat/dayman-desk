@@ -30,8 +30,11 @@ sealed class DoctorPc : IDoctorPc
     readonly RollingLog _log;
     readonly IShell _shell;
     readonly Func<DoctorHints> _hints;
+    readonly bool _listening;
 
-    public DoctorPc(DeskConfig cfg, RollingLog log, IShell shell, Func<DoctorHints> hints) { _cfg = cfg; _log = log; _shell = shell; _hints = hints; }
+    /// <param name="listening">This process reads the print queues itself (SpoolWatcher).</param>
+    public DoctorPc(DeskConfig cfg, RollingLog log, IShell shell, Func<DoctorHints> hints, bool listening = false)
+    { _cfg = cfg; _log = log; _shell = shell; _hints = hints; _listening = listening; }
 
     public PcFacts Collect()
     {
@@ -51,7 +54,7 @@ sealed class DoctorPc : IDoctorPc
             new("windows", 5000, () => ReadWindows(pc)),
             new("tasks", 6000, () => pc.BadTasks = BadTasks()),
             new("services", 5000, () => ReadServices(queue)),
-            new("printers", 7000, () => queue.Printers = DoctorPrinters.List(_ => false)),
+            new("printers", 7000, () => queue.Printers = DoctorPrinters.List(name => _cfg.SalePrinters.Contains(name))),
             new("antivirus", 7000, () => { foreach (var a in Antivirus()) av.Add(a); }),
             new("network", 14000, () => DoctorNet.Read(net, _cfg.ServerUrl)),
         };
@@ -230,6 +233,8 @@ sealed class DoctorPc : IDoctorPc
                 }
                 return true;
             case Doctor.PrinterDirect:
+                // While the program listens its watcher does it, and remembers how the printer was for «إزالة».
+                if (_cfg.Listen && _listening) { Thread.Sleep(6000); return true; }
                 foreach (var p in f.Printers!.Where(p => p.Real && p.Direct)) DoctorPrinters.SpoolJobs(p.Name);
                 return true;
             case Doctor.PrinterPaused:

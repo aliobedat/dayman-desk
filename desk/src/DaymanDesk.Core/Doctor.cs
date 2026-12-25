@@ -47,7 +47,7 @@ public sealed class PrinterFact
     public bool Raw => Name.StartsWith("Dayman Raw (", StringComparison.Ordinal);
 
     /// <summary>Never prints on paper here: PDF, fax, OneNote, a remote-control program's printer.</summary>
-    public bool Virtual => (OtherPc == null && new PrinterInfo(Name, Port, Driver).Unsupported != null)
+    public bool Virtual => (OtherPc == null && QueueFilter.Skip(Name, Port, Driver)?.StartsWith("no paper", StringComparison.Ordinal) == true)
         || Virtuals.Any(v => Name.IndexOf(v, StringComparison.OrdinalIgnoreCase) >= 0 || Driver.IndexOf(v, StringComparison.OrdinalIgnoreCase) >= 0)
         || (Port.Length > 2 && Port.StartsWith("TS", StringComparison.Ordinal) && Port.Skip(2).All(char.IsDigit));
 
@@ -182,6 +182,9 @@ public static class Doctor
 
     public static List<string> Ids(IEnumerable<Finding> findings) =>
         findings.Where(x => x.Problem).Select(x => x.Id).Distinct().Take(MaxIds).ToList();
+
+    /// <summary>The finding explains why nothing comes out of the printer.</summary>
+    public static bool OfPrinter(string id) => id is SpoolerOff or SpoolerMissing or PrinterDirect or PrinterPaused or PrinterOffline or PaperOut or PrinterError or JobsStuck;
 
     /// <summary>A till that was busy before and is quiet now: no paper for more than a day while the PC has been on for hours.</summary>
     public static bool QuietTooLong(DateTimeOffset? lastPaper, DateTimeOffset now, DateTimeOffset startedAt) =>

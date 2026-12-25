@@ -18,6 +18,8 @@ public sealed class ReceiptRecord
     public bool NonReceipt { get; set; }
     /// <summary>WO-139: how long the OCR of an image receipt took (ms; null for text and for an image not read).</summary>
     public long? OcrMs { get; init; }
+    /// <summary>Desk 3: the printer whose queue it came through (null on a port).</summary>
+    public string? Printer { get; init; }
     public string KindLabel => NonReceipt ? "ليست فاتورة" : Kind switch { ReceiptKind.Text => "نص", ReceiptKind.Image => "صورة", _ => "غير معروف" };
 }
 
@@ -41,6 +43,9 @@ public sealed class FieldConfirmation
     public MonoBitmap? Picture { get; init; }
     /// <summary>WO-97: names this receipt on the server, so the owner's choice applies only to the lines he saw.</summary>
     public string SampleId { get; init; } = Guid.NewGuid().ToString();
+    /// <summary>Desk 3: the paper of the Windows queue the lines are the rows of: the owner's choice teaches SmartReader.</summary>
+    public ReceiptPage? Page { get; init; }
+    public string? Printer { get; init; }
 }
 
 /// <summary>Problems the status window shows, each with what the cashier or the owner should do.</summary>
@@ -122,7 +127,7 @@ public static class SemVer
 /// Everything that happens to a print job after it was forwarded to the printer: analyse, extract,
 /// register at /receipt, print the QR slip, report. It never touches the forwarded bytes.
 /// </summary>
-public sealed class DeskAgent
+public sealed partial class DeskAgent
 {
     /// <summary>WO-86: a receipt is registered only when both fields reach this confidence.</summary>
     public const double MinConfidence = 0.75;
@@ -235,6 +240,9 @@ public sealed class DeskAgent
 
     /// <summary>WO-91: a drawer kick, an init or a status query sent as a print job: a few control bytes, no picture.</summary>
     static bool IsPrinterCommand(AnalysisResult a) => a.Kind == ReceiptKind.Unknown && a.Format is "escpos-other" or "empty" && a.TextChars < 20;
+
+    /// <summary>Desk 3: a short job that is only a printer command (drawer kick, status query): nothing came out on paper.</summary>
+    public static bool PrintsNothing(byte[] job) => job.Length < 512 && IsPrinterCommand(ReceiptAnalyzer.Analyze(job));
 
     /// <summary>
     /// WO-127: the next part of the held (uncut) receipt: same kind, under 8 MB together, same picture width (an image
@@ -540,9 +548,14 @@ public sealed class DeskAgent
             if (rec.QrPrinted) c.TodayQr++;
         });
         ReceiptProcessed?.Invoke(rec);
+        bool sure = !rec.NonReceipt && ocrAgree && ext?.InvoiceNo != null && ext.Total != null && ext.InvoiceConfidence >= MinConfidence && ext.TotalConfidence >= MinConfidence;
+        await ShadowAsync(lines, image == ImageRead.Read, printer, sure ? ext : null).ConfigureAwait(false);
         return rec;
     }
 
+    const string StatusCommand = "ليست فاتورة (أمر قصير للطابعة): بلا QR", StatusRefund = "ليست فاتورة بيع (مرتجع): بلا QR",
+        StatusReport = "ليست فاتورة بيع (تقرير إغلاق أو وردية): بلا QR", StatusPreBill = "ليست فاتورة بيع (فاتورة مبدئية قبل الدفع): بلا QR",
+        StatusKitchen = "ليست فاتورة (طلب مطبخ أو تحضير): بلا QR";
     const string StatusCashier = "سجّلها الكاشير يدوياً: بلا QR";
     const string StatusFirstPage = "الصفحة الأولى من فاتورة طويلة: قُرئت مع الصفحة التالية";
 
@@ -815,13 +828,13 @@ public sealed class DeskAgent
         if (rec.NonReceipt)
         {
             // WO-89: forwarded and nothing else (no QR, no report, no sample, not a failure).
-            rec.Status = analysis.Kind == ReceiptKind.Unknown ? "ليست فاتورة (أمر قصير للطابعة): بلا QR" : ReceiptExtractor.NonSaleKind(lines, ext) switch
+            rec.Status = analysis.Kind == ReceiptKind.Unknown ? StatusCommand : ReceiptExtractor.NonSaleKind(lines, ext) switch
             {
                 // WO-133: documents that are never a sale.
-                ReceiptExtractor.Refund => "ليست فاتورة بيع (مرتجع): بلا QR",
-                ReceiptExtractor.Report => "ليست فاتورة بيع (تقرير إغلاق أو وردية): بلا QR",
-                ReceiptExtractor.PreBill => "ليست فاتورة بيع (فاتورة مبدئية قبل الدفع): بلا QR",
-                _ => "ليست فاتورة (طلب مطبخ أو تحضير): بلا QR",
+                ReceiptExtractor.Refund => StatusRefund,
+                ReceiptExtractor.Report => StatusReport,
+                ReceiptExtractor.PreBill => StatusPreBill,
+                _ => StatusKitchen,
             };
             return;
         }
@@ -908,14 +921,45 @@ public sealed class DeskAgent
             return;
         }
 
+        await RegisterAsync(new Sale
+        {
+            InvoiceNo = ext.InvoiceNo, Total = ext.Total.Value, Kind = KindWire(analysis.Kind), Summary = Summary(analysis, ext, image),
+            Print = (_, slip) => _printIfCurrent(seq, slip),
+        }, rec, instant).ConfigureAwait(false);
+    }
+
+    /// <summary>Desk 3: a sale whose two fields are sure, from a print job or a paper of the Windows queue, and how its slip prints.</summary>
+    sealed class Sale
+    {
+        public string InvoiceNo { get; init; } = "";
+        public decimal Total { get; init; }
+        /// <summary>"text" or "image", as /receipt wants it.</summary>
+        public string Kind { get; init; } = "";
+        /// <summary>For a report when the server refuses it: never the receipt's content.</summary>
+        public string Summary { get; init; } = "";
+        /// <summary>(claim URL, ESC/POS slip) -> true when the slip printed behind this very receipt.</summary>
+        public Func<string, byte[], bool> Print { get; init; } = (_, _) => false;
+        /// <summary>The caption's code page is this paper's own (a null one draws the caption), not the shop's learned one.</summary>
+        public bool OwnPage { get; init; }
+        public int? CodePage { get; init; }
+        public int? CodeTable { get; init; }
+
+        public byte[] Slip(string url, DeskConfig c) =>
+            OwnPage ? QrReceipt.Build(url, CodePage, CodeTable) : QrReceipt.Build(url, c.CodePage, c.CodeTable);
+    }
+
+    /// <summary>Prints the sale's QR and registers it (signed QR, else a pool code, else the server's answer), or queues it.</summary>
+    async Task RegisterAsync(Sale sale, ReceiptRecord rec, Instant? instant)
+    {
+        var cfg = _cfg.Current;
         // WO-90: with a pool code the slip prints now and the receipt is bound afterwards (also offline). A reprint
         // of the same invoice the same day prints the same code. No pool code: wait for /receipt as before.
         // WO-118: the amount (fils) is part of the key: another receipt with a reused or misread number never gets this one's code.
-        string invoiceKey = _now().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "|" + ext.InvoiceNo + "|"
-            + ((long)Math.Round(ext.Total.Value * 1000m, MidpointRounding.AwayFromZero)).ToString(CultureInfo.InvariantCulture);
+        string invoiceKey = _now().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "|" + sale.InvoiceNo + "|"
+            + ((long)Math.Round(sale.Total * 1000m, MidpointRounding.AwayFromZero)).ToString(CultureInfo.InvariantCulture);
         // The server's amount bounds (lib/desk.ts: DELIVERY_MIN_FILS to PURCHASE_MAX_FILS): outside them no pool code
         // is printed; /receipt answers 422 and the receipt gets no QR, as before.
-        bool inRange = ext.Total.Value >= MinAmount && ext.Total.Value <= MaxAmount;
+        bool inRange = sale.Total >= MinAmount && sale.Total <= MaxAmount;
         if (instant != null)
         {
             // WO-105: the slip is out; bind its pool code to this receipt (queued when offline).
@@ -923,22 +967,22 @@ public sealed class DeskAgent
             // WO-118: out of range, the binding is still sent: the server refuses it (422) and voids the printed code.
             if (inRange) _cfg.Update(c => { if (!c.PrintedCodes.ContainsKey(invoiceKey)) c.PrintedCodes[invoiceKey] = instant.Code; });
             var bind = new ReceiptRequest(
-                Guid.NewGuid().ToString(), ext.InvoiceNo, ext.Total.Value.ToString("0.000", CultureInfo.InvariantCulture),
-                _now().UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture), KindWire(analysis.Kind), instant.Code, null);
-            await PrePrintedAsync(bind, seq, rec, invoiceKey, analysis, ext, image, printed: true).ConfigureAwait(false);
+                Guid.NewGuid().ToString(), sale.InvoiceNo, sale.Total.ToString("0.000", CultureInfo.InvariantCulture),
+                _now().UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture), sale.Kind, instant.Code, null);
+            await PrePrintedAsync(bind, sale, rec, invoiceKey, printed: true).ConfigureAwait(false);
             return;
         }
         // WO-95: a device whose key the server holds signs the QR itself (contract v1.3); only without one (no key yet,
         // an older server) does it take a pool code as in 1.2.
-        string? signedToken = cfg.QrEnabled && inRange ? TakeSigned(invoiceKey, ext.InvoiceNo, ext.Total.Value) : null;
+        string? signedToken = cfg.QrEnabled && inRange ? TakeSigned(invoiceKey, sale.InvoiceNo, sale.Total) : null;
         string? poolCode = signedToken == null && cfg.QrEnabled && inRange ? TakeCode(invoiceKey) : null;
         var req = new ReceiptRequest(
-            Guid.NewGuid().ToString(), ext.InvoiceNo, ext.Total.Value.ToString("0.000", CultureInfo.InvariantCulture),
-            _now().UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture), KindWire(analysis.Kind), poolCode,
+            Guid.NewGuid().ToString(), sale.InvoiceNo, sale.Total.ToString("0.000", CultureInfo.InvariantCulture),
+            _now().UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture), sale.Kind, poolCode,
             signedToken == null ? null : DeskSigner.SeqOf(signedToken));
         if (signedToken != null || poolCode != null)
         {
-            await PrePrintedAsync(req, seq, rec, invoiceKey, analysis, ext, image, signedToken).ConfigureAwait(false);
+            await PrePrintedAsync(req, sale, rec, invoiceKey, signedToken).ConfigureAwait(false);
             return;
         }
         var started = _now();
@@ -954,7 +998,7 @@ public sealed class DeskAgent
             if (!_cfg.Current.QrEnabled) { rec.Status = "مسجّلة (أوقف صاحب المحل QR)"; return; }
             var c = _cfg.Current;
             byte[] slip;
-            try { slip = QrReceipt.Build(res.Value.ClaimUrl, c.CodePage, c.CodeTable); }
+            try { slip = sale.Slip(res.Value.ClaimUrl, c); }
             catch (ArgumentException)
             {
                 rec.Status = "مسجّلة: رابط QR غير صالح";
@@ -962,7 +1006,7 @@ public sealed class DeskAgent
                 return;
             }
             bool late = _now() - started > QrDeadline;
-            bool printed = !late && _printIfCurrent(seq, slip);
+            bool printed = !late && sale.Print(res.Value.ClaimUrl, slip);
             if (!printed)
             {
                 // Another receipt printed meanwhile (or the answer came late): a QR now would sit under the wrong receipt.
@@ -1007,7 +1051,7 @@ public sealed class DeskAgent
             rec.Status = $"رفضها الخادم ({res.Error}): بلا QR";
             SetProblem(Problems.Rejected, res.Error);
         }
-        await ReportAsync("error", "parse_failed", $"receipt rejected {res}: {Summary(analysis, ext, image)}").ConfigureAwait(false);
+        await ReportAsync("error", "parse_failed", $"receipt rejected {res}: {sale.Summary}").ConfigureAwait(false);
     }
 
     // ---------- WO-90: the pool of pre-issued codes ----------
@@ -1167,8 +1211,7 @@ public sealed class DeskAgent
     }
 
     /// <summary>The slip with a pool code printed at once; then the binding (/receipt with code), queued when offline.</summary>
-    async Task PrePrintedAsync(ReceiptRequest req, long seq, ReceiptRecord rec, string invoiceKey, AnalysisResult analysis,
-        ExtractResult ext, ImageRead image, string? signedToken = null, bool printed = false)
+    async Task PrePrintedAsync(ReceiptRequest req, Sale sale, ReceiptRecord rec, string invoiceKey, string? signedToken = null, bool printed = false)
     {
         var c = _cfg.Current;
         if (printed) rec.QrPrinted = true; // WO-105: printed before the OCR
@@ -1176,9 +1219,9 @@ public sealed class DeskAgent
         {
             byte[]? slip = null;
             string url = signedToken != null ? DeskSigner.Url(c.ClaimBase!, signedToken) : c.ClaimBase + req.Code;
-            try { slip = QrReceipt.Build(url, c.CodePage, c.CodeTable); }
+            try { slip = sale.Slip(url, c); }
             catch (ArgumentException) { _log.Error("pool slip not printable"); }
-            rec.QrPrinted = slip != null && _printIfCurrent(seq, slip);
+            rec.QrPrinted = slip != null && sale.Print(url, slip);
             if (rec.QrPrinted) ClearProblem(Problems.QrPrintFailed);
             else _log.Warn("pool qr skipped: another job was forwarded or the slip did not print");
         }
@@ -1223,7 +1266,7 @@ public sealed class DeskAgent
             {
                 if (res.Status == 422) { rec.Status = "المبلغ خارج الحد: QR المطبوع لا يعمل"; SetProblem(Problems.OutOfRange); }
                 else { rec.Status = $"رفضها الخادم ({res.Error}): QR المطبوع لا يعمل"; SetProblem(Problems.Rejected, res.Error); }
-                await ReportAsync("error", "parse_failed", $"receipt with pool code rejected {res}: {Summary(analysis, ext, image)}").ConfigureAwait(false);
+                await ReportAsync("error", "parse_failed", $"receipt with pool code rejected {res}: {sale.Summary}").ConfigureAwait(false);
             }
         }
     }
@@ -1350,6 +1393,7 @@ public sealed class DeskAgent
     public string? ConfirmFields(FieldConfirmation p, int invoiceLine, int totalLine)
     {
         if (invoiceLine == totalLine && invoiceLine >= 0) return "اختر سطرين مختلفين لرقم الفاتورة والمجموع.";
+        if (p.Page != null) return TeachReader(p, invoiceLine, totalLine);
         // WO-91: the same rule as the window (ReceiptExtractor.*LineProblem), so a value it shows is never refused here.
         if (ReceiptExtractor.InvoiceLineProblem(p.Lines, invoiceLine) is { } invProblem) return invProblem;
         if (ReceiptExtractor.TotalLineProblem(p.Lines, totalLine) is { } totProblem) return totProblem;
@@ -1411,7 +1455,7 @@ public sealed class DeskAgent
     /// <summary>«إعادة تأكيد الحقول»: forget the learned fields; the next text receipt asks again.</summary>
     public void RequestReconfirm()
     {
-        _cfg.Update(c => { c.FieldsConfirmed = false; c.LearnedInvoice = null; c.LearnedTotal = null; c.FieldsOcrLanguage = null; c.RecentInvoices.Clear(); c.RecentInvoicesByPrinter.Clear(); });
+        _cfg.Update(c => { c.FieldsConfirmed = false; c.LearnedInvoice = null; c.LearnedTotal = null; c.FieldsOcrLanguage = null; c.RecentInvoices.Clear(); c.RecentInvoicesByPrinter.Clear(); c.Memories.Clear(); });
         lock (_lock) { _pending = null; _remote = null; _remoteProblem = null; }
         _log.Info("fields confirmation reset by owner");
     }
@@ -1499,7 +1543,7 @@ public sealed class DeskAgent
             var again = new FieldConfirmation
             {
                 Lines = p.Lines, InvoiceLine = p.InvoiceLine, TotalLine = p.TotalLine, InvoiceNo = p.InvoiceNo, Total = p.Total,
-                At = p.At, FromImage = p.FromImage, OcrLanguage = p.OcrLanguage, Picture = p.Picture,
+                At = p.At, FromImage = p.FromImage, OcrLanguage = p.OcrLanguage, Picture = p.Picture, Page = p.Page, Printer = p.Printer,
             };
             lock (_lock)
             {
@@ -1757,7 +1801,7 @@ public sealed class DeskAgent
                 c.SignKeyProtected = key?.Sealed; c.DeviceNumber = v.DeviceNumber;
                 c.KeyRegistered = key != null && v.DeviceNumber != null; // an older server ignored the key: /key later
                 // A new pairing asks again on the first receipt (it may be another shop or another POS).
-                c.FieldsConfirmed = false; c.LearnedInvoice = null; c.LearnedTotal = null; c.RecentInvoices.Clear(); c.RecentInvoicesByPrinter.Clear();
+                c.FieldsConfirmed = false; c.LearnedInvoice = null; c.LearnedTotal = null; c.RecentInvoices.Clear(); c.RecentInvoicesByPrinter.Clear(); c.Memories.Clear();
                 if (c.LastProblem is Problems.Revoked or Problems.TokenUnreadable) { c.LastProblem = null; c.LastProblemDetail = null; c.LastProblemAt = null; }
             });
             lock (_lock) { _pending = null; _remote = null; _remoteProblem = null; }

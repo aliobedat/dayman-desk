@@ -241,7 +241,7 @@ sealed class SetupForm : Form
     /// <summary>The fallback of the reader: the owner points at the two rows on the last receipt, then prints two again.</summary>
     void WrongNumbers()
     {
-        if (_rt.LastPaperToConfirm() is not { } p)
+        if (_rt.Agent.LastPaperToConfirm() is not { } p)
         {
             Ui.Msg(this, "اطبع فاتورة أخرى، ثم اضغط «الأرقام غير صحيحة» مرة أخرى.", Text, MessageBoxIcon.Information);
             return;

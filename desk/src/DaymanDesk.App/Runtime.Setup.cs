@@ -1,18 +1,31 @@
+using DaymanDesk.Core;
+
 namespace DaymanDesk.App;
 
-/// <summary>Desk 3: what the setup asks of the listener (App/SpoolWatcher.cs).</summary>
+/// <summary>Desk 3: what the setup asks of the listener (Runtime.Listen.cs, SpoolWatcher.cs).</summary>
 sealed partial class Runtime
 {
-    /// <summary>From now on this PC only listens to the Windows queue (no port, no hidden queue).</summary>
-    public void StartListening()
+    /// <summary>The setup installed the program and paired it: from now on this PC's print queues are read.</summary>
+    public void ListenFromSetup()
     {
+        MigrateToken();
         if (!Cfg.Current.Listen) Cfg.Update(c => c.Listen = true);
+        StartListening();
+        Agent.ClearProblem(Problems.ForwardFailed, Problems.ListenerBusy, Problems.RestoreFailed, Problems.UpdateInstallFailed);
         StateChanged?.Invoke();
     }
 
-    /// <summary>The last receipt for «الأرقام غير صحيحة»: the owner shows which rows hold the two numbers.</summary>
-    public DaymanDesk.Core.FieldConfirmation? LastPaperToConfirm() => Agent.PendingConfirmation;
+    /// <summary>The last slip sent to a printer, for «لا، لم تخرج».</summary>
+    volatile Tuple<string, Slip>? _lastSlip;
 
-    /// <summary>Prints the last slip again the other way (raw bytes against a page drawn by the driver). False: there is no other way.</summary>
-    public bool TryOtherSlip() => false;
+    /// <summary>
+    /// The owner saw no paper with the QR: the last slip is printed again the other way (the printer's own bytes against a
+    /// page drawn by its driver), and that printer keeps this way. False: no slip was sent yet, or the printer refused it.
+    /// </summary>
+    public bool TryOtherSlip()
+    {
+        if (_lastSlip is not { } last) return false;
+        try { return Queues.PrintOtherWay(last.Item1, last.Item2); }
+        catch (Exception ex) { Log.Error("slip: the other way failed: " + ex.Message); return false; }
+    }
 }

@@ -52,6 +52,24 @@ public sealed class PoolCode
     public DateTimeOffset Until { get; set; }
 }
 
+/// <summary>Desk 3: a printer whose Windows settings the program changed to read its queue, and how they were before.</summary>
+public sealed class ListenedPrinter
+{
+    public string Name { get; set; } = "";
+    /// <summary>«Keep printed documents» was already on: its finished jobs are the shop's, never removed.</summary>
+    public bool KeptJobs { get; set; }
+    /// <summary>«Print directly to the printer» was on.</summary>
+    public bool Direct { get; set; }
+    /// <summary>
+    /// «Enable advanced printing features» was off, so the driver made the printer's bytes before the queue and the text was
+    /// lost; the program switched it on. LeaveRaw: tried and put back, or not wanted (the POS sends text itself): never again.
+    /// </summary>
+    public bool RawOnly { get; set; }
+    public bool LeaveRaw { get; set; }
+    /// <summary>A job drawn after the switch was read and printed: it stays on.</summary>
+    public bool TextProven { get; set; }
+}
+
 public sealed class DeskConfig
 {
     public const int ListenPort = 9100;
@@ -72,6 +90,18 @@ public sealed class DeskConfig
 
     // Desk 3: read the Windows print queue instead of standing on the printer's port. Off: the DAYMAN_ ports as before.
     public bool Listen { get; set; }
+    /// <summary>The printers whose settings were changed for Listen; put back exactly, then removed from here.</summary>
+    public List<ListenedPrinter> Listened { get; set; } = new();
+    /// <summary>"printer|driver" -> true when the printer speaks ESC/POS, false when its slip is drawn through the driver.</summary>
+    public Dictionary<string, bool> SpeaksEscPos { get; set; } = new();
+    /// <summary>What SmartReader learned, per printer (by route in a shop on ports, where it only watches).</summary>
+    public Dictionary<string, ReaderMemory> Memories { get; set; } = new();
+    /// <summary>Shadow of a shop on ports: what SmartReader would have read against what was registered, one day's counts.</summary>
+    public string? ShadowDay { get; set; }
+    public int ShadowSame { get; set; }
+    public int ShadowDifferent { get; set; }
+    public int ShadowOnlyNew { get; set; }
+    public int ShadowOnlyOld { get; set; }
 
     // Server
     public string ServerUrl { get; set; } = DeskApiClient.DefaultBaseUrl;
@@ -183,6 +213,10 @@ public sealed class DeskConfig
     public string? SetupStage { get; set; }
     public List<string>? Doctor { get; set; }
     public DateTimeOffset? LastPaperAt { get; set; }
+    /// <summary>The printers sales came through (the last three): the ones the doctor looks at.</summary>
+    public List<string> SalePrinters { get; set; } = new();
+    /// <summary>Printer -> true: its slip goes as ESC/POS bytes, false: drawn by its driver. Only where the owner said the usual way gave no paper.</summary>
+    public Dictionary<string, bool> SlipWay { get; set; } = new();
 
     // Unknown print formats already reported today (WO-89: one report per format per day).
     public string? UnknownFormatsDay { get; set; }
@@ -203,6 +237,11 @@ public sealed class DeskConfig
         VoidCodes ??= new();
         RecentInvoices ??= new();
         RecentInvoicesByPrinter ??= new();
+        Listened ??= new();
+        SpeaksEscPos ??= new();
+        Memories ??= new();
+        SalePrinters ??= new();
+        SlipWay ??= new();
         if (Printers.Count == 0 && !string.IsNullOrEmpty(PrinterName))
             Printers.Add(new PrinterRoute
             {
