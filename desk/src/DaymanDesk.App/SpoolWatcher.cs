@@ -59,6 +59,8 @@ sealed class SpoolWatcher : IDisposable
         public long LastGone;
         /// <summary>The numbers of slips begun, known before Windows shows their name.</summary>
         public readonly HashSet<uint> Slips = new();
+        /// <summary>The jobs handed on (number and time sent), newest last: a paper is read once, whatever Windows' lists say later.</summary>
+        public readonly List<(uint Id, long Submitted)> Handed = new();
     }
 
     readonly ConfigStore _cfg;
@@ -261,9 +263,8 @@ sealed class SpoolWatcher : IDisposable
     {
         if (q.Handle == IntPtr.Zero) return false;
         List<SpoolNative.Job> jobs;
-        try { jobs = SpoolNative.Jobs(q.Handle); }
+        try { jobs = Listed(q, q.Handle); }
         catch (Win32Exception ex) { Once($"queue: «{q.Name}»: {ex.Message}"); return false; }
-        Note(q, jobs);
         if (q.First) SkipOld(q, jobs);
         q.First = false;
         foreach (var j in jobs)
@@ -289,6 +290,7 @@ sealed class SpoolWatcher : IDisposable
 
     void ReadJob(PrinterQueue q, SpoolNative.Job j, Known k)
     {
+        if (q.Handed.Contains((j.Id, j.Submitted))) { _log.Warn($"queue: job {j.Id} on «{q.Name}» seen as new again: not read twice"); return; }
         var data = SpoolNative.Read(q.Handle, q.Name, j.Id);
         if (data == null) { _log.Warn($"queue: job {j.Id} on «{q.Name}» could not be read (over {SpoolNative.MaxJob >> 20} MB, or gone)"); return; }
         // A drawer kick or a status query right after a receipt must not stop its slip.
@@ -298,6 +300,8 @@ sealed class SpoolWatcher : IDisposable
             return;
         }
         Interlocked.Exchange(ref _lastJobTicks, DateTimeOffset.UtcNow.UtcTicks);
+        q.Handed.Add((j.Id, j.Submitted));
+        if (q.Handed.Count > 500) q.Handed.RemoveRange(0, 250);
         try { JobRead?.Invoke(new SpoolJob { Printer = q.Name, Id = j.Id, Datatype = j.Datatype, Data = data, Order = k.Order }); }
         catch (Exception ex) { _log.Error("queue: job handler: " + ex.Message); }
     }
@@ -311,6 +315,20 @@ sealed class SpoolWatcher : IDisposable
         lock (q.Lock)
             for (int i = 0; i < jobs.Count; i++)
                 if (q.Jobs.TryGetValue(jobs[i].Id, out var k) && (jobs[i].Finished || (i + 1 < jobs.Count && jobs[i + 1].Ours))) k.Read = true;
+    }
+
+    /// <summary>
+    /// The jobs of a queue, asked for and noted as one step: two threads look at it, and an older list noted after a newer one
+    /// would make a receipt «gone» and then new again (read twice, two slips).
+    /// </summary>
+    static List<SpoolNative.Job> Listed(PrinterQueue q, IntPtr h)
+    {
+        lock (q.Lock)
+        {
+            var jobs = SpoolNative.Jobs(h);
+            Note(q, jobs);
+            return jobs;
+        }
     }
 
     /// <summary>Remembers which jobs are there and which began to print, in the order they came.</summary>
@@ -447,6 +465,7 @@ sealed class SpoolWatcher : IDisposable
             lock (q.Lock) q.Slips.Add(id);
             if (!Place(q, h, receipt, id)) return false;
             if (!job.Print()) { _log.Warn("slip: not written"); return false; }
+            if (TooLate(q, h, receipt, id, out _)) { _log.Info("slip: a newer paper went while it was written: not printed"); return false; }
             job.End();
             // Windows could have begun a newer paper while the slip was written: then the slip waits behind it, and goes.
             if (TooLate(q, h, receipt, id, out var mine) && mine is { } m && !m.Has(SpoolNative.Printing | SpoolNative.Printed | SpoolNative.Complete))
@@ -491,9 +510,15 @@ sealed class SpoolWatcher : IDisposable
     {
         for (int i = 0; ; i++)
         {
-            var jobs = SpoolNative.Jobs(h);
+            // An answer that took long is old news on a busy PC, and a slip under another receipt is the worst thing: asked again.
+            var asked = System.Diagnostics.Stopwatch.StartNew();
+            var jobs = Listed(q, h);
+            for (int again = 0; again < 3 && asked.ElapsedMilliseconds > 8; again++)
+            {
+                asked.Restart();
+                jobs = Listed(q, h);
+            }
             mine = jobs.FirstOrDefault(j => j.Id == slip);
-            Note(q, jobs);
             bool unread;
             lock (q.Lock)
             {
