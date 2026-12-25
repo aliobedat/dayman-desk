@@ -198,6 +198,11 @@ sealed class AutoSetup : IDisposable
             _hints.NoPaper = true;
             _ = ExamineAsync();
         }
+        else if (Now == Step.Papers && _problemStarted && now - _lastExam >= Patience)
+        {
+            _problemStarted = false; // a slip that could not print, a printer that went off in the middle of the setup
+            _ = ExamineAsync();
+        }
         else if (Now == Step.Ready && (_lastExam == DateTimeOffset.MinValue ? now - _startedAt >= Patience : (_problemStarted || Blocker != null) && now - _lastExam >= LookRarely))
         {
             _problemStarted = false; // once at each start, when a problem starts, and until what was found is gone
@@ -242,6 +247,7 @@ sealed class AutoSetup : IDisposable
         Reach(Steps.Paper(r));
         if (Now is not (Step.Papers or Step.AskQr)) { Changed?.Invoke(); return; }
         if (Steps.Finished) { Reach(SetupSteps.QrPrinted); Go(Step.Ready); }
+        else if (Steps.SalesDone && !_rt.Cfg.Current.QrEnabled) Go(Step.Ready); // the owner switched the QR off: there is no slip to ask about
         else Go(Steps.AskQr ? Step.AskQr : Step.Papers);
     }
 

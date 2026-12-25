@@ -76,13 +76,13 @@ sealed class SetupForm : Form
         var big = new IconTile(Glyph.Check, Ui.Success, Ui.SuccessBg, 72) { Margin = new Padding(4, 6, 4, 10) };
         _ok.Font = Ui.Heading;
         _ok.MinimumSize = new Size(Ui.Px(130), Ui.Px(46));
-        _ready.Add(big, Ui.Text("تطبع الفواتير كالمعتاد، وتخرج بعد كل فاتورة ورقة عليها كود QR يمسحه الزبون فتصله نقاطه.", Ui.Large, Ui.Ink, W - 60),
+        _ready.Add(big, Ui.Text("تُطبع الفواتير كالمعتاد، وتخرج بعد كل فاتورة ورقة عليها كود QR يمسحه الزبون فتصله نقاطه.", Ui.Large, Ui.Ink, W - 60),
             Ui.Text("يبقى دايماً ديسك يعمل بجانب الساعة، ويبدأ وحده مع تشغيل الجهاز.", Ui.Large, Ui.Muted, W - 60), _today, _ok);
 
         _start.Font = Ui.Heading;
         _start.MinimumSize = _ok.MinimumSize;
         _stopped.Body.Controls.Clear();
-        _stopped.Add(Ui.Text("تطبع الفواتير كالمعتاد، بلا ورقة كود QR.", Ui.Large, Ui.Ink, W - 60), _start);
+        _stopped.Add(Ui.Text("تُطبع الفواتير كالمعتاد، بلا ورقة كود QR.", Ui.Large, Ui.Ink, W - 60), _start);
         stack.Controls.Add(_stopped);
         stack.Controls.Add(_pair);
         stack.Controls.Add(_print);
@@ -237,7 +237,7 @@ sealed class SetupForm : Form
         if (_auto.Blocker is { } b) return Say(Glyph.Alert, Ui.Warning, Ui.WarningBg, b.Title, b.Next, b.Id == Doctor.Unreadable ? _show : _again);
         if (_auto.Examining && _asked) return Say(Glyph.Info, Ui.Ink2, Ui.Surface2, "نفحص الجهاز…", "ثوانٍ قليلة.");
         if (fixedOnes.Count > 0) return Say(Glyph.Check, Ui.Success, Ui.SuccessBg, "وجدنا مشكلة وأصلحناها", string.Join("\n", fixedOnes.Select(f => f.Title + ".")));
-        if (_auto.Now == AutoSetup.Step.Ready && !string.IsNullOrEmpty(c.LastProblem))
+        if ((_auto.Now == AutoSetup.Step.Ready || _auto.Steps.OneMore) && !string.IsNullOrEmpty(c.LastProblem))
             return Say(Glyph.Alert, Ui.Warning, Ui.WarningBg, "آخر مشكلة", Problems.Describe(c.LastProblem, c.LastProblemDetail));
         if (_asked && _auto.Findings.Count > 0) return Say(Glyph.Check, Ui.Success, Ui.SuccessBg, "الجهاز سليم", "فحصنا Windows والإنترنت والطابعات، وكلها تعمل.");
         _callout.Visible = false;
