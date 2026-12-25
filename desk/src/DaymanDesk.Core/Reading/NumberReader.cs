@@ -79,7 +79,8 @@ internal static class NumberReader
     {
         // A paper seen before has the number it was given then (its place may have been learned since).
         if (s.Exact && memory.Seen.FirstOrDefault(p => p.Paper == content) is { } seen)
-            return new NumberFound { No = NumberCandidate.Normal(seen.No), Certain = seen.Sure, Made = seen.Made, Why = "the same paper as before", Row = -1 };
+            // Two sales of one day with the same things, no number and no time cannot be told from one sale printed twice.
+            return new NumberFound { No = NumberCandidate.Normal(seen.No), Certain = seen.Sure && (!seen.Made || day.HasTime), Made = seen.Made, Why = "the same paper as before", Row = -1 };
 
         // The place the owner showed. One whose number then stayed the same on different sales was a mistake, and one that five
         // sales in a row do not have went with an old program.

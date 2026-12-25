@@ -169,6 +169,26 @@ internal static class Lexicon
         return hits;
     }
 
+    /// <summary>
+    /// The phrases that tell a paper is no sale and that a narrow paper broke over two rows («TABLE BILL NOT / PAID»): the row
+    /// they start on. Only rows without amounts.
+    /// </summary>
+    public static IEnumerable<(int row, Role role)> Broken(List<TextRow> rows)
+    {
+        for (int r = 0; r + 1 < rows.Count; r++)
+        {
+            List<Token> a = rows[r].Tokens, b = rows[r + 1].Tokens;
+            if (a.Concat(b).Any(t => t.Kind != TokenKind.Word && t.Kind != TokenKind.Mark)) continue;
+            for (int n = Math.Min(4, a.Count); n > 0; n--)
+                for (int m = Math.Min(4, b.Count); m > 0; m--)
+                {
+                    if (!Phrases.TryGetValue(string.Concat(a.Skip(a.Count - n).Concat(b.Take(m)).Select(t => t.Canon)), out var of)) continue;
+                    var p = of.FirstOrDefault(x => x.Words == n + m && x.Role is Role.PreBill or Role.Refund or Role.Report or Role.Slip or Role.Kitchen);
+                    if (p != null) yield return (r, p.Role);
+                }
+        }
+    }
+
     static double Gap(Token a, Token b) => Math.Max(b.X - a.Right, a.X - b.Right);
 
     /// <summary>OCR: «T0TAL», «T0TA1».</summary>

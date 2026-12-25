@@ -42,6 +42,8 @@ internal static class PaperReader
         return n;
     }
 
+    static readonly HashSet<string> Original = new("original|originale|originales|origine|orijinal|اصلي|اصليه|asli|asal|ursprungsbeleg|originalbeleg|исходный|исходного".Split('|'), StringComparer.Ordinal);
+
     /// <summary>
     /// Words that say «no sale» but may stand on a shop's own sales («DELIVERY ORDER», «سند قبض», «operation successful»): all but
     /// a refund's and a copy's.
@@ -60,6 +62,13 @@ internal static class PaperReader
         int foot = s.Foot;
         int report = 0, slip = 0;
         bool refund = codes.Refund, prebill = false, kitchen = false, voucher = false, check = false, paid = false;
+        // The heading ends where the items begin: at their table's header, or at a row of several numbers.
+        int items = Enumerable.Range(0, s.Rows.Count).FirstOrDefault(r => s.Hits[r].Count(h => h.Role is Role.Item or Role.Qty or Role.Amount) >= 2 || s.Numbers[r].Count >= 2 && !s.Hits[r].Any(h => h.Role is Role.Other or Role.Date or Role.No));
+        foreach (var (row, role) in Lexicon.Broken(s.Rows))
+        {
+            if (known.Contains(s.Rows[row].Static)) continue;
+            if (role == Role.PreBill) prebill = true; else if (role == Role.Refund && row < Math.Max(items, first)) refund = true; else if (role == Role.Report) report += 2; else if (role == Role.Slip) slip++;
+        }
         for (int r = 0; r < s.Rows.Count; r++)
         {
             var hits = s.Hits[r];
@@ -68,19 +77,20 @@ internal static class PaperReader
             bool amounts = s.ByRow[r].Any(a => a.Decimals > 0 || a.Units >= 1000 && a.Token.Currency);
             bool policy = hits.Any(h => h.Role == Role.Policy);
             // «Ticket original 5028» beside the paper's own number: something is given back or exchanged.
-            if (hits.Any(h => h.Role == Role.Origin) && s.Rows[r].Tokens.Any(t => t.Kind is TokenKind.Number or TokenKind.Code)
+            if ((hits.Any(h => h.Role == Role.Origin) || s.Rows[r].Tokens.Any(t => Original.Contains(t.Canon))) && s.Rows[r].Tokens.Any(t => t.Kind is TokenKind.Number or TokenKind.Code)
                 && Enumerable.Range(0, s.Rows.Count).Any(i => i != r && s.Hits[i].Any(h => h.Role is Role.InvoiceNo or Role.ReceiptNo or Role.InvoiceWord or Role.No) && s.Rows[i].Tokens.Any(t => t.Kind is TokenKind.Number or TokenKind.Code))) refund = true;
             bool his = known.Any(k => Places.Same(s, k, s.Rows[r].Static));
             foreach (var h in hits)
             {
                 if (his && Doubtful(h.Role)) continue;
                 int covers = h.To - h.From + 1;
-                bool title = !amounts && !policy && words <= 7 && covers * 3 >= words;
+                // («THIS IS NOT A RECEIPT», «BILL NOT PAID»: a whole phrase of its own.)
+                bool title = !amounts && (!policy || h.Role == Role.PreBill && covers >= 2) && words <= 7 && covers * 3 >= words;
                 bool whole = !amounts && covers >= words - 1 && words <= covers + 1;
                 switch (h.Role)
                 {
                     // Above the items, or a row that says nothing else and is not one of the items' lines.
-                    case Role.Refund: if (title && (r < first || !money) || whole && !policy && (foot < 0 || r > foot || r <= first)) refund = true; break;
+                    case Role.Refund: if (title && (r < first || r < items || !money) || whole && !policy && (foot < 0 || r > foot || r <= first)) refund = true; break;
                     case Role.Report: report += whole || title && r < first ? 2 : 1; break;
                     case Role.PreBill: if (title || whole) prebill = true; break;
                     // («CHECK # 13603» only names the number.)

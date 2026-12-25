@@ -183,6 +183,9 @@ public static class SmartReader
         var excused = alike >= 0.5 ? memory.Headings : new List<string>();
         r.Kind = PaperReader.Kind(r.Sheet, r.Total, codes, excused);
         if (r.Kind == PaperKind.Sale && Places.Negative(r.Sheet, memory)) r.Kind = PaperKind.Refund;
+        // Nothing but the place speaks for the total: then the paper must look like the sales it was learned on (a card's slip
+        // prints a total too).
+        if (alike < 0.5 && r.Sheet.Exact && r.Total.Certain && r.Total.Best is { Solid: 0 }) r.Total.Certain = false;
         // One word of a report is enough on a paper that does not look like this till's sales.
         if (r.Kind == PaperKind.Sale && alike < 0.5 && PaperReader.Reports(r.Sheet, excused) >= 1) r.Kind = PaperKind.Report;
         r.Number = NumberReader.Read(r.Whole, memory, codes, r.Content, r.Total, r.Day);

@@ -475,7 +475,7 @@ internal sealed class Arithmetic
                 // («TOTAL 21.050, Stamp 0.100, TOTAL 21.150»: whatever stands between two totals.)
                 bool named = SumRole(b.Role) && v.Role is Role.Grand or Role.Total;
                 if (b.Units + m.Signed == v.Units && (rate || m.Negative || named)) { double l = Luck(v.Units, _s.Step, spots) - (rate ? 0 : 0.5); Add(ProofKind.Foot, v.Units, l, "charge"); Step(b.Units, v.Units, l); }
-                else if (b.Units - m.Units == v.Units && m.Units * 2 < b.Units) { double l = Luck(v.Units, _s.Step, spots * 2) - 0.5; Add(ProofKind.Foot, v.Units, l, "discount"); Step(b.Units, v.Units, l); }
+                else if (b.Units - m.Units == v.Units && m.Units * 2 < b.Units) { double l = Luck(v.Units, _s.Step, spots * 2) - 0.5; Add(ProofKind.Foot, v.Units, l, "discount"); if (SumRole(v.Role)) Step(b.Units, v.Units, l); } // (without a word: two payments as well)
             }
             if (k < 3) continue;
             Amount a0 = last[k - 3];

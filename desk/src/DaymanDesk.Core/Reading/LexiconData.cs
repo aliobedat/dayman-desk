@@ -46,7 +46,7 @@ en Origin original invoice|original invoice no|original invoice number|original 
 en Policy policy|within|exchange|not|exchangeable|refundable|returnable|days|only|strictly|goods sold|cannot|conditions|terms|will be|must|please|original receipt|no refund|no refunds|no return|no returns|no cash refund|non refundable|no exchange|accepted|allowed|may be|thank you|if
 en Report z report|x report|z reading|x reading|z read|x read|end of day|day end|end of shift|shift close|close shift|shift report|shift end|shift summary|closing report|last invoice|first invoice|daily report|sales report|daily sales|day close|daily summary|cash count|opening cash|closing cash|cash in drawer|net sales total|total transactions|no of transactions|number of transactions|sales summary|summary report|cash up|cashier report|sales by category|hourly sales|opening float|gross sales total|number of invoices|no of invoices|no of bills|total bills|report|total invoices|invoice count|transaction count|opening balance|closing balance|daily closing|day closing|shift closing|closing shift|closing summary|expected cash|expected amount|expected in drawer|actual cash|counted cash|cash difference|over short|cash over|cash short|short over|number of receipts|no of receipts|receipts count|receipt count|total receipts|number of sales|no of sales|first receipt|last receipt|total returns|total refunds|refunds total|total cash sales|total card sales|total voids|bills count|bill count|cash expenses|payouts|z no|z count
 en Kitchen kitchen|kot|kitchen order|kitchen copy|order ticket|kitchen ticket|bar order|kitchen print|preparation|prep ticket|bar copy|kds
-en PreBill pre bill|prebill|proforma|pro forma|proforma invoice|unpaid|not paid|quotation|quote|estimate|price quote|provisional|provisional bill|draft|draft invoice|this is not a receipt|not a receipt|not a valid receipt|draft bill|sales order|quotation only|bill preview|check print|training mode|training|test print|delivery note|delivery order|packing slip|packing list|hold bill|suspended|parked sale|layaway|interim bill|not an official receipt|this is not an official receipt|temporary bill|awaiting payment|pending payment|not a tax invoice|not a tax receipt|not an invoice|this is not an invoice|this is not a tax invoice|for reference only|non fiscal|non fiscal receipt
+en PreBill pre bill|prebill|proforma|pro forma|proforma invoice|unpaid|not paid|quotation|quote|estimate|price quote|provisional|provisional bill|draft|draft invoice|this is not a receipt|not a receipt|not a valid receipt|draft bill|sales order|quotation only|bill preview|check print|training mode|training|test print|delivery note|delivery order|packing slip|packing list|hold bill|suspended|parked sale|layaway|interim bill|not an official receipt|this is not an official receipt|temporary bill|awaiting payment|pending payment|not a tax invoice|not a tax receipt|not an invoice|this is not an invoice|this is not a tax invoice|for reference only|non fiscal|non fiscal receipt|table bill not paid|bill not paid|not yet paid|payment due later|unpaid bill|not settled|payment pending
 en Check guest check|check|guest bill
 en Slip mid|tid|rrn|stan|approval code|auth code|auth no|authorization code|merchant id|approved|approval|merchant copy|authorization|authorisation|pin verified|no signature required|signature|cardholder|cardholder copy|application label|tvr|tsi|arqc|issuer|acquirer|entry mode|chip read|declined|terminal copy|bank copy|i agree to pay|sale approved
 en Voucher receipt voucher|payment voucher|cash in|cash out|paid in|paid out|petty cash|deposit receipt|gift card balance|top up|account statement|statement of account|statement|cash drop|safe drop|pay in|pay out|no sale|open drawer|top up receipt|balance inquiry
@@ -88,8 +88,8 @@ ar Origin الفاتورة الأصلية|رقم الفاتورة الأصلية
 ar Policy سياسة|خلال|يمكن|استبدال|غير|لا يسترد|لا ترد|لا يرد|لا تستبدل|لا يستبدل|لا يمكن|أيام|شرط|شروط|يرجى|الرجاء|لا يوجد|لا|بدون فاتورة|شكرا
 ar Report عدد الحركات|رصيد أول المدة|عدد العمليات|رصيد افتتاحي|المتوقع في الدرج|تقرير|إغلاق|إغلاق الصندوق|نهاية اليوم|نهاية الوردية|من فاتورة رقم|إلى فاتورة رقم|أول فاتورة|آخر فاتورة|عدد الفواتير|كشف حساب يومي|إقفال|تقفيل|جرد|مبيعات اليوم|ملخص المبيعات|حركة الصندوق|رصيد الصندوق|تقرير المبيعات|إغلاق اليوم|إغلاق الشفت|فتح الصندوق|تسليم الصندوق|تسليم وردية|كشف مبيعات|اغلاق وردية|الرصيد الافتتاحي|رصيد الإغلاق|الرصيد الختامي|النقد المتوقع|المتوقع|النقد الفعلي|المبلغ الفعلي|العجز والزيادة|فرق الصندوق|عدد الإيصالات|عدد المبيعات|إجمالي المرتجعات|مجموع المرتجعات|إجمالي النقدي|إغلاق يومي|الإغلاق اليومي|ملخص اليوم|ملخص الوردية|المصروفات|صافي المبيعات|إجمالي مبيعات اليوم
 ar Kitchen مطبخ|تحضير|طلب تحضير|نسخة المطبخ|للمطبخ|طلب مطبخ|نسخة التحضير
-ar PreBill تسعيرة|تسعير|فاتورة مبدئية|مبدئية|مبدئي|غير مدفوعة|غير مدفوع|عرض سعر|عرض أسعار|فاتورة أولية|حساب مبدئي|كشف طاولة|حساب طاولة|غير مسددة|لم تدفع|مسودة|طلبية|سند تسليم|إذن تسليم|مذكرة تسليم|أمر بيع|فاتورة مؤقتة|مؤقتة|ليست فاتورة|هذه ليست فاتورة|بانتظار الدفع|شيك مبدئي|تدريب|طلب شراء|سعر عرض|أسعار عرض|ليس فاتورة|لا يعتبر فاتورة|لا تعتبر فاتورة|ليس إيصال|غير صالح كفاتورة|هذا ليس إيصالا|هذا ليس إيصال|فاتورة غير نهائية|كشف مبدئي|غير نهائية|للمراجعة فقط
-ar Slip نسخة التاجر|تمت الموافقة|عملية مقبولة|عملية ناجحة|نسخة البنك|توقيع|حامل البطاقة|رمز التفويض
+ar PreBill تسعيرة|تسعير|فاتورة مبدئية|مبدئية|مبدئي|غير مدفوعة|غير مدفوع|عرض سعر|عرض أسعار|فاتورة أولية|حساب مبدئي|كشف طاولة|حساب طاولة|غير مسددة|لم تدفع|مسودة|طلبية|سند تسليم|إذن تسليم|مذكرة تسليم|أمر بيع|فاتورة مؤقتة|مؤقتة|ليست فاتورة|هذه ليست فاتورة|بانتظار الدفع|شيك مبدئي|تدريب|طلب شراء|سعر عرض|أسعار عرض|ليس فاتورة|لا يعتبر فاتورة|لا تعتبر فاتورة|ليس إيصال|غير صالح كفاتورة|هذا ليس إيصالا|هذا ليس إيصال|فاتورة غير نهائية|كشف مبدئي|غير نهائية|للمراجعة فقط|غير صالحة كفاتورة|لا تصلح كفاتورة|لا تصلح فاتورة|لم يتم الدفع|لم يتم الدفع بعد|لم يدفع بعد|كشف حساب الطاولة|حساب الطاولة|قبل الدفع|لم تسدد|لم يسدد
+ar Slip نسخة التاجر|تمت الموافقة|عملية مقبولة|عملية ناجحة|نسخة البنك|توقيع|حامل البطاقة|رمز التفويض|شراء مقبول|مقبولة|رقم التفويض|كود الموافقة|تمت العملية بنجاح|معرف التاجر|معرف الجهاز
 ar Voucher سند قبض|سند صرف|إيداع|سحب|سند قيد|كشف حساب|دفعة على الحساب|شحن رصيد|إيصال استلام نقدية
 tr Grand genel toplam|ödenecek tutar|ödenecek|toplam tutar|ödenecek toplam|fatura toplamı|vergiler dahil toplam|toplam ödenecek|kdv dahil toplam|genel tutar|fiş toplamı|hesap toplamı|net tutar|son tutar|toplam ödenecek tutar
 tr Grand toplam kdv dahil
@@ -124,6 +124,7 @@ tr PrintTime basım tarihi|yazdırma tarihi
 tr CustomerCopy müşteri nüshası|müşteri kopyası|asıl
 tr Copy kopya|nüsha|suret|mükerrer|ikinci nüsha|tekrar baskı
 tr Refund iade|gider pusulası|iade faturası|iade fişi|iptal|iptal fişi|iptal edildi|satış iadesi|iade makbuzu|ürün iadesi|geri ödeme|iade tutarı
+tr Slip onaylandı|işlem onaylandı|işyeri nüshası|işyeri kopyası|provizyon|satış onayı
 tr Origin orijinal fiş|orijinal fatura|asıl fiş|iade edilen fiş|iade edilen fatura|ilgili fiş|orijinal fiş no
 tr Policy iade edilmez|değişim|gün içinde|içinde|yapılmaz|kabul edilmez|iade ve değişim|içerisinde
 tr Report kapanış|günlük kapanış|kasadaki nakit|açılış bakiyesi|işlem adedi|fiş sayısı|fiş adedi|işlem sayısı|satış raporu|z raporu|x raporu|gün sonu|gün sonu raporu|rapor|raporu|kasa raporu|günlük rapor|kasa kapanış|brüt satış|net satış|toplam satış|açılış kasası|kapanış kasası|müşteri sayısı|kasa farkı|x okuma|z okuma
@@ -164,6 +165,7 @@ fr PrintTime imprimé le|édité le|date d impression|réimprimé le
 fr CustomerCopy exemplaire client|copie client
 fr Copy duplicata|copie|réimpression|double
 fr Refund avoir|remboursement|retour|remboursé|annulation|annulé|ticket annulé|ticket de retour|retour marchandise|facture d avoir|bon de retour|ticket avoir|note de crédit|retour article|retour client|remboursement client
+fr Slip autorisation|no autorisation|no auto|transaction approuvée|paiement accepté|paiement accepte|ticket commerçant|copie commerçant|contrat|débit|carte bancaire sans contact|montant réel
 fr Origin ticket d origine|facture d origine|ticket initial|facture initiale|ticket original|facture originale|sur facture|sur ticket|réf ticket|réf facture
 fr Policy échange|échangé|ni repris ni échangé|sous|jours|ne sont|délai|conserver|échangeable|remboursable|merci
 fr Report rapport z|rapport x|rapport|clôture|ticket z|ticket x|clôture de caisse|fin de journée|z de caisse|x de caisse|bande z|synthèse|z caisse|nombre de tickets|fond de caisse|clôture journalière|lecture x|lecture z|x lecture|entrée de caisse|sortie de caisse|ventes brutes|ventes nettes|ca net|ca brut|ca ttc|ca ht|chiffre d affaires|nb clients|nb tickets|nombre de clients|nombre de ventes|solde caisse|total espèces|total cb|écart de caisse|recette du jour|total des ventes
@@ -206,6 +208,7 @@ es PrintTime impreso el|impreso|fecha de impresión|fecha impresión|hora de imp
 es CustomerCopy copia cliente|copia para el cliente|copia del cliente
 es Copy copia|reimpresión|duplicado|reimpreso|copia simple|copia de factura
 es Refund abono|factura de abono|devolución|nota de crédito|reembolso|factura rectificativa|anulado|anulación|cancelado|anulada|ticket devolución|devoluciones|nota crédito|reintegro|cancelada|devolución de venta|ticket de devolución|vale de devolución|abonos|anular
+es Slip operación aprobada|transacción aprobada|aprobada|copia comercio|copia para el comercio|comercio|autorizado|autorizada|venta aprobada
 es Origin ticket original|factura original|ticket origen|ticket de origen|factura origen|factura de origen|factura rectificada|ticket devuelto|recibo original|ref ticket|ref factura|de factura|sobre factura
 es Policy no se aceptan|plazo|días|dentro de|no se admiten|cambios y devoluciones|admiten|presentar|para cambios|para cualquier|conserve|indispensable|imprescindible|sin ticket|no hay|válido|para devoluciones|aceptan|garantía|solo|gracias
 es Report corte z|corte x|corte de caja|cierre de caja|cierre|cierre z|cierre x|reporte|informe|informe z|informe x|informe diario|arqueo|arqueo de caja|corte|cuadre de caja|total ventas|cierre de turno|fin de día|corte parcial|reporte z|reporte x|cierre diario|resumen de ventas|ventas del día|comprobante de informe diario|fondo de caja|ventas brutas|ventas netas|número de tickets|no de tickets|número de ventas|saldo inicial|saldo final|efectivo en caja|efectivo esperado|apertura de caja|lectura x|lectura z|diferencia de caja|total efectivo|total tarjetas
@@ -243,6 +246,7 @@ pt PrintTime impresso em|data de impressão|reimpresso em
 pt CustomerCopy via do cliente|via consumidor|via cliente|original
 pt Copy segunda via|2a via|2 via|2o via|reimpressão|cópia|duplicado
 pt Refund devolução|nota de crédito|estorno|reembolso|cancelamento|anulado|devolvido|nota de devolução|cancelado|devoluções|talão de devolução|vale de devolução|reembolsado
+pt Slip transação aprovada|aprovado|aprovada|via estabelecimento|cópia comerciante|cópia do comerciante|autorizado
 pt Origin fatura original|documento original|talão original|documento de origem|fatura de origem|recibo original
 pt Policy troca|trocas|no prazo|prazo|dias|mediante|apresentação|trocas e devoluções|até|trocas somente|não efetuamos|não aceitamos|obrigado
 pt Report redução z|leitura x|leitura z|fecho de caixa|fechamento de caixa|fechamento|fecho|relatório|relatório z|fecho do dia|fecho de turno|resumo do dia|abertura de caixa|suprimento|sangria|vendas brutas|vendas líquidas|número de vendas|número de talões|saldo inicial|saldo final|dinheiro em caixa|total de vendas|total vendas
@@ -280,6 +284,7 @@ de PrintTime gedruckt am|druckdatum|gedruckt|nachgedruckt am
 de CustomerCopy kundenbeleg|kundenkopie
 de Copy kopie|duplikat|zweitschrift|nachdruck|rechnungskopie|belegkopie|wiederholungsdruck
 de Refund storno|gutschrift|rückerstattung|erstattung|stornorechnung|retourenbeleg|stornobeleg|stornierung|warenrückgabe|storniert|retoure|retouren|rückgabe|rückgabebeleg|warenrücknahme|rücknahme|rückzahlung|erstattungsbeleg
+de Slip händlerbeleg|kartenzahlung|genehmigt|zahlung erfolgt|transaktion genehmigt|ta nr|vu nummer|contactless zahlung|as proc code
 de Origin originalbeleg|originalrechnung|ursprungsbeleg|originalbon|original beleg|original rechnung|ursprungsrechnung|zu rechnung|zu rechnung nr|zu beleg|zu beleg nr|zu bon|zu bon nr|bezug rechnung|ursprünglicher beleg|ursprüngliche rechnung
 de Policy umtausch|innerhalb|tagen|tage|gegen vorlage|vom umtausch|ausgeschlossen|nur mit|kassenbon aufbewahren|bei umtausch|umtausch nur|danke|vielen dank
 de Report tagesabschluss|z bericht|x bericht|z abschlag|x abschlag|kassenbericht|bericht|kassenabschluss|schichtabschluss|tagesumsatz|z bon|x bon|tagesbericht|bedienerabschluss|kassensturz|bruttoumsatz|nettoumsatz|anzahl belege|anzahl bons|anzahl kunden|anfangsbestand|endbestand|bargeldbestand|kassenbestand|kassendifferenz|gesamtumsatz|umsatz gesamt|x abfrage|z abfrage
@@ -315,6 +320,7 @@ it PrintTime stampato il|data stampa|ristampato il
 it CustomerCopy copia cliente
 it Copy ristampa|duplicato|copia conforme|copia
 it Refund reso|nota di credito|rimborso|annullo|annullato|annullamento|documento annullato|reso merce|storno|nota credito|resi|scontrino di reso|documento di reso|reso cliente|rimborsato
+it Slip transazione approvata|transazione eseguita|transazione autorizzata|operazione approvata|acquisto|esercente|eserc|num aut|cod aut|aut|copia esercente|copia negoziante|carta di credito contactless
 it Origin scontrino originale|documento originale|scontrino di riferimento|documento di riferimento|ricevuta originale|scontrino reso|rif scontrino|rif documento|rif fattura|su scontrino
 it Policy cambio merce|entro|giorni|presentare|non si effettuano|si effettuano|conservare|esibire|grazie
 it Report chiusura giornaliera|chiusura|rapporto|chiusura cassa|chiusura fiscale|lettura giornaliera|lettura x|chiusura z|rapporto finanziario|rapporto z|incasso giornaliero|corrispettivi|fondo cassa|vendite lorde|vendite nette|numero scontrini|n scontrini|saldo iniziale|saldo finale|contanti in cassa|totale vendite|totale incasso|differenza cassa
@@ -352,6 +358,7 @@ fa PrintTime تاریخ چاپ|زمان چاپ|ساعت چاپ
 fa CustomerCopy نسخه مشتری
 fa Copy المثنی|کپی|چاپ مجدد|نسخه دوم|رونوشت
 fa Refund مرجوعی|برگشت از فروش|عودت|برگشتی|فاکتور برگشتی|باطل شد|ابطال|باطل شده|مرجوع|برگشت فروش
+fa Slip تراکنش موفق|نسخه پذیرنده|تایید شد
 fa Origin فاکتور اصلی|شماره فاکتور اصلی
 fa Policy تعویض|پس گرفته|پس گرفته نمی شود|روز|ظرف|مهلت
 fa Report گزارش|بستن صندوق|پایان روز|گزارش روزانه|گزارش فروش|گزارش صندوق|پایان شیفت|بستن شیفت|فروش ناخالص|فروش خالص|تعداد فاکتور|موجودی اول|موجودی صندوق|کل فروش
@@ -441,6 +448,7 @@ id PrintTime dicetak|tanggal cetak|waktu cetak|dicetak pada|tarikh cetak|tgl cet
 id CustomerCopy salinan pelanggan
 id Copy cetak ulang|salinan|cetak semula|copy struk|reprint struk
 id Refund retur|pengembalian|bayaran balik|nota kredit|pembatalan|retur penjualan|dibatalkan|pulangan|batal|struk retur|nota retur|barang kembali|refund
+id Slip disetujui|transaksi disetujui|salinan pedagang|salinan toko|kod kelulusan|diluluskan|kode persetujuan
 id Origin struk asli|struk asal|nota asal|resit asal|faktur asal|no struk asal|invois asal
 id Policy ditukar|dikembalikan|tidak dapat|hari|tukar|barang yang sudah|yang dijual|tidak boleh|dalam tempoh|pemulangan|sahaja|ditukarkan|komplain|terima kasih
 id Report laporan|tutup kasir|tutup shift|laporan harian|rekap|laporan penjualan|laporan jualan|tutup kaunter|tutup hari|rekap penjualan|modal awal|kas awal|setoran|laporan z|penjualan kotor|penjualan bersih|total penjualan|jumlah transaksi|jumlah struk|saldo awal|saldo akhir|uang di laci|selisih kas|jualan kasar|jualan bersih|jumlah jualan
@@ -508,6 +516,7 @@ ru PrintTime напечатан|дата печати|время печати|р
 ru CustomerCopy экземпляр клиента|копия покупателя
 ru Copy копия|дубликат|повтор|копия чека|повторная печать
 ru Refund возврат|возврат прихода|возврат товара|аннулирован|аннулирование|чек возврата|отмена|сторно|отменен|возвратный чек
+ru Slip одобрено|операция одобрена|экземпляр магазина|экземпляр торговца|код авторизации одобрено
 ru Origin исходный чек|чек продажи|чек основание|исходный документ
 ru Policy обмен|обмен и возврат|в течение|дней|подлежит|при наличии|возврату и обмену|не подлежит|сохраняйте|спасибо
 ru Report z отчет|x отчет|отчет|отчет о закрытии смены|закрытие смены|открытие смены|отчет об открытии смены|суточный отчет|отчет кассира|снятие кассы|инкассация|внесение|количество чеков|чеков продаж|выручка|наличные в кассе|необнуляемая сумма|сменный итог|итого продаж|остаток в кассе
