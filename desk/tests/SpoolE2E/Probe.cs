@@ -62,76 +62,86 @@ static partial class Program
     }
 
     /// <summary>
-    /// Args: "hold". Can a slip that is still empty keep its place after its receipt: does it get the printer before the next
-    /// paper, and what happens to that paper? Three ways: open and empty, a printer command written, linked to its receipt
-    /// (JOB_INFO_3); and with the slip taken back in the end.
+    /// Args: "hold". How a slip can wait after its receipt without ever coming out in a wrong place. Open and empty it never gets
+    /// the printer, and linked to its receipt (JOB_INFO_3) Windows threw a drawn receipt away (measured 26 Dec 2026, on all three).
+    /// Here: paused while it is written and after, and let go while its receipt waits, while it prints, or never.
     /// </summary>
     static int Hold()
     {
         const string till = "E2E HOLD", bytes = "E2E HOLD RAW";
+        const uint pause = 1, resume = 2;
         Ps($"Add-PrinterDriver -Name '{V4}'");
         var paper = new FakePrinter(9173, 60_000);
         AddPrinter(till, V4, 9173);
         FakePrinter? rawPaper = null;
         if (Ps($"Add-PrinterDriver -Name '{TextDriver}'") == 0) { rawPaper = new FakePrinter(9174, 1500); AddPrinter(bytes, TextDriver, 9174); }
         var text = Lines(Shops.English(1001, DateTime.Now).Lines());
+        int bad = 0;
         foreach (bool drawn in new[] { false, true })
-            foreach (string way in new[] { "empty", "command", "linked", "linked while it prints" })
-                foreach (bool back in new[] { false, true })
+            foreach (string go in new[] { "while its receipt waits", "while its receipt prints", "never" })
+                for (int round = 0; round < 3; round++)
                 {
-                    if (drawn ? way == "command" : rawPaper == null) continue;
-                    string printer = drawn ? till : bytes;
-                    string name = $"{(drawn ? "drawn" : "bytes")}, {way}{(back ? ", taken back" : "")}";
+                    if (!drawn && rawPaper == null) continue;
+                    string printer = drawn ? till : bytes, name = $"{(drawn ? "drawn" : "bytes")}, let go {go}";
                     Documents(printer);
                     _log.Clear();
                     _queue.Clear();
-                    double nextBegan = 0, slipBegan = 0, first = 0;
+                    double left = 0, next = 0, asked = 0;
                     var clock = System.Diagnostics.Stopwatch.StartNew();
                     using (Watch(printer))
                     {
                         void Doc(string n) { if (drawn) { using var d = new OpenDocument(printer, n); d.Page(); } else Raw(printer, n, text); }
-                        Doc("P1"); Doc("P2");
                         var h = SpoolNative.Open(printer);
-                        using var open = drawn ? new OpenDocument(printer, "SLIP") : null;
-                        var r = drawn ? IntPtr.Zero : SpoolNative.Open(printer);
-                        if (!drawn) SpoolNative.StartRaw(r, "SLIP");
-                        if (way == "command") SpoolNative.WriteRaw(r, new byte[] { 27, 64 });
-                        Doc("P3"); Doc("P4");
-                        var jobs = Jobs(printer);
-                        uint slip = jobs.First(j => j.Document == "SLIP").Id, receipt = jobs.First(j => j.Document == "P2").Id;
-                        if (way == "linked while it prints") Until(20, () => Jobs(printer).FirstOrDefault(j => j.Id == receipt) is not { } p2 || p2.Has(SpoolNative.Printing));
-                        if (way.StartsWith("linked"))
+                        Doc("P1"); Doc("P2");
+                        uint slip;
+                        if (drawn)
                         {
-                            var link = new JOB_INFO_3 { JobId = receipt, NextJobId = slip };
-                            Say($"        link {receipt} to {slip}: {(SetJob3(h, receipt, 3, ref link, 0) ? "ok" : "error " + Marshal.GetLastWin32Error())}");
+                            using var d = new OpenDocument(printer, "SLIP");
+                            slip = Jobs(printer).First(j => j.Document == "SLIP").Id;
+                            Check(name + ": paused", SetJobState(h, slip, 0, IntPtr.Zero, pause));
+                            d.Page();
                         }
-                        // Until a second and a half after the receipt is gone.
-                        while (clock.ElapsedMilliseconds < 25_000 && (first == 0 || clock.ElapsedMilliseconds < first + 1500))
+                        else
+                        {
+                            var r = SpoolNative.Open(printer);
+                            slip = SpoolNative.StartRaw(r, "SLIP");
+                            Check(name + ": paused", SetJobState(h, slip, 0, IntPtr.Zero, pause));
+                            SpoolNative.WriteRaw(r, text);
+                            SpoolNative.EndRaw(r);
+                            SpoolNative.Close(r);
+                        }
+                        Doc("P3"); Doc("P4");
+                        uint receipt = Jobs(printer).FirstOrDefault(j => j.Document == "P2")?.Id ?? 0;
+                        if (go == "while its receipt prints") Until(20, () => !(Jobs(printer).FirstOrDefault(j => j.Id == receipt) is { } p && !p.Has(SpoolNative.Printing) && !p.Finished));
+                        if (go != "never")
+                        {
+                            var timer = System.Diagnostics.Stopwatch.StartNew();
+                            SetJobState(h, slip, 0, IntPtr.Zero, resume);
+                            asked = timer.Elapsed.TotalMilliseconds;
+                        }
+                        while (clock.ElapsedMilliseconds < 25_000 && (left == 0 || clock.ElapsedMilliseconds < left + 1500))
                         {
                             var now = Jobs(printer);
                             double t = clock.Elapsed.TotalMilliseconds;
-                            var p2 = now.FirstOrDefault(j => j.Id == receipt);
-                            if (first == 0 && (p2 == null || p2.Finished)) first = t;
-                            if (slipBegan == 0 && now.FirstOrDefault(j => j.Id == slip) is { } s && s.Has(SpoolNative.Printing)) slipBegan = t;
-                            if (nextBegan == 0 && (now.FirstOrDefault(j => j.Document == "P3") is not { } p3 || p3.Has(SpoolNative.Printing) || p3.Finished)) nextBegan = t;
+                            if (left == 0 && (now.FirstOrDefault(j => j.Id == receipt) is not { } p2 || p2.Finished)) left = t;
+                            if (next == 0 && (now.FirstOrDefault(j => j.Document == "P3") is not { } p3 || p3.Has(SpoolNative.Printing) || p3.Finished)) next = t;
                             Thread.Sleep(3);
                         }
-                        if (back) SpoolNative.Delete(h, slip);
-                        else if (drawn) open!.Page(); else SpoolNative.WriteRaw(r, text);
-                        if (drawn) open!.Dispose(); else { SpoolNative.EndRaw(r); SpoolNative.Close(r); }
-                        bool empty = Until(40, () => Jobs(printer).Count == 0);
+                        if (go == "never") SpoolNative.Delete(h, slip);
+                        if (!Until(40, () => Jobs(printer).Count == 0)) Say("        STUCK: " + string.Join(", ", Jobs(printer).Select(j => $"{j.Document} 0x{j.Status:x}")));
                         SpoolNative.Close(h);
-                        if (!empty) { Say("        STUCK: " + string.Join(", ", Jobs(printer).Select(j => $"{j.Document} 0x{j.Status:x}"))); Ps($"Get-PrintJob -PrinterName '{printer}' | Remove-PrintJob"); Ps("Restart-Service Spooler -Force"); Thread.Sleep(2000); }
                     }
-                    Logged(back ? 4 : 5, () => Documents(printer));
-                    string At(double t) => t == 0 ? "never" : $"{t - first:0} ms";
-                    Say($"HOLD {name}: {string.Join(" ", _log.Select(l => l.Split(' ')[0]))} | after its receipt left: slip on the printer {At(slipBegan)}, next paper {At(nextBegan)}");
+                    Logged(go == "never" ? 4 : 5, () => Documents(printer));
+                    string order = string.Join(" ", _log.Select(l => l.Split(' ')[0]));
+                    bool right = order == (go == "never" ? "P1 P2 P3 P4" : "P1 P2 SLIP P3 P4");
+                    if (!right) bad++;
+                    Say($"HOLD {name}: {order} {(right ? "right" : "WRONG")} | the next paper {next - left:0} ms after the receipt, letting go took {asked:0.0} ms");
+                    if (!right) foreach (var l in _queue) Say("        queue " + l);
                 }
-        return 0;
+        return bad == 0 ? 0 : 1;
     }
 
-    [StructLayout(LayoutKind.Sequential)] struct JOB_INFO_3 { public uint JobId, NextJobId, Reserved; }
-    [DllImport("winspool.drv", EntryPoint = "SetJobW", SetLastError = true)] static extern bool SetJob3(IntPtr h, uint id, uint level, ref JOB_INFO_3 info, uint command);
+    [DllImport("winspool.drv", EntryPoint = "SetJobW", SetLastError = true)] static extern bool SetJobState(IntPtr h, uint id, uint level, IntPtr info, uint command);
 
     static List<SpoolNative.Job> Jobs(string printer)
     {
