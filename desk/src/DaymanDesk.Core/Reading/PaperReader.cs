@@ -26,7 +26,7 @@ internal static class PaperReader
     {
         bool money = s.Amounts.Any(a => a.Money && a.Units != 0);
         int first = Enumerable.Range(0, s.Rows.Count).FirstOrDefault(r => s.ByRow[r].Any(a => a.Units != 0));
-        int foot = total.Math?.Foot ?? -1;
+        int foot = s.Foot;
         int report = 0, slip = 0;
         bool refund = codes.Refund, prebill = false, kitchen = false, voucher = false, check = false, paid = false;
         for (int r = 0; r < s.Rows.Count; r++)
@@ -60,7 +60,7 @@ internal static class PaperReader
         if (totals.Count > 0 && totals.All(a => a.Negative)) refund = true;
         bool proven = total.Best is { } b && b.Solid >= 1;
         if (refund) return PaperKind.Refund;
-        if (report >= 2 && !(report == 2 && total.Certain && total.Math!.ItemsEnd >= 0)) return PaperKind.Report;
+        if (report >= 2 && !(report == 2 && total.Certain && s.Lines > 0)) return PaperKind.Report;
         if (!money) return kitchen ? PaperKind.Kitchen : PaperKind.Other;
         if (prebill || check && !paid) return PaperKind.PreBill;
         if (kitchen && !proven) return PaperKind.Kitchen;
@@ -70,7 +70,7 @@ internal static class PaperReader
 
     // ---- The day ----
 
-    static readonly Regex DateRx = new(@"(?<![\d./\-])(\d{1,4})([-/.])(\d{1,2})\2(\d{1,4})(?![\d/]|[.\-]\d)", RegexOptions.Compiled);
+    static readonly Regex DateRx = new(@"(?<![\d./\-])(\d{1,4})([-/.])(\d{1,2})\2(\d{1,4})(?![\d/]|[.\-]\d(?!\d?:))", RegexOptions.Compiled);
     static readonly Regex NamedRx = new(@"(?<!\d)(\d{1,2})[ \-/.,]{0,3}(\p{L}[\p{L}\p{M}]{2,12}(?: ا\p{L}{3,5})?)[ \-/.,']{0,3}(\d{4}|\d{2})(?!\d)|(\p{L}{3,10})[ .\-]{1,2}(\d{1,2}),? {1,2}(\d{4})(?!\d)", RegexOptions.Compiled);
     static readonly Regex TimeRx = new(@"(?<![\d:.])(\d{1,2}):(\d{2})(?::\d{2})?(?:\.\d+)?\s*([AaPp]\.?\s?[Mm]\b|صباحا|مساء|ص(?!\p{L})|م(?!\p{L}))?", RegexOptions.Compiled);
 
@@ -193,10 +193,15 @@ internal static class PaperReader
     public static string Content(Sheet s, TotalFound total, DayFound day)
     {
         var sb = new StringBuilder();
+        // «Printed at 09:54» is the sale's own time when the paper has no other one.
+        bool dated = s.Rows.Any(r => s.Hits[r.Index].All(h => h.Role is not (Role.PrintTime or Role.Copy)) && r.Tokens.Any(t => t.Kind == TokenKind.Time));
         if (s.Exact)
             foreach (var row in s.Rows)
             {
-                if (s.Hits[row.Index].Any(h => h.Role is Role.Copy or Role.CustomerCopy or Role.PrintTime or Role.Points or Role.Balance)) continue;
+                var hits = s.Hits[row.Index];
+                if (hits.Any(h => h.Role is Role.Copy or Role.CustomerCopy or Role.Points or Role.Balance or Role.Debt) || dated && hits.Any(h => h.Role == Role.PrintTime)) continue;
+                // The time of the reprint under its mark.
+                if (row.Index > 0 && s.Hits[row.Index - 1].Any(h => h.Role == Role.Copy) && !row.HasWords && row.Tokens.All(t => t.Kind is TokenKind.Date or TokenKind.Time)) continue;
                 foreach (char c in row.Text) if (char.IsLetterOrDigit(c)) sb.Append(char.ToLowerInvariant(c));
                 sb.Append('\n');
             }
