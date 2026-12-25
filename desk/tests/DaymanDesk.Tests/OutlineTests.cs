@@ -82,7 +82,7 @@ public static class OutlineTests
             double x = 20 + _r.NextDouble();
             foreach (var c in text)
             {
-                if (c == ' ') { x += 0.3 * em; continue; }
+                if (c == ' ') { x += Fonts.Glyphs(font, bold, ".")['.'].Advance * em; continue; }   // as wide as a point in nearly every font
                 var g = Fonts.Glyphs(font, bold, c.ToString())[c];
                 Add(g, x, _y, em);
                 x += g.Advance * em;
@@ -178,7 +178,7 @@ public static class OutlineTests
     /// <summary>A shape half way between two characters is nobody's: the page is not exact.</summary>
     public static void TestOutlineBetweenTwoCharacters()
     {
-        foreach (var (a, b) in new[] { ('6', '8'), ('.', ','), ('1', '7') })
+        foreach (var (a, b) in new[] { ('.', ','), ('1', '7'), ('5', '3'), ('2', '7'), ('0', 'O') })
         {
             var from = Fonts.Glyphs("Tahoma", false, a.ToString())[a];
             var to = Fonts.Glyphs("Tahoma", false, b.ToString())[b];

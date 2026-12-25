@@ -46,7 +46,7 @@ public static partial class OutlineReader
 {
     /// <summary>How far, in dots, the rounding to dots can move a line of a shape of this height, and how much further any other character must be.</summary>
     static double Near(double height) => 1.25 + 0.008 * Math.Min(height, 100);
-    static double Clear(double height) => 0.4 + 0.006 * Math.Min(height, 100);
+    static double Clear(double height) => 0.4 + 0.006 * Math.Min(height, 100) + 0.06 * Math.Max(0, Math.Min(18 - height, 6));
     /// <summary>The foot line is known to about half a dot.</summary>
     const double Half = 0.6;
     const int MostFaces = 6;
@@ -57,7 +57,29 @@ public static partial class OutlineReader
     /// <summary>A shape lies on this character of this face at this size; Foot is the foot line below the shape's top.</summary>
     struct Fit { public Face Face; public FaceChar Char; public double K, Foot, D; }
     /// <summary>A face at a size on a foot line, as the shapes around agree.</summary>
-    sealed class Place { public Face Face = null!; public double K, Foot; public int Votes; }
+    sealed class Place
+    {
+        public Face Face = null!;
+        public double K, Foot;
+        public int Votes;
+        double _n, _r, _y, _rr, _ry;
+
+        public void Vote(Fit f, double top, double bottom)
+        {
+            K += (f.K - K) / (Votes + 1); Foot += (top + f.Foot - Foot) / (Votes + 1);
+            Votes++;
+            foreach (var (r, y) in new[] { (f.Char.Shape.T, top), (f.Char.Shape.B, bottom) }) { _n++; _r += r; _y += y; _rr += r * r; _ry += r * y; }
+        }
+
+        /// <summary>The size and the foot line that suit the tops and bottoms of all its shapes best: each of them alone is a dot wrong.</summary>
+        public void Fit()
+        {
+            double spread = _n * _rr - _r * _r;
+            if (Votes < 3 || spread < 0.05 * _n * _n) return;
+            double k = (_n * _ry - _r * _y) / spread, foot = (_y - k * _r) / _n;
+            if (Math.Abs(k - K) * 0.7 < 2 && Math.Abs(foot - Foot) < 2) (K, Foot) = (k, foot);
+        }
+    }
 
     public static OutlineReading Read(IReadOnlyList<GlyphOutline> outlines, OutlineFonts fonts, OutlineMemory? learned = null)
     {
@@ -319,14 +341,14 @@ public static partial class OutlineReader
                     double foot = a.G.Y + f.Foot;
                     var p = places.FirstOrDefault(p => p.Face == f.Face && Math.Abs(p.K - f.K) * 0.7 <= 1.2 && Math.Abs(p.Foot - foot) <= 1.4);
                     if (p == null) places.Add(p = new Place { Face = f.Face, K = f.K, Foot = foot });
-                    if (!voted.Add(p)) continue;
-                    p.K += (f.K - p.K) / (p.Votes + 1); p.Foot += (foot - p.Foot) / (p.Votes + 1);
-                    p.Votes++;
+                    if (voted.Add(p)) p.Vote(f, a.G.Y, a.G.Y + a.G.Height);
                 }
             }
-            foreach (var p in places.OrderByDescending(p => p.Votes))
+            places = places.OrderByDescending(p => p.Votes).ToList();
+            foreach (var p in places) p.Fit();
+            foreach (var p in places)
                 if ((i.Letter = At(i, p)) != null) break;
-            if (i.Letter == null) foreach (var p in places.OrderByDescending(p => p.Votes))
+            if (i.Letter == null) foreach (var p in places)
                 if ((i.Letter = Vowel(i, p)) != null) break;
         }
     }
@@ -367,7 +389,7 @@ public static partial class OutlineReader
         foreach (var c in p.Face.Chars)
         {
             var r = c.Shape;
-            if (Math.Abs(r.T * p.K - top) > wide || Math.Abs(r.B * p.K - top - s.H) > wide || Math.Abs(r.W * p.K - s.W) > wide + 0.5) continue;
+            if (r.Contours != s.Contours || Math.Abs(r.T * p.K - top) > wide || Math.Abs(r.B * p.K - top - s.H) > wide || Math.Abs(r.W * p.K - s.W) > wide + 0.5) continue;
             double y = (r.T + r.B) * p.K / 2, slip = Math.Max(-Half, Math.Min(Half, top + s.H / 2 - y));
             double d = s.Distance(r, p.K, mid - p.K * (r.L + r.R) / 2, s.T - top + slip, wide);
             if (d >= wide) continue;
@@ -377,7 +399,7 @@ public static partial class OutlineReader
         var (best, d1) = found.OrderBy(f => f.D).First();
         if (d1 >= limit) return null;
         // Drawn exactly alike: the one that comes first in the list of characters.
-        best = found.First(f => f.D <= d1 + 0.05).C;
+        best = found.First(f => f.D <= d1 + 0.05 || f.D < limit && Look(f.C.C) == Look(best.C)).C;
         string rivals = string.Concat(found.Where(f => f.D - d1 < clear && !Alike(f.C.C, best.C)).Select(f => f.C.C).Distinct());
         double pen = i.G.X + s.W / 2 - p.K * (best.Shape.L + best.Shape.R) / 2;
         return new OutlineLetter
@@ -477,7 +499,7 @@ public static partial class OutlineReader
         if (digits == 0) return "no digits";
         // A mark counts where it touches a digit.
         var words = Words(letters).Where(w => w.Any(l => IsDigit(l.Char))).ToList();
-        int unsure = words.Sum(w => w.Count(l => l.Sure ? l.Rivals != "" : IsDigit(l.Char) || IsMark(l.Char)));
+        int unsure = words.Sum(w => w.Count(l => l.Sure ? l.Rivals != "" : (l.Char + l.Rivals).Any(c => IsDigit(c) || IsMark(c))));
         if (unsure > 0) return $"{unsure} digits or marks not sure";
         int beside = Beside(letters).Count();
         beside += items.Count(i => i.Letter == null && i.Kind.Fits.Any(f => IsDigit(f.Char.C)));
@@ -490,7 +512,7 @@ public static partial class OutlineReader
     /// </summary>
     static IEnumerable<OutlineLetter> Beside(List<OutlineLetter> letters)
     {
-        var nums = letters.Where(l => IsDigit(l.Char)).ToList();
+        var nums = Words(letters).Where(w => w.Any(l => IsDigit(l.Char))).SelectMany(w => w.Where(l => IsDigit(l.Char) || IsMark(l.Char))).ToList();
         foreach (var l in letters.Where(l => l.Score == 0))
         {
             double top = l.Shape.Y, bottom = top + l.Shape.Height;
