@@ -1,5 +1,5 @@
 # Lab only: receipts printed by real browsers through the real Windows queue, read back from their outlines and compared.
-param([int]$Count = 110, [int]$CountLow = 60, [switch]$Dump)
+param([int]$Count = 110, [int]$CountLow = 90, [switch]$Dump)
 $ErrorActionPreference = 'Continue'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
