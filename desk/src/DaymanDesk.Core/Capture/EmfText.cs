@@ -166,7 +166,7 @@ internal sealed partial class EmfPage
         double down = (_s.Align & AlignFoot) == AlignFoot ? 0 : (_s.Align & AlignBottom) != 0 ? -0.21 * em : 0.93 * em;
         double footX = at.X + dirX * shift - dirY * down, footY = at.Y + dirY * shift + dirX * down;
 
-        if (_s.Opaque && turned == 0 && steps != null)
+        if (_s.Opaque && turned == 0 && (!loose || _s.BackColor != 0xFFFFFF))
             _paper.AddFill(Clipped(new Box(footX + low, footY - 0.93 * em, footX + high, footY + 0.2 * em)), _s.BackColor);
         int run = _paper.NewRun();
         bool symbols = font.Font.Charset == 2 && glyphs == null;

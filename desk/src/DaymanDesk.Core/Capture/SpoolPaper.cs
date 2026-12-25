@@ -305,8 +305,10 @@ internal sealed class SpoolPaper
             if (n == 0 || holes * 3 > n) return false;
             // The band a line of text takes, against the pictures (a code is not text) and the letter-sized outlines.
             double text = Letters.Sum(l => l.Width * l.Height * 1.8), picture = 0;
+            int looked = 0;
             foreach (var p in _pictures)
-                if (!Codes.Any(c => c.X < p.R && p.L < c.X + c.Width && c.Y < p.B && p.T < c.Y + c.Height))
+                // Not a code, nor a faint picture behind the text.
+                if (!(n >= 60 && p.Area > text && looked++ < 50 && Letters.Count(l => p.Has(l.X + l.Width / 2, l.Middle)) * 2 > n) && !Codes.Any(c => c.X < p.R && p.L < c.X + c.Width && c.Y < p.B && p.T < c.Y + c.Height))
                     picture += (Width > 0 && Height > 0 ? p.And(new Box(0, 0, Width, Height)) : p).Area;
             double tall = 3 * Letters.Max(l => l.Height);
             int outlines = Outlines.Count(o => o.Height <= tall && o.Width <= 2 * tall && o.Contours.Sum(c => c.Count) > 5);

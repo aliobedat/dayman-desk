@@ -284,6 +284,8 @@ public static class SpoolReaderTests
         Assert.Equal("2  3.500", Rows(new Emf().Font().Text(10, 10, "23.500", steps: new[] { 40, 11, 6, 11, 11, 11 }).Read()));
         // Letters with no widths, each number placed by itself.
         Assert.Equal("Tea  2  1.750  3.500", Rows(new Emf().Font().Small(10, 10, "Tea").Small(200, 10, "2").Small(260, 10, "1.750").Small(340, 10, "3.500").Read()));
+        // A font whose 1 is narrow.
+        Assert.Equal("2  1.111  5.200", Rows(new Emf().Font().Text(10, 10, "21.1115.200", steps: new[] { 40, 7, 5, 7, 7, 40, 11, 5, 11, 11, 11 }).Read()));
         // One string, one letter apart: stays one number, also in a font of fixed width and with letters spaced out.
         Assert.Equal("Total 1.750", Rows(new Emf().Font(face: "Courier New").Text(10, 10, "Total 1.750", step: 12).Read()));
         Assert.Equal("Total  1.750", Rows(new Emf().Font(face: "Courier New").Text(10, 10, "Total  1.750", step: 12).Read()));
@@ -348,6 +350,9 @@ public static class SpoolReaderTests
         Assert.Equal(SpoolKind.Page, c.Kind, c.Why); Assert.Equal(1, c.Pictures); Assert.Equal(0, c.Codes.Count);
         c = Picture(new Emf(), 0, 0, 576, 900, 144, 225, (x, y) => (x * 7 + y * 3) % 5 == 0).Font().Text(200, 1000, "Page 1").Read();
         Assert.Equal(SpoolKind.Picture, c.Kind, c.Why); Assert.Equal("Page 1", Rows(c));
+        // A picture behind the text.
+        c = Words(Picture(new Emf { H = 2000 }, 0, 0, 576, 2000, 144, 100, (x, y) => (x + y) % 9 == 0), 12).Read();
+        Assert.Equal(SpoolKind.Page, c.Kind, c.Why); Assert.Equal(12, c.Page!.Rows.Count);
         // An empty picture is nothing.
         Assert.Equal(0, Picture(new Emf(), 0, 0, 576, 900, 40, 40, (_, _) => false).Read().Pictures);
         // A QR as a picture with a white edge, and as small squares: only its place. However big, it does not make the page a picture.

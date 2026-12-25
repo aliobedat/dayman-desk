@@ -43,12 +43,11 @@ internal static class LetterWidths
             var near = new Dictionary<string, double>();
             static void Least(Dictionary<string, double> d, Letter l, double w)
             {
-                if (l.Digit) Put(d, "0", w);
+                if (l.Digit) Put(d, AnyDigit, w);
                 Put(d, l.Text, w);
             }
             static void Put(Dictionary<string, double> d, string k, double w) { if (!d.TryGetValue(k, out var o) || w < o) d[k] = w; }
-            int digits = 0;
-            foreach (var l in all) if (l.Width > 0.02 * l.Em) { Least(said, l, l.Width); if (l.Digit) digits++; }
+            foreach (var l in all) if (l.Width > 0.02 * l.Em) Least(said, l, l.Width);
             // Two letters placed one by one, both held at the same end: the space between them is one letter wide.
             for (int i = 1; i < all.Count; i++)
             {
@@ -59,21 +58,25 @@ internal static class LetterWidths
                 bool alone = one == a ? i < 2 || all[i - 2].Run != a.Run : i + 1 == all.Count || all[i + 1].Run != b.Run;
                 if (alone && double.IsNaN(one.Width)) Least(near, one, step);
             }
-            double digit = said.TryGetValue("0", out var d0) ? d0 : 0, even = Even(said.Concat(near.Where(k => !said.ContainsKey(k.Key))));
+            double digit = said.TryGetValue(AnyDigit, out var d0) ? d0 : 0, even = Even(said.Concat(near.Where(k => !said.ContainsKey(k.Key))));
             if (even == 0 && Fixed.Any(f => font.Key.Font.IndexOf(f, StringComparison.OrdinalIgnoreCase) >= 0)) even = digit > 0 ? digit : 0.6 * font.Key.Item2;
+            // The usual digit: most fonts have one width for all ten, in some the 1 is narrow.
+            var ten = said.Where(k => k.Key.Length == 1 && char.IsDigit(k.Key[0])).Select(k => k.Value).OrderBy(v => v).ToList();
+            digit = ten.Count == 0 ? 0 : ten[ten.Count / 2];
             foreach (var l in all)
             {
                 double typical = even > 0 && !SpoolRows.IsMark(l.Text) ? even : Typical(l.Text) * l.Em;
-                string key = l.Digit ? "0" : l.Text;
                 if (double.IsNaN(l.Width))
                 {
-                    l.Guess = !said.TryGetValue(key, out var w);
+                    l.Guess = !said.TryGetValue(l.Text, out var w) && !(l.Digit && (w = digit) > 0);
                     // A step much wider than the letter holds a gap too.
-                    if (l.Guess) w = near.TryGetValue(key, out var s) && s <= (l.Digit || even > 0 ? 1.2 : 1.35) * typical ? s : typical;
+                    bool Fits(string key, out double step) => near.TryGetValue(key, out step) && step <= (l.Digit || even > 0 ? 1.2 : 1.35) * typical;
+                    if (l.Guess && !Fits(l.Text, out w) && !(l.Digit && Fits(AnyDigit, out w))) w = typical;
                     l.Width = w;
                 }
-                else if (l.Digit && digits >= 3 ? l.Width > 1.25 * digit : l.Width > Math.Max(1.35 * typical, 0.68 * l.Em) && (l.Text[0] < 0x590 || l.Width > 1.7 * l.Em))
-                    l.Width = l.Digit && digits >= 3 ? digit : typical;
+                // Wider than its letter: the string jumps to the next column.
+                else if (l.Digit && ten.Count >= 3 ? l.Width > Math.Max(1.3 * digit, 0.68 * l.Em) : l.Width > Math.Max(1.35 * typical, 0.68 * l.Em) && (l.Text[0] < 0x590 || l.Width > 1.7 * l.Em))
+                    l.Width = l.Digit && ten.Count >= 3 ? digit : typical;
             }
         }
         // Strings whose letters had no places of their own: one letter after the other.
@@ -84,6 +87,7 @@ internal static class LetterWidths
         }
     }
 
+    const string AnyDigit = "0-9";
     static readonly string[] Fixed = { "courier", "consol", "mono" };
 
     /// <summary>The one width of the letters of a fixed font, or 0: five different ones or more, nearly all the same.</summary>
