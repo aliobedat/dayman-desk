@@ -286,7 +286,7 @@ public sealed partial class DeskAgent
         try
         {
             lock (_reader)
-                _cfg.Update(c =>
+                _cfg.UpdateSoon(c =>
                 {
                     if (!c.Memories.TryGetValue(printer, out var m)) c.Memories[printer] = m = new ReaderMemory();
                     change(m);
@@ -336,7 +336,6 @@ public sealed partial class DeskAgent
             At = p.At, Kind = read.Kind, InvoiceNo = r.InvoiceNo, Total = r.Total, Confidence = r.Certain ? 1 : r.TotalCertain || r.InvoiceCertain ? 0.5 : 0,
             Printer = printer, OcrMs = read.OcrMs, NonReceipt = read.Nothing || (read.Page != null && !SaleLike(r)),
         };
-        _log.Info($"paper: {PaperSummary(read, r)}");
         if (read.Page != null && !rec.NonReceipt) lock (_lock) _lastRead = Tuple.Create(read, r, printer);
         try { await JudgePaperAsync(p, read, r, printer, lane, rec, placed).ConfigureAwait(false); }
         catch (Exception ex)
@@ -346,6 +345,7 @@ public sealed partial class DeskAgent
             await ReportAsync("error", "crash", "process paper: " + ex.GetType().Name + ": " + ex.Message).ConfigureAwait(false);
         }
         finally { placed.TrySetResult(true); }
+        _log.Info($"paper: {PaperSummary(read, r)}: {(rec.QrPrinted ? "qr" : "no qr")}");
         bool paired = _cfg.Current.Paired;
         if (!rec.NonReceipt) Count(c =>
         {
@@ -356,6 +356,7 @@ public sealed partial class DeskAgent
         });
         ReceiptProcessed?.Invoke(rec);
         p.Done.TrySetResult(rec);
+        ReserveSeqs();
         if (rec.Registered) await RefillPoolAsync().ConfigureAwait(false);
     }
 
@@ -363,7 +364,7 @@ public sealed partial class DeskAgent
     {
         if (read.Nothing) { rec.Status = StatusCommand; return; }
         var cfg = _cfg.Current;
-        if (cfg.LastPrintKind != read.Wire && read.Page != null && SaleLike(r)) _cfg.Update(c => c.LastPrintKind = read.Wire);
+        if (cfg.LastPrintKind != read.Wire && read.Page != null && SaleLike(r)) _cfg.UpdateSoon(c => c.LastPrintKind = read.Wire);
         if (!r.Certain) placed.TrySetResult(true); // nothing will print: the next paper goes on
         if (!cfg.Paired) { rec.Status = "الجهاز غير مربوط بالمحل"; return; }
         if (read.Page == null)
@@ -394,7 +395,7 @@ public sealed partial class DeskAgent
         byte[]? rows = null;
         if (cfg.SamplesSent < FirstSamples)
         {
-            _cfg.Update(c => c.SamplesSent++);
+            _cfg.UpdateSoon(c => c.SamplesSent++);
             rows = SampleOf(read.Page);
         }
         if (r.Old) rec.Status = "نسخة من فاتورة سابقة: بلا QR";
@@ -405,7 +406,7 @@ public sealed partial class DeskAgent
             await RegisterAsync(new Sale
             {
                 InvoiceNo = invoice, Total = Math.Round(r.Total!.Value, 3), Kind = read.Wire, Summary = PaperSummary(read, r),
-                OwnPage = true, CodePage = read.CodePage, CodeTable = read.CodeTable,
+                OwnPage = true, Quick = true, CodePage = read.CodePage, CodeTable = read.CodeTable,
                 Print = (url, slip) =>
                 {
                     bool ok = p.Place(new Slip(url, slip, r.InvoiceMade ? null : invoice, read.Raw != null));

@@ -84,8 +84,8 @@ static partial class Program
 
         // The two halves of one receipt as two jobs.
         int half = ++_invoice;
-        Raw(Slow, "head", Lines("TEST SALE MARKET", "INVOICE " + half, Now()));
-        Raw(Slow, "body", Lines("Burger 2 x 1.500  3.000", "Cola 1 x 0.500  0.500", "TOTAL 3.500", "CASH 5.000", "CHANGE 1.500"));
+        Raw(Slow, "head", Lines(Receipt(half).Take(3).ToArray()));
+        Raw(Slow, "body", Lines(Receipt(half).Skip(3).ToArray()));
         Settle(slow, 6000);
         Expect("a receipt sent as two jobs", slow, $"R{half} Q{half}");
 
@@ -156,6 +156,7 @@ static partial class Program
         decimal extra = invoice % 7;
         var l = new List<string> { "TEST SALE MARKET", "INVOICE " + invoice, Now(), "Burger 2 x 1.500  3.000", "Cola 1 x 0.500  0.500" };
         if (extra > 0) l.Add($"Pizza 1 x {extra:0.000}  {extra:0.000}");
+        l.AddRange(Enumerable.Range(1, 12).Select(i => $"note {i}: please keep this receipt for returns"));
         l.AddRange(new[] { $"TOTAL {Total(invoice):0.000}", $"CASH {Total(invoice) + 5:0.000}", "CHANGE 5.000", "Thank you" });
         return l.ToArray();
     }
@@ -281,7 +282,8 @@ static partial class Program
     static void SetDirect(string name)
     {
         var h = SpoolNative.Open(name);
-        SpoolNative.SetAttributes(h, SpoolNative.Attributes(h) | SpoolNative.AttrDirect);
+        try { SpoolNative.SetAttributes(h, SpoolNative.Attributes(h) | SpoolNative.AttrDirect); }
+        catch (System.ComponentModel.Win32Exception ex) { Say("   print directly: not on this driver: " + ex.Message); }
         SpoolNative.Close(h);
     }
 

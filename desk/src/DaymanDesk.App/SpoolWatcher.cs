@@ -10,6 +10,8 @@ sealed class SpoolJob
     public uint Id;
     public string Datatype = "";
     public byte[] Data = Array.Empty<byte>();
+    /// <summary>Since it was read.</summary>
+    public readonly System.Diagnostics.Stopwatch Since = System.Diagnostics.Stopwatch.StartNew();
     /// <summary>Its place among the papers this printer was sent.</summary>
     public long Order;
 }
@@ -53,6 +55,8 @@ sealed class SpoolWatcher : IDisposable
         public long Next;
         /// <summary>The newest paper that began and left the queue.</summary>
         public long LastGone;
+        /// <summary>The numbers of slips begun, known before Windows shows their name.</summary>
+        public readonly HashSet<uint> Slips = new();
     }
 
     readonly ConfigStore _cfg;
@@ -291,13 +295,15 @@ sealed class SpoolWatcher : IDisposable
                 if (!q.Jobs.TryGetValue(j.Id, out var k) || k.Submitted != j.Submitted)
                 {
                     if (k != null) Gone(q, k);
-                    q.Jobs[j.Id] = k = new Known { Order = ++q.Next, Submitted = j.Submitted, Ours = j.Ours };
+                    q.Jobs[j.Id] = k = new Known { Order = ++q.Next, Submitted = j.Submitted };
                 }
+                if (j.Ours || q.Slips.Contains(j.Id)) k.Ours = true; // Windows lists a job a moment before it has its name
                 if (j.Has(SpoolNative.Printing | SpoolNative.Printed | SpoolNative.Complete)) k.Begun = true;
             }
             foreach (var id in q.Jobs.Keys.Where(id => !jobs.Any(j => j.Id == id)).ToList())
             {
                 Gone(q, q.Jobs[id]);
+                q.Slips.Remove(id);
                 q.Jobs.Remove(id);
             }
         }
@@ -306,7 +312,8 @@ sealed class SpoolWatcher : IDisposable
     static void Gone(PrinterQueue q, Known k)
     {
         // A job seen waiting and then gone may have printed between two looks, or been cancelled: taken as printed.
-        if (!k.Ours && !k.Nothing) q.LastGone = Math.Max(q.LastGone, k.Order);
+        // One never read was gone before it was spooled: nothing of it came out.
+        if (!k.Ours && !k.Nothing && (k.Begun || k.Read)) q.LastGone = Math.Max(q.LastGone, k.Order);
     }
 
     // ---------- what a job turned out to be ----------
@@ -407,6 +414,7 @@ sealed class SpoolWatcher : IDisposable
             job = raw ? new RawSlipJob(receipt.Printer, slip) : _slips.Drawn(receipt.Printer, slip);
             id = job.Begin();
             if (id == 0) { _log.Warn("slip: the printer did not take it"); return false; }
+            lock (q.Lock) q.Slips.Add(id);
             if (!Place(q, h, receipt, id)) return false;
             if (!job.Print()) { _log.Warn("slip: not written"); return false; }
             job.End();
@@ -417,6 +425,7 @@ sealed class SpoolWatcher : IDisposable
                 return false;
             }
             id = 0;
+            _log.Info($"slip: behind its receipt, {receipt.Since.ElapsedMilliseconds} ms after it was read");
             return true;
         }
         catch (Win32Exception ex) { _log.Error("slip: " + ex.Message); return false; }
