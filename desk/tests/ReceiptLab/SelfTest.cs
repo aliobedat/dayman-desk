@@ -43,8 +43,8 @@ public static class SelfTest
                 if (p.Truth.Kind != Kind.Sale) continue;
                 sales++;
                 string all = string.Join("\n", p.Sheet.Rows.SelectMany(r => r.Cells.Select(c => c.Text)));
-                if (!all.Contains(shop.S.M.Plain(p.Truth.Total))) { if (noTotal++ < 3) Console.WriteLine($"     no total on paper: shop {seed} {Bench.Say(p.Truth)}"); }
-                if (p.Truth.Numbers.Count > 0 && !all.Contains(shop.S.D(p.Truth.Numbers[0])) && !all.Contains(p.Truth.Numbers[0])) { if (noNumber++ < 3) Console.WriteLine($"     no number on paper: shop {seed} {Bench.Say(p.Truth)}"); }
+                if (!all.Contains(p.Style.M.Plain(p.Truth.Total))) { if (noTotal++ < 3) Console.WriteLine($"     no total on paper: shop {seed} {Bench.Say(p.Truth)}"); }
+                if (p.Truth.Numbers.Count > 0 && !all.Contains(p.Style.D(p.Truth.Numbers[0])) && !all.Contains(p.Truth.Numbers[0])) { if (noNumber++ < 3) Console.WriteLine($"     no number on paper: shop {seed} {Bench.Say(p.Truth)}"); }
             }
         }
         Check(noTotal == 0 && noNumber == 0, $"{sales} sales print their total and number ({noTotal} and {noNumber} do not)");

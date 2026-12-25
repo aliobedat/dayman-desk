@@ -60,7 +60,7 @@ public sealed class Bench
         var shop = Open(seed);
         var res = new ShopResult { Seed = seed, Family = shop.Family, Country = shop.Country, Way = shop.Path.Way.ToString(), Features = shop.Features };
         var memory = Reader.NewMemory();
-        var given = new Dictionary<string, Truth>();     // day and number: the sale it was given to
+        var given = new Dictionary<string, Verdict>();   // day and number: the paper it was given to
         var numbers = new Dictionary<int, string>();     // sale: the number it was given
         for (int i = 0; i < Papers; i++)
         {
@@ -95,7 +95,7 @@ public sealed class Bench
     public static string Norm(string? s) =>
         new string(MoneyStyle.ToLatin(s ?? "").ToUpperInvariant().Where(char.IsLetterOrDigit).ToArray()).TrimStart('0');
 
-    public static void Judge(Verdict v, Dictionary<string, Truth> given, Dictionary<int, string> numbers)
+    public static void Judge(Verdict v, Dictionary<string, Verdict> given, Dictionary<int, string> numbers)
     {
         var (t, r) = (v.Truth, v.Read);
         v.TotalTrue = r.Total == t.Total;
@@ -116,8 +116,8 @@ public sealed class Bench
         // The server keeps one QR per number and day: two sales with one number lose a customer's points,
         // one sale with two numbers gives them twice.
         string key = t.Time.ToString("yyMMdd") + " " + MoneyStyle.ToLatin(r.InvoiceNo!).Trim().ToUpperInvariant();
-        if (given.TryGetValue(key, out var other)) { if (other.SaleId != t.SaleId && other.Content != t.Content) { v.Bad = Bad.Clash; return; } }
-        else given[key] = t;
+        if (!given.TryGetValue(key, out var other)) given[key] = v;
+        else if (other.Truth.SaleId != t.SaleId && other.Truth.Content != t.Content && (r.InvoiceMade || other.Read.InvoiceMade)) { v.Bad = Bad.Clash; return; }
         if (numbers.TryGetValue(t.SaleId, out var had)) { if (had != key) { v.Bad = Bad.Split; return; } }
         else numbers[t.SaleId] = key;
         v.Right = true;
@@ -262,7 +262,7 @@ public sealed class Bench
         var memory = Reader.NewMemory();
         Out.WriteLine($"shop {seed}: {shop.Family} {shop.Country} {shop.Path.Way}; {string.Join("; ", shop.Features)}");
         var res = new ShopResult { Seed = seed, Family = shop.Family, Country = shop.Country, Way = shop.Path.Way.ToString() };
-        var (given, numbers) = (new Dictionary<string, Truth>(), new Dictionary<int, string>());
+        var (given, numbers) = (new Dictionary<string, Verdict>(), new Dictionary<int, string>());
         for (int i = 0; i < Papers; i++)
         {
             var paper = shop.Next();

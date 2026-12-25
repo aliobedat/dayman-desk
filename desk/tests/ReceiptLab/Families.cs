@@ -16,9 +16,10 @@ public static class Families
         new("id-minimart", "ID", (s, n, w) => new IdMart(s, n, w)), new("a4-invoice", "AE", (s, n, w) => new WideInvoice(s, n, w)),
         new("my-kopitiam", "MY", (s, n, w) => new MyKopitiam(s, n, w)), new("parking", "GB", (s, n, w) => new Parking(s, n, w)),
         new("eg-restaurant", "EG", (s, n, w) => new EgRestaurant(s, n, w)),
+        new("changed-template", "", (s, n, w) => new Changed(s, n, w)), new("two-programs", "", (s, n, w) => new TwoPrograms(s, n, w)),
     };
 
-    /// <summary>The families of the file given with -p:Hidden (class HiddenTemplates, field All); none in a normal build.</summary>
+    /// <summary>The families of another file, built in with -p:Hidden=file (class HiddenTemplates, field All); none in a normal build.</summary>
     static readonly Family[] Secret = (Family[]?)typeof(Families).Assembly.GetType("DaymanDesk.ReceiptLab.HiddenTemplates")?.GetField("All")?.GetValue(null) ?? Array.Empty<Family>();
 
     static readonly string[] Weights = Country.All.SelectMany(c => Enumerable.Repeat(c.Iso, c.Iso switch { "JO" => 5, "SA" or "AE" or "KW" or "EG" or "IQ" => 2, _ => 1 })).ToArray();

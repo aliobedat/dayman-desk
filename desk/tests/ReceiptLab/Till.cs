@@ -16,7 +16,7 @@ public sealed class Till : Shop
     readonly string _colon, _program, _qtyForm, _taxName;
     readonly int _metaLay, _items, _amounts, _bi, _nameWrap, _payLay;
     readonly double _totalScale;
-    readonly bool _totalBold, _totalOwnRow, _totalFramed, _totalCentre, _header, _alwaysSub, _zeroRows, _taxLetter, _taxTable, _ruleText, _markTop, _barcode, _barcodeIsNo, _reprintTime, _offPercentInLabel, _index, _countPieces, _zatca, _custCopy, _blankRows;
+    readonly bool _totalBold, _totalOwnRow, _totalFramed, _totalCentre, _header, _alwaysSub, _zeroRows, _taxLetter, _taxTable, _ruleText, _markTop, _barcode, _barcodeIsNo, _reprintTime, _offPercentInLabel, _index, _countPieces, _zatca, _custCopy, _blankRows, _markCopies, _twice;
     readonly char _rule;
     readonly decimal _fx;
     readonly string _fxCur = "";
@@ -149,6 +149,8 @@ public sealed class Till : Shop
         _rule = R.Of('-', '-', '-', '=', '*', '_', '.');
         _blankRows = R.P(0.4);
         _markTop = R.P(0.6);
+        _markCopies = R.P(0.6);
+        _twice = R.P(0.03);
         _reprintTime = R.P(0.3);
         _custCopy = S.Lang is not "ur" && R.P(0.05);
         // Where the number has no label, no second number may stand beside it: a human could not tell them apart.
@@ -185,6 +187,7 @@ public sealed class Till : Shop
         if (P.Coin > 0) Features.Add("cash rounding");
         if (!DatePrinted) Features.Add("no date");
         if (_zatca) Features.Add("tax QR");
+        if (_twice) Features.Add("two copies in one job");
         if (_payLay == 3 || !_program.Contains("pay")) Features.Add("no payment rows");
     }
 
@@ -218,7 +221,7 @@ public sealed class Till : Shop
     {
         for (int i = 0; i < _head.Count; i++) s.Line(_head[i], Al.Center, i == 0 && W >= 40 ? 1.4 : 1, i == 0);
         if (_blankRows) s.Blank();
-        if (mark != Mark.None && (_markTop || mark != Mark.Copy)) Banner(s, mark);
+        if (mark == Mark.Copy ? _markTop && _markCopies : mark != Mark.None) Banner(s, mark);
         Title(s, x, mark);
         Meta(s, x, mark);
         Rule(s);
@@ -227,8 +230,12 @@ public sealed class Till : Shop
         Foot(s, x, mark);
         if (_blankRows) s.Blank();
         Tail(s, x, mark);
-        if (mark == Mark.Copy && !_markTop) Banner(s, mark);
+        if (mark == Mark.Copy && !_markTop && _markCopies) Banner(s, mark);
         if (_custCopy && mark is Mark.None or Mark.Copy) s.Line(S.W("custcopy"), Al.Center);
+        if (!_twice || !Numbered(mark)) return;
+        // The customer's copy and the shop's copy in one print job.
+        var again = s.Rows.ToList();
+        s.Blank().Rule('-').Blank().Rows.AddRange(again);
     }
 
     void Rule(Sheet s) { if (_ruleText) s.Rule(_rule); else s.Blank(); }
@@ -272,7 +279,7 @@ public sealed class Till : Shop
             if (v != null) rows.Add((k == "datetime" ? "date" : k, v));
         }
         if (mark == Mark.Refund && x.Of != null && NumberPrinted) rows.Add(("refundref", S.D(x.Of.Number)));
-        if (mark == Mark.Copy && _reprintTime) rows.Add(("copy", S.Date(Clock) + " " + S.Time(Clock)));
+        if (mark == Mark.Copy && _reprintTime && _markCopies) rows.Add(("copy", S.Date(Clock) + " " + S.Time(Clock)));
 
         string One((string key, string value) q) => q.key == "dinein" ? q.value : Lab(q.key) + " " + q.value;
         if (_metaLay == 4 && rows.Count is >= 2 and <= 4 && _bi != 3)

@@ -33,6 +33,7 @@ public sealed class Paper
     public Sheet Sheet = null!;
     public ReceiptPage Page = null!;
     public Truth Truth = null!;
+    public Style Style = null!;
     /// <summary>The PC's clock when it was printed.</summary>
     public DateTime Now;
 }
@@ -154,7 +155,7 @@ public abstract class Shop
         R = new Rnd(unchecked(seed * 7919 + 13));
         T = new Rnd(unchecked(seed * 104729 + 71));
         // The way of arrival first: some ways decide what the template may print.
-        var probe = (langs ?? country.Langs).Split('|').SelectMany(l => l.Split('+')).Any(l => l is "ar" or "fa" or "ur" or "hi" or "he" or "el" or "ru" or "zh" or "ja" or "ko" or "th");
+        var probe = (langs ?? country.Langs).Split('|').SelectMany(l => l.Split('+')).Any(l => Words.Of(l, "total").Any(c => c > 0x24F));
         Path = Path.Draw(R, probe, noise, way);
         bool lost = Path.Way is Way.Garbled or Way.GarbledRuns;
         S = new Style(country, R, latinDigits || lost, langs);
@@ -199,7 +200,17 @@ public abstract class Shop
 
     // ---------- the day ----------
 
-    public Paper Next()
+    /// <summary>The shop's clock; NotBefore moves it on (two programs share one printer and one PC).</summary>
+    public DateTime Now => Clock;
+    public void StartAt(DateTime t) => Clock = t;
+    public void NotBefore(DateTime t)
+    {
+        if (t <= Clock) return;
+        if (_opened && t.Date > Clock.Date) NewDay();
+        Clock = t;
+    }
+
+    public virtual Paper Next()
     {
         if (!_opened) Open();
         if (_queue.Count == 0) Plan();
@@ -225,7 +236,7 @@ public abstract class Shop
             truth.Content = NumberPrinted ? sale.Number : Told(sale);
             truth.Unfair = Unfair(sale);
         }
-        return new Paper { Sheet = s, Truth = truth, Now = now, Page = Arrival.Make(s, Path, T) };
+        return new Paper { Sheet = s, Truth = truth, Style = S, Now = now, Page = Arrival.Make(s, Path, T) };
     }
 
     /// <summary>The numbers a human may give for this sale.</summary>

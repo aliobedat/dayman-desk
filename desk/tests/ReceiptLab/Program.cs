@@ -10,7 +10,7 @@ using DaymanDesk.ReceiptLab;
 //   -show N        print N wrong papers (8); -unsure N prints N unsure sales
 //   -way W, -country XX, -family F   only such shops
 //   -noise X       OCR: mistakes per digit (0.004)
-//   -hidden, -hidden-only            the families of a build with -p:Hidden=<file>
+//   -hidden, -hidden-only            with, or only, the families of the file a build took with -p:Hidden=<file>
 //   -print N       print N papers as text with their truth, no reading
 //   -shop N        one shop's day with what the reader said
 //   -fake K        a pretended reader: honest unsure total number cut notsale old clash split throw mutate

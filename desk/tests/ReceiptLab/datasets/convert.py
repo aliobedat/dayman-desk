@@ -102,18 +102,28 @@ def cord(files):
             yield f"{os.path.basename(f)[:5]}-{n}", runs, amount(t, whole=True) if isinstance(t, str) else None, None
 
 
+def printed(total, runs):
+    """The label is worth something only when the amount stands on the paper."""
+    want = {re.sub(r"\D", "", total), re.sub(r"\D", "", re.sub(r"\.0+$", "", total))}
+    row = "".join(r[4] for r in runs)
+    return any(re.sub(r"\D", "", r[4]) in want for r in runs) or any(re.search(r"(?<!\d)" + r"[.,\s]?".join(w) + r"(?!\d)", row) for w in want if w)
+
+
 def main():
     kind = sys.argv[1]
     out, source = (sys.argv[2], cord(sys.argv[3:])) if kind == "cord" else (sys.argv[3], (sroie if kind == "sroie" else wildreceipt)(sys.argv[2]))
-    kept = dropped = 0
+    kept = dropped = absent = 0
     with open(out, "w", encoding="utf-8") as o:
         for name, runs, total, date in source:
             if total is None or not runs:
                 dropped += 1
                 continue
+            if not printed(total, runs):
+                absent += 1
+                continue
             kept += 1
             o.write(json.dumps({"id": name, "runs": runs, "total": total, **({"date": date} if date else {})}, ensure_ascii=False) + "\n")
-    print(f"{kind}: {kept} receipts, {dropped} without a usable total")
+    print(f"{kind}: {kept} receipts, {dropped} without a usable total, {absent} whose total is not on the paper")
 
 
 main()

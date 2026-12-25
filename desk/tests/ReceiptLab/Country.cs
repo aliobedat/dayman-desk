@@ -63,7 +63,7 @@ public sealed class Style
         var l = r.Word(langs ?? c.Langs).Split('+');
         Lang = l[0];
         Lang2 = l.Length > 1 ? l[1] : "";
-        Rtl = Lang is "ar" or "fa" or "ur" or "he";
+        Rtl = Words.Of(Lang, "total").Any(Arrival.IsRtl);
         bool native = Lang is "ar" or "fa" or "hi" && !latinDigits && r.P(c.NativeDigits);
         string sep = r.Word(c.Seps);
         M = new MoneyStyle

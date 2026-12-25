@@ -17,7 +17,7 @@
     <ProjectReference Include="..\..\src\DaymanDesk.Core\DaymanDesk.Core.csproj" />
   </ItemGroup>
 
-  <!-- More template families, kept outside the repository: -p:Hidden=/path/File.cs, then the switch -hidden. -->
+  <!-- Template families from a file of one's own: -p:Hidden=/path/File.cs, then the switch -hidden. -->
   <ItemGroup Condition="'$(Hidden)' != ''">
     <Compile Include="$(Hidden)" />
   </ItemGroup>

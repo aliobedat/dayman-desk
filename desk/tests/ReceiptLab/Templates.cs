@@ -580,3 +580,52 @@ sealed class EgRestaurant : Shop
         s.Line("شرفتونا", Al.Center);
     }
 }
+
+/// <summary>A till whose program was updated or replaced: another template from some paper on, learned again by itself.</summary>
+sealed class Changed : Shop
+{
+    readonly Shop _a, _b;
+    readonly int _at;
+    int _n;
+    public Changed(int seed, double noise, Way? way) : base(seed, "changed-template", Of(seed), noise, way)
+    {
+        // The second program prints a week later; both on the same machine, so on the same path.
+        (_a, _b) = (new Till(seed, Of(seed), noise, Path.Way), new Till(unchecked(seed + 500_000_000), Of(seed), noise, Path.Way));
+        _at = R.Int(5, 12);
+        Features.Add("another template after some papers");
+    }
+    static Country Of(int seed) => new Rnd(seed).Pick(DaymanDesk.ReceiptLab.Country.All);
+    public override Paper Next()
+    {
+        bool second = ++_n > _at;
+        if (_n == _at + 1) _b.StartAt(_a.Now.AddDays(7));
+        var p = (second ? _b : _a).Next();
+        if (second) p.Truth.SaleId += 100_000;
+        return p;
+    }
+    protected override void DrawSale(Sheet s, Sale x, Mark mark) { }
+}
+
+/// <summary>Two programs on one printer (the till and a delivery program), each with its own template and numbers.</summary>
+sealed class TwoPrograms : Shop
+{
+    readonly Shop _a, _b;
+    readonly double _share;
+    public TwoPrograms(int seed, double noise, Way? way) : base(seed, "two-programs", Of(seed), noise, way)
+    {
+        (_a, _b) = (new Till(seed, Of(seed), noise, way), new Till(unchecked(seed + 600_000_000), Of(seed), noise, way));
+        _b.StartAt(_a.Now);
+        _share = R.Of(0.15, 0.3, 0.5);
+        Features.Add("two templates mixed");
+    }
+    static Country Of(int seed) => new Rnd(seed).Pick(DaymanDesk.ReceiptLab.Country.All);
+    public override Paper Next()
+    {
+        bool second = T.P(_share);
+        (second ? _b : _a).NotBefore((second ? _a : _b).Now);
+        var p = (second ? _b : _a).Next();
+        if (second) p.Truth.SaleId += 100_000;
+        return p;
+    }
+    protected override void DrawSale(Sheet s, Sale x, Mark mark) { }
+}
