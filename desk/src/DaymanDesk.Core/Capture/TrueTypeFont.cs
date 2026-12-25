@@ -144,7 +144,9 @@ internal sealed class TrueTypeFont
         if (++_work > 300_000) throw new IndexOutOfRangeException(); // a broken table that repeats itself
         if (glyph == 0 || c < 0x20 || c > 0xFFFF) return;
         if (!_glyphs.ContainsKey((char)c)) _glyphs[(char)c] = glyph;
-        // One glyph for several characters (a space and a hard space): the first, which is the plain one.
-        if (!_chars.ContainsKey(glyph)) _chars[glyph] = (char)c;
+        // One glyph for several characters: the plain one (a space, not a hard space; an Arabic yeh, not the Persian one that looks the same).
+        if (!_chars.TryGetValue(glyph, out var o) || Rank(c) < Rank(o)) _chars[glyph] = (char)c;
     }
+
+    static int Rank(int c) => c < 0x0660 ? 0 : c is >= 0xFE70 and <= 0xFEFC ? 1 : 2;
 }

@@ -21,11 +21,16 @@ internal sealed class Letter
 
     /// <summary>What it reads (a ligature: two characters, in reading order); Hole when the font does not say.</summary>
     public string Text = "";
-    /// <summary>The known end of the foot line: the left one, or the right one when AtRight. The left one after Settle().</summary>
+    /// <summary>The left end of the letter on the line it stands on.</summary>
     public double X, Foot;
-    public bool AtRight;
     /// <summary>NaN when the job does not say it, until Settle().</summary>
     public double Width = double.NaN;
+    /// <summary>
+    /// The job gave the place of the string only, not of its letters: until Settle(), X is that place, the same for the whole run,
+    /// and Hold says which part of the string stands on it: 0 its left end, 1 its right end, 2 its middle.
+    /// </summary>
+    public bool Loose;
+    public int Hold;
     /// <summary>The width is learned or guessed, not the job's.</summary>
     public bool Guess;
     public double Em;

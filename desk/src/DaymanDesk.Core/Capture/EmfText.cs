@@ -32,7 +32,7 @@ internal sealed partial class EmfPage
     }
 
     FontObject Named(SpoolFont f, double turn) => new()
-    { Font = f, Turn = turn, Inside = _fonts.TryGetValue(f.Face, out var t) ? t : null, Key = f.Face + "|" + f.Weight + (f.Italic ? "i" : "") };
+    { Font = f, Turn = turn, Key = f.Face + "|" + f.Weight + (f.Italic ? "i" : "") };
 
     // A printer job may carry its fonts (WPF does) in a comment: spool identifier 0, "TONF", then spool font records.
     void Comment(int p, int size)
@@ -121,6 +121,7 @@ internal sealed partial class EmfPage
     {
         var m = ToDevice();
         var clip = _s.Clip;
+        if (_s.Font.Inside == null && _fonts.TryGetValue(_s.Font.Font.Face, out var inside)) _s.Font.Inside = inside;
         if ((options & ClippedText) != 0) Clip(new List<Box> { m.Map(rect) }, 1);
         if ((options & OpaqueRect) != 0) _paper.AddSolid(Clipped(m.Map(rect)), _s.BackColor);
         Line(Characters(codes, ansi, options, ref steps), (options & GlyphIndex) != 0 ? codes : null, m, x, y, steps, right);
@@ -145,13 +146,15 @@ internal sealed partial class EmfPage
         // Left ends, and widths where they are said. GDI+ steps to the left through Arabic: a letter is as wide as the step that led to it.
         var left = new double[n];
         var width = new double[n];
-        double pen = 0, low = 0, high = 0;
+        double pen = 0, low = 0, high = 0, digit = double.NaN;
+        bool loose = steps == null;
         for (int i = 0; i < n; i++)
         {
             left[i] = pen;
             double own = (glyphs != null ? font.Inside?.Width(glyphs[i]) : null) is { } w ? w * em : double.NaN;
-            double step = steps != null ? steps[i] * kx : double.IsNaN(own) ? 0.556 * em : own;
-            width[i] = steps == null ? own : step > 0 ? step : i > 0 && steps[i - 1] < 0 ? -steps[i - 1] * kx : step < 0 || i == n - 1 ? own : 0;
+            double step = steps != null ? steps[i] * kx : double.IsNaN(own) ? LetterWidths.Typical(text[i]) * em : own;
+            width[i] = loose ? own : step > 0 ? step : i > 0 && steps![i - 1] < 0 ? -steps[i - 1] * kx : step < 0 || i == n - 1 ? own : 0;
+            if (char.IsDigit(text[i][0])) { if (!double.IsNaN(width[i])) digit = width[i]; else width[i] = digit; }
             // The letter no step measures is the rightmost: the box ends with it.
             if (double.IsNaN(width[i]) && turned == 0 && (_s.Align & AlignCenter) == 0 && right - (at.X + pen) is var rest && rest > 0.1 * em && rest < 1.3 * em) width[i] = rest;
             pen += step;
@@ -159,9 +162,7 @@ internal sealed partial class EmfPage
         }
         uint align = _s.Align & AlignCenter;
         if (_s.RightToLeft && align != AlignCenter) align ^= AlignRight;
-        // A single letter held at its right end keeps that end; a longer string is held by its whole width.
-        bool atRight = align == AlignRight && n == 1 && double.IsNaN(width[0]);
-        double shift = align == AlignCenter ? -pen / 2 : align == AlignRight && !atRight ? -pen : 0;
+        double shift = align == AlignCenter ? -pen / 2 : align == AlignRight ? -pen : 0;
         double down = (_s.Align & AlignFoot) == AlignFoot ? 0 : (_s.Align & AlignBottom) != 0 ? -0.21 * em : 0.93 * em;
         double footX = at.X + dirX * shift - dirY * down, footY = at.Y + dirY * shift + dirX * down;
 
@@ -171,11 +172,13 @@ internal sealed partial class EmfPage
         bool symbols = font.Font.Charset == 2 && glyphs == null;
         for (int i = 0; i < n && !symbols; i++)
         {
-            double lx = footX + dirX * left[i], ly = footY + dirY * left[i], half = (double.IsNaN(width[i]) ? 0.5 * em : width[i]) / 2 * (atRight ? -1 : 1);
-            if (text[i][0] is >= '\uE000' and <= '\uF8FF' || !InClip(lx + dirX * half + dirY * 0.36 * em, ly + dirY * half - dirX * 0.36 * em)) continue;
+            double lx = footX + dirX * left[i], ly = footY + dirY * left[i], half = (double.IsNaN(width[i]) ? 0.5 * em : width[i]) / 2;
+            bool shown = !(text[i][0] is >= '\uE000' and <= '\uF8FF') && InClip(lx + dirX * half + dirY * 0.36 * em, ly + dirY * half - dirX * 0.36 * em);
+            if (!shown && !loose) continue;
             _paper.Add(new Letter
             {
-                Text = text[i], X = lx, Foot = ly, AtRight = atRight, Width = width[i], Em = em, Turned = turned, Font = font.Key,
+                Text = shown ? text[i] : " ", X = loose ? lx - dirX * (left[i] + shift) : lx, Foot = loose ? ly - dirY * (left[i] + shift) : ly, Width = width[i],
+                Loose = loose, Hold = align == AlignCenter ? 2 : align == AlignRight ? 1 : 0, Em = em, Turned = turned, Font = font.Key,
                 Bold = font.Font.Weight >= 600, Run = run, Color = _s.TextColor,
             });
         }

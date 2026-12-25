@@ -95,6 +95,8 @@ internal sealed partial class EmfPage
         if (Stock(13) is FontObject f) _s.Font = f;
 
         int p = _at + (int)head;
+        // The fonts a page carries come after its text.
+        for (long q = p; q + 8 <= end && U((int)q + 4) is >= 8 and var n; q += n) if (U((int)q) == 70 && q + n <= end) Comment((int)q, (int)n);
         for (bool done = false; !done;)
         {
             if (p + 8 > end) throw new SpoolReader.BadJobException("emf: a page without its end");
@@ -200,7 +202,6 @@ internal sealed partial class EmfPage
                 for (int i = 0; i < n; i++) Text(p, size, p + 40 + i * 40, type == 97);
                 break;
             case 108: SmallText(p, size); break;
-            case 70: Comment(p, size); break;
         }
     }
 
