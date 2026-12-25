@@ -116,17 +116,19 @@ internal static class NumberReader
 
         // A barcode or a tax code that is also printed.
         if (!all.Any(c => c.Order) && all.Where(c => c.Rank > -1 && c.Coded).OrderByDescending(c => c.Rank).FirstOrDefault() is { } coded) return Found(coded, true, "printed and in a code");
-        return Made(content, "no number printed", s, total, day, memory.Numbered >= 3 || taught != null);
+        // On a picture its label may be misread: a number that nothing explains may be the invoice's, so none is made with certainty.
+        bool unread = !s.Exact && all.Any(c => c.Rank > -1 && c.Text.Count(char.IsDigit) >= 3);
+        return Made(content, unread ? "a number whose label was not read" : "no number printed", s, total, day, memory.Numbered >= 3 || taught != null, unread);
     }
 
     static NumberFound Found(NumberCandidate c, bool certain, string why) => new() { No = Cut(c.Text), Certain = certain, Why = why, Row = c.Token.PageRow };
 
     static string Cut(string no) => no.Length <= 40 ? no : no.Substring(no.Length - 40);
 
-    static NumberFound Made(string content, string why, Sheet s, TotalFound total, DayFound day, bool missing = false) => new()
+    static NumberFound Made(string content, string why, Sheet s, TotalFound total, DayFound day, bool missing = false, bool unread = false) => new()
     {
         No = "M" + content, Made = true, Missing = missing, Why = why + (missing ? ", though this shop's papers have one" : ""),
-        Certain = !missing && (s.Exact || total.Certain && day.HasTime),
+        Certain = !missing && !unread && (s.Exact || total.Certain && day.HasTime),
     };
 
     /// <summary>

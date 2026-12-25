@@ -347,6 +347,16 @@ public static class SmartReaderTests
         Sure(24.19m, "10432", Ocr(Paper), "the next number", m);
     }
 
+    /// <summary>A picture whose «Invoice No» was read as «lnvaice Mo» has a number all the same: none is made for it with certainty.</summary>
+    public static void TestAPictureWithAnUnreadLabelGetsNoMadeNumber()
+    {
+        string[] Sale(params string[] head) => new[] { "CORNER GRILL HOUSE" }.Concat(head)
+            .Concat(new[] { "25/12/2026 17:48", "Falafel   2   1.500   3.000", "Shawarma   1   1.750   1.750", "TOTAL   4.750", "Cash   5.000", "Change   0.250" }).ToArray();
+        NotSure(Ocr(Sale("lnvaice Mo: 1001")), "the label is misread");
+        var r = Read(Ocr(Sale()));
+        Assert.True(r.Certain && r.InvoiceMade, $"no number on the paper: one is made ({r.InvoiceWhy})");
+    }
+
     /// <summary>Every digit of a paper replaced by every other one: never sure of a wrong total or number.</summary>
     public static void TestOneMisreadDigitNeverPasses()
     {
@@ -477,6 +487,8 @@ public static class SmartReaderTests
         Sure(11.875m, "4471", Page(Ticket("سعر الكيلو   المبلغ   الوزن", "9.500   11.875   1.250 كغم")), "amount in the middle");
         Sure(11.875m, "4471", Page(Ticket("لحم غنم", "الوزن: 1.250 كغم", "سعر الكيلو: 9.500", "القيمة: 11.875")), "under each other");
         Sure(9.48m, "88", Page("OLD MILL BUTCHER", "Ticket No 88", "25/12/2026 18:02", "Lamb leg   0.735 kg x 12.90   9.48"), "rounded to the coin");
+        // Not a scale's: 3 x 0.500 = 1.500, and the total has the value of that 3.
+        Sure(3.000m, "88", Page("CORNER HOUSE", "Invoice No 88", "25/12/2026 18:02", "Item   Qty   Price   Amount", "Burger   1   1.500   1.500", "Cola   3   0.500   1.500", "TOTAL   3.000"), "a sale of two items");
         // Not exact, or more than one: no total is printed.
         NotSure(Page("OLD MILL BUTCHER", "Ticket No 88", "25/12/2026 18:02", "Lamb leg   0.735 kg x 12.90   9.84"), "not the product");
         NotSure(Page("OLD MILL BUTCHER", "Ticket No 88", "25/12/2026 18:02", "Lamb   0.735 kg x 12.90   9.48", "Beef   1.200 kg x 11.00   13.20"), "two things and no total");

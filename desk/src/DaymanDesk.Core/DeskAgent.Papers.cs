@@ -213,6 +213,8 @@ public sealed partial class DeskAgent
                     break;
                 }
                 r.Kind = ReceiptKind.Image;
+                // Cut by the edge of the paper, where Windows drops the points of the numbers: the OCR would read the same wrong page and confirm it.
+                if (c.Cut) { r.Status = "الفاتورة أعرض من الورق: بلا QR"; break; }
                 await ReadPictureAsync(r, _ocr == null ? null : Render(c), printer).ConfigureAwait(false);
                 break;
         }
@@ -235,7 +237,7 @@ public sealed partial class DeskAgent
         fonts.Prepare(TimeSpan.FromSeconds(8)); // once: later pages find it done
         var shapes = _cfg.Read(x => x.Shapes.TryGetValue(printer, out var m) ? m : null);
         if (shapes == null) _cfg.UpdateSoon(x => x.Shapes[printer] = shapes = new OutlineMemory());
-        var read = OutlineReader.Read(c.Outlines, fonts, shapes);
+        var read = OutlineReader.Read(c, fonts, shapes);
         r.Why += ", " + read.Why;
         bool text = read.Exact && !read.Letters.Any(l => l.Font == OutlineReader.ByAgreement && (char.IsDigit(l.Char) || ".,:-".Contains(l.Char)));
         _log.Info($"outlines: {(text ? "text" : read.Exact ? "to confirm" : "in doubt")}, {read.Why}, {watch.ElapsedMilliseconds} ms");
@@ -295,7 +297,8 @@ public sealed partial class DeskAgent
             if (lines != null && !Agreed(OcrPages.Of(lines, k, bmp.Width)) && !Agreed(await OcrPages.NumbersAgainAsync(_ocr, clean, lines, k, k2).ConfigureAwait(false)))
             {
                 lines = await _ocr.ReadBlockAsync(k2 == 1 ? clean : clean.Scale(k2)).ConfigureAwait(false);
-                if (lines != null && !Agreed(OcrPages.Of(lines, k2, bmp.Width))) Agreed(await OcrPages.NumbersAgainAsync(_ocr, clean, lines, k2, k2 + 1).ConfigureAwait(false));
+                if (lines != null && !Agreed(OcrPages.Of(lines, k2, bmp.Width)) && !Agreed(await OcrPages.NumbersAgainAsync(_ocr, clean, lines, k2, k2 + 1).ConfigureAwait(false)))
+                    Agreed(await OcrPages.NumbersAgainAsync(_ocr, clean, lines, k2, k2).ConfigureAwait(false));
             }
         }
         catch (Exception ex) { _log.Error("ocr failed: " + ex.GetType().Name + ": " + ex.Message); }
