@@ -45,13 +45,13 @@ internal static class Places
         return !s.Exact || (p.Wins + p.Guesses >= 2 ? both * 3 >= there.Length * 2 : both * 2 >= there.Length);
     }
 
-    /// <summary>The largest part of a known sale's rows that this paper has too, 1 when no sale is known yet.</summary>
+    /// <summary>How much of a known sale's rows this paper has too (of the two sales that are known best), 1 when none is known yet.</summary>
     public static double Alike(Sheet s, ReaderMemory memory)
     {
-        var known = memory.Totals.Where(p => p.Layout.Length > 0 && (p.Taught || p.Wins >= 2)).ToList();
+        var known = memory.Totals.Where(p => p.Layout.Length > 0 && (p.Taught || p.Wins >= 2)).Select(p => p.Layout.Split(' ')).OrderByDescending(l => l.Length).ToList();
         if (known.Count == 0) return 1;
         var here = new HashSet<string>(Marks(s));
-        return known.Max(p => p.Layout.Split(' ') is var l ? (double)l.Count(here.Contains) / l.Length : 0);
+        return known.Where(l => l.Length * 2 >= known[0].Length).Max(l => (double)l.Count(here.Contains) / l.Length);
     }
 
     /// <summary>The rows whose text is the same on every paper (letters without a price), each as four letters and digits.</summary>

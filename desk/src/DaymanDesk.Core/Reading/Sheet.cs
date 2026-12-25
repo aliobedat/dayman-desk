@@ -242,6 +242,9 @@ internal sealed class Sheet
             return (Resolve(mine, a, count), shared);
         }
         bool wordsBefore = row.Tokens.Take(k).Any(t => t.Kind == TokenKind.Word && !Lexicon.IsCurrency(t.Text));
+        // «يلامجالا 26,400 DT Total TTC»: before it the same label in letters that cannot be read.
+        if (wordsBefore && ByRow[a.Row].Count == 1 && row.Tokens.Take(k).All(t => t.Kind != TokenKind.Word || Lexicon.IsCurrency(t.Text) || t.Text[0] >= 0x590)
+            && hits.Any(h => h.From > k) && hits.Where(h => h.From > k).All(h => row.Tokens[h.From].Text[0] < 0x250)) wordsBefore = false;
         if (!wordsBefore && ByRow[a.Row].Count > 0 && ByRow[a.Row][0] == a)
         {
             int next = row.Tokens.FindIndex(k + 1, t => t.Kind == TokenKind.Number);
@@ -267,7 +270,8 @@ internal sealed class Sheet
             return hits.Any(h => h.Role is Role.Qty or Role.Item) ? Role.None : Resolve(hits, a, false);
         }
         if (Hits[up].Any(h => h.Role is Role.Qty or Role.Item)) return Role.None;
-        // Columns: the phrase over the amount, the nearest by its middle.
+        // As many labels as numbers: one for each, in their order. Else the phrase over the amount, the nearest by its middle.
+        if (Hits[up].Count == Numbers[a.Row].Count && Hits[up].Count >= 2 && above.Rtl == Rows[a.Row].Rtl) return Resolve(new List<Hit> { Hits[up][Numbers[a.Row].IndexOf(a)] }, a, false);
         Hit? best = null;
         double dist = double.MaxValue;
         foreach (var h in Hits[up])

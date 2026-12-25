@@ -71,9 +71,10 @@ internal static class TotalReader
             if (all.TryGetValue(p.Value, out var c) && (!c.Proofs.TryGetValue(p.Kind, out var old) || old.Strength < p.Strength)) c.Proofs[p.Kind] = p;
         // A subtotal that the items prove carries its proof to the total its charges give.
         foreach (var st in math.Steps.OrderBy(x => x.Key))
-            if (all.TryGetValue(st.Key, out var from) && all.TryGetValue(st.Value.to, out var to) && (st.Value.strength >= Enough || st.Value.plain))
+            if (all.TryGetValue(st.Key, out var from) && (st.Value.strength >= Enough || st.Value.plain))
             {
                 from.Step = true;
+                if (!all.TryGetValue(st.Value.to, out var to)) continue;
                 if (from.Proofs.TryGetValue(ProofKind.Items, out var p) && (!to.Proofs.TryGetValue(ProofKind.Items, out var q) || q.Strength < p.Strength))
                     to.Proofs[ProofKind.Items] = new Proof(ProofKind.Items, to.Value, Math.Min(p.Strength, st.Value.strength), p.Why + ", then charges");
             }
@@ -93,7 +94,8 @@ internal static class TotalReader
         found.Best = best;
         found.Value = best.Value;
         // Without a word the last row of the value: the first one may be an item.
-        var shown = best.Word > 0 ? best.At.OrderByDescending(Word).ThenBy(a => a.Row).First() : best.At.OrderByDescending(a => a.Row).First();
+        // Nor is it a payment's row when it stands elsewhere: another sale is paid in two ways.
+        var shown = best.Word > 0 ? best.At.OrderBy(a => a.Role is Role.Paid or Role.Cash or Role.Card).ThenByDescending(Word).ThenBy(a => a.Row).First() : best.At.OrderByDescending(a => a.Row).First();
         found.Row = shown.Token.PageRow;
         found.SheetRow = shown.Row;
         found.Why = string.Join("; ", best.Proofs.Values.OrderByDescending(p => p.Strength).Select(p => p.Why).Concat(best.Word >= 1.5 ? new[] { "word" } : Array.Empty<string>()));
@@ -132,9 +134,13 @@ internal static class TotalReader
         }
         bool doubt = s.Habit.Unsure || Nothing(s, there, trust == 3) || there.Step && !sure || math.PaidOther(there.Value) || math.TakenFrom(there.Value) || Factor(s, known.amount)
             // OCR: the amount must also stand on another row, or in an equation.
-            || !s.Exact && there.Solid == 0 && there.At.Select(a => a.Row).Distinct().Count() < 2
+            || !s.Exact && there.Solid == 0 && there.At.Where(a => a.Row > math.ItemsEnd).Select(a => a.Row).Distinct().Count() < 2
             || !sure && order.Any(c => c != there && !c.Step && (c.Solid >= 2 || c.Solid >= 1 && c.Word >= 2.4 && (trust < 3 || there.Solid == 0)));
-        if (trust < 3) doubt |= math.Loose(there.Value) && there.Solid == 0;
+        if (trust < 3) doubt |= Word(known.amount) < 0 || there.Solid == 0 && (math.Loose(there.Value) || known.amount.Role is Role.Paid or Role.Cash or Role.Card && s.Amounts.Any(a => a.Money && a.Units > 0 && a.Units != there.Value));
+        // The best guess of the papers before, and a total's word further down with another amount.
+        if (trust < 3) doubt |= order.Any(c => c != there && !c.Step && c.At.Any(a => Word(a) >= 2.4 && a.Row > known.amount.Row));
+        // Only its place speaks for it: then nothing larger stands on the paper but what was paid.
+        if ((trust < 3 || !Places.Worded(known.place.Key)) && there.Solid == 0) doubt |= order.Any(c => c.Value > there.Value && !c.Step && !c.At.All(a => a.Role is Role.Paid or Role.Cash or Role.Card));
         // Never against the exact sum of the items, printed under them.
         doubt |= there.Solid == 0 && order.Any(c => c != there && !c.Step && c.Proofs.TryGetValue(ProofKind.Items, out var q) && q.Plain && c.At.Any(a => a.Row > math.ItemsEnd || math.Foot < 0));
         // A row without words is told only by its place: nothing else on the paper may look like the total.
@@ -188,6 +194,14 @@ internal static class TotalReader
             && !s.Amounts.Any(p => p.Units > 0 && p.Role is Role.Paid or Role.Cash or Role.Card && p.Row > row && p.Row < a.Row));
     }
 
+    /// <summary>
+    /// One equation is too little when the total's row holds a piece of another number («142 60» read by OCR for 142.60,
+    /// «3,500 LBP 1٬82» cut by the print path), or when a subtotal is larger than it and nothing was taken off.
+    /// </summary>
+    static bool Doubtful(Sheet s, Arithmetic math, Candidate best) =>
+        best.At.Any(a => Word(a) >= 2.4 && s.Numbers[a.Row].Any(b => b != a && !b.Money && !b.Token.Unit && b.Role != Role.Qty && (b.Token.Text.IndexOfAny(PageText.Seps) > 0 || !s.Exact && Math.Abs(b.At - a.At) == 1)))
+        || s.Amounts.Any(a => a.Money && a.Role == Role.Sub && !a.Borrowed && !a.Negative && a.Row > math.ItemsEnd && a.Units > best.Value && !Leads(math, a.Units, best.Value));
+
     /// <summary>Another amount with an equation of its own. (The net and the tax beside it in a table's last row are none.)</summary>
     static bool Rival(List<Candidate> order, Candidate best) =>
         order.Any(c => c != best && !c.Step && !c.At.All(a => best.At.Any(b => b.Row == a.Row)) && c.Proofs.Values.Any(p => p.Kind is ProofKind.Items or ProofKind.Foot or ProofKind.Pay && (p.Plain || p.Strength >= Enough)));
@@ -205,6 +219,7 @@ internal static class TotalReader
         // A vague word («net», «amount») counts when no other row of the paper claims to be a total.
         if (!word && best.Word >= 1.4 && plain >= 1 && !order.Any(c => c != best && !c.Step && c.At.Any(a => a.Row > math.ItemsEnd && a.Role is Role.Grand or Role.Total or Role.Net or Role.Amount or Role.Sub))) word = true;
         if (!(best.Solid >= 1 && (word || best.Learned) || word && plain >= 2 || best.Solid >= 2 && best.Proven >= 2.2)) return false;
+        if (best.Solid < 2 && Doubtful(s, math, best)) return false;
         bool paid = best.Proofs.TryGetValue(ProofKind.Pay, out var pay) && (pay.Strength >= Enough || pay.Plain);
         if (!paid && (math.Bare.Contains(best.Value) || math.Loose(best.Value) || math.PaidOther(best.Value))) return false;
         // Without a word, a payment under its own word must agree.

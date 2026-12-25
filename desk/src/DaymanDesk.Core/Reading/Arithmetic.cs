@@ -401,7 +401,7 @@ internal sealed class Arithmetic
                     bool step = sums.Contains(col[i].Units);
                     // «INVOICE 5.000, OLD 20.000, NEW 25.000»: the items' total and something that is no charge.
                     if (step && !col.Skip(i + 1).Take(k - i - 1).All(a => ModRole(a.Role) || a.Negative || RateOf(a.Units, col[i].Units) > 0)) { Add(ProofKind.Foot, sum, luck, "more than the total"); continue; }
-                    Add(step ? ProofKind.Foot : ProofKind.Items, sum, luck, (k - i) + " rows above");
+                    Add(step ? ProofKind.Foot : ProofKind.Items, sum, luck, (k - i) + " rows above", !step && i == 0 && variant == 1);
                     if (step) Step(col[i].Units, sum, luck); else sums.Add(sum);
                 }
             }
@@ -461,7 +461,7 @@ internal sealed class Arithmetic
         }
         // No labels: a value, one or two charges and their result on rows that follow each other.
         var last = new List<Amount>();
-        for (int r = 0; r < _s.Rows.Count; r++) if (_s.ByRow[r].Count > 0 && _s.ByRow[r][_s.ByRow[r].Count - 1] is var a && a.Units != 0) last.Add(a);
+        for (int r = 0; r < _s.Rows.Count; r++) if (!Parts.Contains(r) && _s.ByRow[r].Count > 0 && _s.ByRow[r][_s.ByRow[r].Count - 1] is var a && a.Units != 0) last.Add(a);
         bool Free(Amount a) => a.Role is Role.None;
         int spots = Math.Max(1, last.Count - 2);
         for (int k = 2; k < last.Count; k++)
@@ -472,8 +472,10 @@ internal sealed class Arithmetic
             if (Free(m) && (Free(b) || SumRole(b.Role)) && b.Units > m.Units)
             {
                 bool rate = RateOf(m.Units, b.Units) > 0;
-                if (b.Units + m.Signed == v.Units && (rate || m.Negative)) { double l = Luck(v.Units, _s.Step, spots) - (rate ? 0 : 0.5); Add(ProofKind.Foot, v.Units, l, "charge"); Step(b.Units, v.Units, l); }
-                else if (b.Units - m.Units == v.Units && m.Units * 2 < b.Units) { double l = Luck(v.Units, _s.Step, spots * 2) - 0.5; Add(ProofKind.Foot, v.Units, l, "discount"); Step(b.Units, v.Units, l); }
+                // («TOTAL 21.050, Stamp 0.100, TOTAL 21.150»: whatever stands between two totals.)
+                bool named = SumRole(b.Role) && v.Role is Role.Grand or Role.Total;
+                if (b.Units + m.Signed == v.Units && (rate || m.Negative || named)) { double l = Luck(v.Units, _s.Step, spots) - (rate ? 0 : 0.5); Add(ProofKind.Foot, v.Units, l, "charge"); Step(b.Units, v.Units, l); }
+                else if (b.Units - m.Units == v.Units && m.Units * 2 < b.Units) { double l = Luck(v.Units, _s.Step, spots * 2) - 0.5; Add(ProofKind.Foot, v.Units, l, "discount"); if (SumRole(v.Role)) Step(b.Units, v.Units, l); } // (without a word: two payments as well)
             }
             if (k < 3) continue;
             Amount a0 = last[k - 3];
@@ -503,7 +505,7 @@ internal sealed class Arithmetic
         {
             var l = _s.ByRow[r].Where(a => a.Borrowed).ToList();
             if (l.Count != 3 || l.FirstOrDefault(a => SumRole(a.Role)) is not { } due || l.FirstOrDefault(a => PayRole(a.Role)) is not { } paid || l.FirstOrDefault(a => a.Role == Role.Change) is not { } back) continue;
-            if (due.Units + back.Units != paid.Units || due.Units == back.Units || _sums.Contains(due.Units)) continue;
+            if (due.Units + back.Units != paid.Units || due.Units == back.Units || _sums.Contains(due.Units) || Proofs.Any(p => p.Kind == ProofKind.Items && p.Value == due.Units && p.Strength >= TotalReader.Enough)) continue;
             bool other = _sums.Contains(back.Units);
             if (_targets.TryGetValue(due.Units, out var t)) { t.Remove(due); if (t.Count == 0) _targets.Remove(due.Units); }
             (due.Role, back.Role) = other ? (Role.Change, due.Role) : (Role.None, Role.None);

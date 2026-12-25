@@ -79,7 +79,8 @@ internal static class NumberReader
     {
         // A paper seen before has the number it was given then (its place may have been learned since).
         if (s.Exact && memory.Seen.FirstOrDefault(p => p.Paper == content) is { } seen)
-            return new NumberFound { No = NumberCandidate.Normal(seen.No), Certain = seen.Sure, Made = seen.Made, Why = "the same paper as before", Row = -1 };
+            // Two sales of one day with the same things, no number and no time cannot be told from one sale printed twice.
+            return new NumberFound { No = NumberCandidate.Normal(seen.No), Certain = seen.Sure && (!seen.Made || day.HasTime), Made = seen.Made, Why = "the same paper as before", Row = -1 };
 
         // The place the owner showed. One whose number then stayed the same on different sales was a mistake, and one that five
         // sales in a row do not have went with an old program.
@@ -93,6 +94,8 @@ internal static class NumberReader
         if (taught != null)
         {
             var c = all.FirstOrDefault(x => x.Key == taught.Key);
+            // (A tax number's or a phone's label on it: only once it was seen to grow.)
+            if (c is { Rank: -1, Order: false } && taught.Grew == 0) c = null;
             if (c != null) return Found(c, (s.Exact || Expected(c, memory) || c.Twice) && !(c.Learned is { Changed: 0, Same: >= 1 }), "the place the shop showed");
         }
 
@@ -109,9 +112,9 @@ internal static class NumberReader
         }
 
         // No label: the number that grew by small steps over the last papers, at one place.
-        // One or two digits may be anything (a count, a table). A place known well also gives the number of a reprint.
+        // One or two digits may be anything (a count, a table). A balance of points grows too, by leaps: two of them are no series yet. A place known well also gives the number of a reprint.
         var grown = all.Where(c => c.Rank > -1 && c.Text.Count(char.IsDigit) >= 3 && c.Learned is { Same: 0, Grew: >= 1 } l
-                && (l.Grew >= 3 ? c.Text != l.Last || memory.Seen.Any(p => p.No == c.Text) : NumberCandidate.Growth(l.Last, c.Text) is > 0 and <= MaxStep || memory.Seen.Any(p => p.No == c.Text && !p.Made)))
+                && (l.Grew >= 3 ? c.Text != l.Last || memory.Seen.Any(p => p.No == c.Text) : NumberCandidate.Growth(l.Last, c.Text) is { } g && g > 0 && (g <= 3 && l.Step <= 3 || g <= MaxStep && l.Grew >= 2) || memory.Seen.Any(p => p.No == c.Text && !p.Made)))
             .OrderByDescending(c => c.Twice).ThenByDescending(c => c.Text.Count(char.IsDigit)).ThenByDescending(c => c.Learned!.Grew).ToList();
         if (grown.Count > 0) return Found(grown[0], s.Exact || Expected(grown[0], memory) || grown[0].Twice, "grows from paper to paper");
 
@@ -169,6 +172,8 @@ internal static class NumberReader
                 (c.Rank, fromAbove) = Rank(s, i, k);
                 if (c.Rank >= 2 && !fromAbove && t.Kind == TokenKind.Number)
                     for (; k + 1 < row.Tokens.Count && Continues(row.Tokens, k + 1); k++) c.Token = Joined(c.Token, row.Tokens[k + 1]);
+                // «No 7» among the items is a remark. «Gift voucher 95250» under a total of 95250 is an amount.
+                if (c.Rank is > 1 and < 2.5 && c.Text.Length < 3 || c.Rank is > 0 and < 3 && s.Amounts.Any(a => a.Money && a.Token != t && a.Units >= 1000 && a.Token.Text == t.Text)) c.Rank = Math.Min(c.Rank, 1);
                 c.Order = s.Hits[i].LastOrDefault(h => h.To < first).Role == Role.Order;
                 if (codes.Seller != null && Plain(c.Text) == codes.Seller || c.Rank == 3 && fromAbove && c.Text.Length >= 13 && c.Text.All(char.IsDigit)) c.Rank = -1;
                 string at = fromAbove ? "^" + s.Rows[i - 1].Static + "|" + ColumnOf(s, i, first) : own.Count(char.IsLetter) >= 2 ? own + "|" + nth : own + "^" + above + "|" + nth;
@@ -282,6 +287,8 @@ internal static class NumberReader
             case Role.ReceiptWord: return hash ? 3 : 2.2;
             case Role.SerialNo: return 1.6;
             case Role.No:
+                // «Loyalty No 50829»: a word that is not known names another number.
+                if (l.From > 0 && s.Rows[r].Tokens[l.From - 1] is { Kind: TokenKind.Word } name && name.Canon.Length > 2 && !hits.Any(h => h.From <= l.From - 1 && l.From - 1 <= h.To)) return 1;
                 // «Invoice ... No»: the word before it tells which number.
                 for (int i = hits.Count - 1; i >= 0; i--)
                     if (hits[i].To < l.From) return hits[i].Role is Role.InvoiceNo or Role.InvoiceWord or Role.Check ? 4 : hits[i].Role is Role.ReceiptWord or Role.ReceiptNo ? 3 : hits[i].Role is Role.Other or Role.Date ? -1 : 1;

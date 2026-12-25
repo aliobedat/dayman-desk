@@ -71,8 +71,10 @@ internal static class Money
                 {
                     int c = Lexicon.CurrencyDecimals(t.Text);
                     // A currency counts beside a number or among words of money, not inside a sentence («le», «us», «da»).
-                    bool near = i > 0 && t.Height * 3 > Math.Abs(t.X - row.Tokens[i - 1].Right) && row.Tokens[i - 1].Kind == TokenKind.Number
+                    bool near = i > 0 && t.Height * 3 > PageText.Gap(row.Tokens[i - 1], t) && row.Tokens[i - 1].Kind == TokenKind.Number
                         || i + 1 < row.Tokens.Count && row.Tokens[i + 1].Kind == TokenKind.Number || foot || row.Tokens.Count == 1;
+                    // «Call us 3600», «Le 05/03»: short names that are words too stand beside a real amount.
+                    if (c >= 0 && Lexicon.IsWordToo(t.Canon)) near = i > 0 && Parted(row.Tokens[i - 1]) || i + 1 < row.Tokens.Count && Parted(row.Tokens[i + 1]);
                     if (c >= 0 && near && (currency < 0 || c == 3 || c == 0)) currency = c;
                 }
                 if (t.Kind != TokenKind.Number || t.Unit) continue;
@@ -107,10 +109,10 @@ internal static class Money
         // Mostly «60.000», and a lone «2.00» (a count, a rate): the stray one tells nothing about the money.
         // «0.850» and «1250.500» do tell: three decimals.
         if (mark != '\0' && !zero.Contains(mark) && open.TryGetValue(mark, out int many) && many > dec[mark]) { mark = '\0'; digits.Clear(); }
-        // Only three-digit groups after the mark, and a currency (or a shop) known to print none or two decimals.
-        if (mark != '\0' && open.ContainsKey(mark) && !digits.Keys.Any(d => d != 3) && (currency is 0 or 2 || currency < 0 && shop is 0 or 2)) { mark = '\0'; digits.Clear(); }
+        // «0.850» beside «26.000 Rp»: a weight, or money after all.
+        if (mark != '\0' && open.ContainsKey(mark) && !digits.Keys.Any(d => d != 3) && currency is 0 or 2 && shop != 3) h.Unsure = true;
         // «1.00  255,000  255,000»: the decimals are the quantities', the largest number of every row has none.
-        if (mark != '\0' && Largest(rows) is var (with, parted) && with == 0 && parted >= 2) { mark = '\0'; digits.Clear(); }
+        if (mark != '\0' && Largest(rows, hits) is var (with, parted) && with * 4 <= parted && parted >= 2) { mark = '\0'; digits.Clear(); }
         h.Shown = mark != '\0' || thousands.Count > 0;
         if (mark == '\0' && open.Count > 0)
         {
@@ -126,6 +128,8 @@ internal static class Money
             // part thousands. A page in English only may be from Amman or Jakarta: a guess, never sure.
             // Only «5.000» and «145.000», and nothing tells whose money: both read well.
             else if (m == '.' && ar) { mark = m; h.Unsure = round; h.Shown = !round; }
+            // French with a point: 115.000 dinars in Tunis, 115 thousand francs in Dakar.
+            else if (m == '.' && Speaks("fr")) h.Unsure = true;
             // «2,690» in English is 2690. French prints it in Tunis (three decimals), Arabic in Baghdad and in Tunis.
             else if (m == ',' && !ar && !Speaks("fr") || other && !ar && m != ',') { }
             else { h.Unsure = true; if (m != '٬') mark = m; }
@@ -148,21 +152,27 @@ internal static class Money
         return h;
     }
 
+    static bool Parted(Token t) => t.Kind == TokenKind.Number && t.Text.IndexOfAny(Seps) > 0;
+
     /// <summary>Of how many rows the largest number has one or two decimals (or three after a zero), and of how many it is parted in thousands.</summary>
-    static (int with, int parted) Largest(List<TextRow> rows)
+    static (int with, int parted) Largest(List<TextRow> rows, List<Hit>[] hits)
     {
         int with = 0, parted = 0;
         foreach (var row in rows)
         {
+            // («SmartPOS 2.14» is no money.)
+            if (hits[row.Index].Any(h => h.Role is Role.Other or Role.Date or Role.Points)) continue;
             double top = 0;
             string text = "";
-            if (row.Tokens.Any(t => t.Kind == TokenKind.Number && !t.Unit && !t.Factor && t.Text.Length == 5 && t.Text[0] == '0' && Seps.Contains(t.Text[1]))) { with++; continue; }
+            if (row.Tokens.Any(t => t.Kind == TokenKind.Number && !t.Unit && !t.Factor && t.Text.Length == 5 && t.Text[0] == '0' && Seps.Contains(t.Text[1]))) return (rows.Count, 0); // «0.850» is no thousand
             foreach (var t in row.Tokens)
             {
                 if (t.Kind != TokenKind.Number || t.Unit) continue;
                 string s = t.Text.Replace(" ", "").Replace("'", "");
                 int last = s.LastIndexOfAny(Seps), d = last < 0 ? 0 : s.Length - last - 1;
-                double v = double.Parse(new string((d == 3 && s[0] != '0' || last < 0 ? s : s.Substring(0, last)).Where(char.IsDigit).DefaultIfEmpty('0').Take(15).ToArray()), CultureInfo.InvariantCulture);
+                // («5.000  13.99  69.95»: compared as decimals, a parted thousand is no smaller than its quantity either.)
+                bool several = last > 0 && s.IndexOfAny(Seps) != last;
+                double v = double.Parse(new string((d == 3 && several || last < 0 ? s : s.Substring(0, last)).Where(char.IsDigit).DefaultIfEmpty('0').Take(15).ToArray()), CultureInfo.InvariantCulture);
                 if (v >= top) (top, text) = (v, s);
             }
             int at = text.LastIndexOfAny(Seps);
