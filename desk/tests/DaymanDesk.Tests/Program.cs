@@ -15,6 +15,8 @@ if (args.Length == 2 && args[0] == "--replay")
     return 0;
 }
 
+if (args.Length == 3 && args[0] == "--server") return await LiveServer.Run(args[1].TrimEnd('/'), args[2]);
+
 // A tiny test runner: every public static method of a class in this assembly whose name starts with
 // "Test" and that takes no parameters is a test. Exit code 1 when any test fails.
 var tests = typeof(Assert).Assembly.GetTypes()
