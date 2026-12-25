@@ -20,7 +20,8 @@ en Paid paid|payment|payments|tendered|tender|amount paid|amount tendered|amt te
 en Cash cash|cash paid|cash tendered|cash received|cash tender|cash payment|cash amount|paid cash|paid in cash|cash given|cash sales
 en Card card|visa|visa card|mastercard|master card|master|amex|debit|credit card|debit card|credit|bank card|visa debit|maestro|mada|knet|benefit|apple pay|google pay|samsung pay|cliq|eftpos|eft|contactless|card payment|card amount|upi|paytm|gpay|grabpay|tng|boost|touch n go|m pesa|mpesa|discover|unionpay|nets|paypal|american express|diners
 en Change change|change due|cash change|your change|change amt|change amount|change given|change returned|balance returned|total change|change cash|refund change|remaining|remaining amount|changed|change cash back|cash back
-en Balance balance|previous balance|old balance|opening balance|closing balance|account balance|outstanding|outstanding balance|total outstanding|balance b f|credit limit|credit balance|new balance|current balance|net balance|last balance|customer balance
+en Balance balance
+en Debt previous balance|old balance|opening balance|closing balance|account balance|outstanding|outstanding balance|total outstanding|balance b f|credit limit|credit balance|new balance|current balance|net balance|last balance|customer balance
 en Tip suggested tip|tip guide|suggested gratuity|tip suggestions|gratuity guide|for your convenience|suggested tips|tip suggestion|gratuity suggestions
 en Points points|point|points balance|points earned|bonus points|reward points|total points|loyalty points|stars|miles
 en Qty qty|quantity|total qty|total quantity|item count|items count|total items|total item|item total|no of items|number of items|no of item|items|item s|qty s|total item s|total qty s|qty total|item qty|total no of items|pcs|pieces|units|count|covers|cover|pax|guests|guest|persons|no of guests|number of guests|items sold|articles|total pcs|total pieces|total units|total number of items|item total qty|sold items|total no of item
@@ -61,7 +62,8 @@ ar Paid المدفوع|المقبوض|الواصل|المستلم|المبلغ �
 ar Cash نقدا|نقدي|كاش|نقد|دفع نقدي|نقدية|المدفوع نقدا|مبلغ نقدي|المبلغ النقدي|دفع كاش|عملة نقدية
 ar Card بطاقة|فيزا|شبكة|مدى|ماستر|ماستر كارد|بطاقة ائتمان|بطاقة بنكية|بطاقة الائتمان|كي نت|كليك|محفظة|زين كاش|بنك|صراف|إنستا باي|انستاباي|فودافون كاش|كريدت|ائتمان|دفع الكتروني|دفع بالبطاقة|بينيفت|ابل باي
 ar Change الباقي|المتبقي|الباقي للزبون|الباقي للعميل|الفكة|الراجع|المبلغ المتبقي|المبلغ الباقي|الباقي نقدا|الباقي المستحق|باقي المبلغ|المرجع للزبون|المرجع للعميل
-ar Balance الرصيد|الرصيد السابق|ذمة|ذمم|الدين السابق|الرصيد الحالي|رصيد العميل|الرصيد الجديد|حساب سابق|الدين|مجموع الذمة|الرصيد بعد|رصيد افتتاحي
+ar Balance الرصيد
+ar Debt الرصيد السابق|ذمة|ذمم|الدين السابق|الرصيد الحالي|رصيد العميل|الرصيد الجديد|حساب سابق|الدين|مجموع الذمة|الرصيد بعد|رصيد افتتاحي
 ar Points نقاط|نقطة|رصيد النقاط|نقاط الولاء|مجموع النقاط|إجمالي النقاط
 ar Qty عدد|الكمية|عدد الأصناف|عدد القطع|عدد المواد|إجمالي الكمية|مجموع الكميات|إجمالي الكميات|مجموع الكمية|الكميات|القطع|حبة|حبات|مجموع القطع|إجمالي القطع|عدد السلع|عدد الوجبات|عدد الأشخاص|الأشخاص|إجمالي العدد|مجموع العدد|عدد المنتجات|كمية الأصناف|إجمالي عدد الأصناف
 ar Item الصنف|الأصناف|البيان|السعر|سعر الوحدة|المادة|الوصف|السلعة|الوحدة|المنتج|اسم الصنف|اسم المادة|السعر الإفرادي|إفرادي|التفاصيل|سعر القطعة
@@ -100,7 +102,8 @@ tr Paid ödenen|ödeme|alınan|alınan para|alınan tutar|verilen|tahsilat|öden
 tr Cash nakit|peşin|nakit ödeme|nakit tl
 tr Card temassız|kredi kartı|kredi|banka kartı|k kartı|kart|kredi k|kkartı|banka kredi kartı
 tr Change para üstü|paraüstü|üstü|p üstü|kalan|para üstü tl
-tr Balance bakiye|önceki bakiye|devreden|eski bakiye
+tr Balance bakiye
+tr Debt önceki bakiye|devreden|eski bakiye
 tr Points puan|kazanılan puan|toplam puan
 tr Qty adet|miktar|toplam adet|ürün sayısı|ürün adedi|kalem|adedi|toplam miktar|kişi sayısı|kişi|toplam ürün|ad
 tr Item ürün|açıklama|fiyat|birim fiyat|birim|cinsi|ürün adı|b fiyat|malzeme
@@ -137,7 +140,8 @@ fr Paid payé|règlement|versé|montant reçu|montant payé|paiement|titre resta
 fr Cash espèces|espèce|comptant|en espèces
 fr Card carte bancaire|cb|carte bleue|carte|carte de crédit|cb emv|sans contact|cb sans contact|carte de paiement
 fr Change rendu|monnaie|monnaie rendue|rendu monnaie|à rendre|monnaie à rendre|rendu espèces|rendu client
-fr Balance solde|ancien solde|solde précédent|nouveau solde
+fr Balance solde
+fr Debt ancien solde|solde précédent|nouveau solde
 fr Points point fidélité|points fidélité|solde points
 fr Qty nombre d articles|nb articles|articles|article s|article|qté|quantité|nbre articles|nb d articles|nombre articles|couverts|nb couverts|nombre de couverts|total articles|pièces|nb lignes
 fr Item désignation|libellé|prix|prix unitaire|pu|p u|produit|pu ttc|p u ttc
@@ -176,7 +180,8 @@ es Paid pago|pagado|entregado|recibido|entrega|su pago|total pagado|importe entr
 es Cash efectivo|contado|efectivo recibido|efvo|en efectivo|pago efectivo|metálico|pago en efectivo
 es Card sin contacto|tarjeta|tarjeta de crédito|tarjeta crédito|tarjeta débito|tarjeta de débito|t crédito|t débito|tarjeta bancaria|tarj|débito|crédito|tarjeta visa|datafono
 es Change cambio|vuelto|su cambio|devuelta|vueltas|su vuelto|a devolver|devuelto|vuelta|cambios|cambio efectivo
-es Balance saldo|saldo anterior|saldo pendiente|saldo actual|deuda|nuevo saldo
+es Balance saldo
+es Debt saldo anterior|saldo pendiente|saldo actual|deuda|nuevo saldo
 es Tip propina sugerida|sugerencia de propina|propinas sugeridas
 es Points puntos|puntos acumulados|total puntos
 es Qty cantidad|cant|artículos|total artículos|no artículos|unidades|núm artículos|total unidades|no de artículos|cant artículos|uds|piezas|total piezas|comensales|personas|articulos vendidos|total items vendidos|no de items|total productos|nro items
@@ -214,7 +219,8 @@ pt Paid pagamento|valor pago|valor recebido|forma de pagamento|recebido|entregue
 pt Cash dinheiro|numerário|em dinheiro|pagamento em dinheiro
 pt Card cartão|cartão de crédito|cartão de débito|cartão crédito|cartão débito|multibanco|crédito visa|tef|crédito|débito
 pt Change troco|troco r|valor do troco
-pt Balance saldo devedor|fiado|saldo
+pt Balance saldo
+pt Debt saldo devedor|fiado
 pt Points pontos|total de pontos|saldo de pontos
 pt Qty quantidade|qtd|qtde|total de itens|qtd total de itens|qtd itens|itens|no de artigos|artigos|total artigos|número de artigos|peças|qtde total de itens|qtd de itens|quantidade de itens|quantidade total de itens|total itens|qtd artigos|no artigos|pessoas
 pt Item descrição|preço|artigo|produto|valor unitário|vl unit|vl item|vl total|preço unitário|un|valor item|vl tot
@@ -249,7 +255,8 @@ de Paid gegeben|bezahlt|zahlung|erhalten|geg|gezahlt|zahlart|gutschein|betrag er
 de Cash bar|bargeld|barzahlung|gegeben bar|bar eur|bar gegeben|bar chf|bar bezahlt
 de Card karte|ec karte|ec|kartenzahlung|girocard|kreditkarte|ec cash|giro|ec lastschrift|lastschrift|debitkarte|mit karte|twint|postcard|kontaktlos
 de Change rückgeld|zurück|wechselgeld|rückgeld bar|retour|rückgabe|rueckgeld|zurueck
-de Balance saldo|guthaben|restguthaben|offener betrag|kontostand
+de Balance saldo
+de Debt guthaben|restguthaben|offener betrag|kontostand
 de Points punkte|treuepunkte|gesammelte punkte
 de Qty menge|anzahl|artikelanzahl|anzahl artikel|posten|stück|stk|anz|artikel|anzahl posten|gesamtanzahl|summe artikel|personen|gäste|positionen
 de Item bezeichnung|einzelpreis|e preis|einzel|artikelbezeichnung|beschreibung|ep|ware
@@ -317,7 +324,8 @@ fa Paid پرداخت شده|پرداختی|پرداخت|دریافتی|دریا�
 fa Cash نقدی|نقد|پرداخت نقدی|وجه نقد
 fa Card کارتخوان|کارت|کارت بانکی|پوز|پرداخت با کارت|کارت خوان|پرداخت کارتی
 fa Change باقیمانده|بقیه|باقی پول|بقیه پول
-fa Balance مانده|مانده قبلی|بدهی|مانده حساب|بدهی قبلی|مانده از قبل
+fa Balance مانده
+fa Debt مانده قبلی|بدهی|مانده حساب|بدهی قبلی|مانده از قبل
 fa Points امتیاز|امتیازات
 fa Qty تعداد|تعداد اقلام|مقدار|تعداد کل|جمع تعداد|تعداد کالا|نفرات|تعداد نفرات
 fa Item شرح|شرح کالا|کالا|نام کالا|فی|قیمت|قیمت واحد|مبلغ واحد|ردیف|نام غذا
@@ -350,7 +358,7 @@ ur Paid ادا شدہ|ادائیگی|وصول شدہ|وصول|ادا شدہ رق
 ur Cash نقد رقم|کیش|نقد وصول|نقد ادائیگی|نقد
 ur Card کارڈ|کریڈٹ کارڈ|ڈیبٹ کارڈ|ایزی پیسہ|جاز کیش
 ur Change بقایا|باقی رقم|بقایا رقم|واپس|واپسی رقم|بقیہ رقم
-ur Balance سابقہ بقایا|پچھلا بقایا|کھاتہ|سابقہ بیلنس
+ur Debt سابقہ بقایا|پچھلا بقایا|کھاتہ|سابقہ بیلنس
 ur Qty تعداد|مقدار|کل تعداد|تعداد اشیاء|کل اشیاء|عدد اشیاء
 ur Item تفصیل|آئٹم|شے|قیمت|نرخ|ریٹ|اشیاء
 ur Incl سمیت|شامل ہے
@@ -378,7 +386,7 @@ ku Paid پارەی دراو|دراو|وەرگیراو|پارەی وەرگیرا�
 ku Cash نەختینە|کاش|پارەی نەختینە
 ku Card کارتی بانکی|بە کارت
 ku Change ماوە|گەڕاوە|باقی|پارەی گەڕاوە|پارەی ماوە|گەڕانەوەی پارە
-ku Balance قەرز|قەرزی پێشوو|قەرزی کۆن|کۆی قەرز
+ku Debt قەرز|قەرزی پێشوو|قەرزی کۆن|کۆی قەرز
 ku Qty دانە|ژمارەی کاڵا|بڕ|ژمارەی دانە|عەدەد
 ku Item کاڵا|نرخ|بابەت|ناوی کاڵا|جۆر|نرخی تاک
 ku InvoiceNo ژمارەی پسوولە|ژمارەی وەسڵ|پسوولەی ژمارە|ژ پسوولە|ژ وەسڵ|ژمارە پسوولە|ژمارە وەسڵ|وەسڵی ژمارە|پسولە ژمارە|ژمارەی پسولە|ژمارەی فاتورە
@@ -404,7 +412,8 @@ id Paid bayar|dibayar|pembayaran|bayaran|uang diterima|diterima|uang muka|qris|g
 id Cash tunai|uang tunai|bayar tunai|bayaran tunai|cash rp|tunai rp|kontan
 id Card kartu|kartu kredit|kartu debit|debit bca|kad|kad kredit|kad debit|kredit
 id Change kembali|kembalian|baki|uang kembali|baki tunai|wang baki|baki dipulangkan|kmbali|uang kembalian|sisa uang
-id Balance sisa|sisa tagihan|baki terdahulu|hutang|kekurangan
+id Balance sisa
+id Debt sisa tagihan|baki terdahulu|hutang|kekurangan
 id Points poin|mata ganjaran|total poin
 id Qty kuantiti|jumlah item|jml item|jumlah barang|total barang|bil item|jumlah kuantiti|jumlah unit|total qty item|bilangan item|banyaknya|total produk|jumlah produk|bilangan barang|item terjual
 id Item barang|harga|harga satuan|perihal|keterangan|nama barang|satuan|butiran|harga seunit|deskripsi
@@ -438,7 +447,7 @@ hi Paid भुगतान|प्राप्त|प्राप्त राश
 hi Cash नकद|नगद|कैश|नकद भुगतान|नकद प्राप्त
 hi Card कार्ड|क्रेडिट कार्ड|डेबिट कार्ड
 hi Change वापस|बाकी|शेष|वापस राशि|शेष राशि|वापसी राशि|छुट्टा|खुल्ला
-hi Balance पिछला बकाया|बकाया|पुराना बकाया
+hi Debt पिछला बकाया|बकाया|पुराना बकाया
 hi Qty मात्रा|नग|कुल मात्रा|कुल नग|कुल आइटम|आइटम संख्या|कुल वस्तुएं|कुल सामान
 hi Item विवरण|दर|वस्तु|मूल्य|आइटम|नाम|सामान|भाव
 hi Incl सहित|सम्मिलित|शामिल
@@ -468,7 +477,8 @@ ru Paid получено|оплачено|оплата|внесено|приня
 ru Cash наличными|наличные|наличными получено|нал|наличн
 ru Card безналичными|картой|карта|банковской картой|безналичный|электронными|безнал|безналичные|плат картой|банковская карта|плат карта|мир
 ru Change сдача|сдача наличными
-ru Balance долг|остаток|баланс
+ru Balance остаток|баланс
+ru Debt долг
 ru Points баллы|бонусы|начислено баллов|начислено бонусов|списано бонусов|баллов|бонусов
 ru Qty кол во|количество|товаров|позиций|количество товаров|всего позиций|всего товаров|кол|шт|кол во товаров|гостей|кол во гостей|итого позиций|единиц
 ru Item наименование|цена|товар|название|блюдо|ед

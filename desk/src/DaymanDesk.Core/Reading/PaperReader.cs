@@ -199,7 +199,7 @@ internal static class PaperReader
             foreach (var row in s.Rows)
             {
                 var hits = s.Hits[row.Index];
-                if (hits.Any(h => h.Role is Role.Copy or Role.CustomerCopy or Role.Points or Role.Balance) || dated && hits.Any(h => h.Role == Role.PrintTime)) continue;
+                if (hits.Any(h => h.Role is Role.Copy or Role.CustomerCopy or Role.Points or Role.Balance or Role.Debt) || dated && hits.Any(h => h.Role == Role.PrintTime)) continue;
                 // The time of the reprint under its mark.
                 if (row.Index > 0 && s.Hits[row.Index - 1].Any(h => h.Role == Role.Copy) && !row.HasWords && row.Tokens.All(t => t.Kind is TokenKind.Date or TokenKind.Time)) continue;
                 foreach (char c in row.Text) if (char.IsLetterOrDigit(c)) sb.Append(char.ToLowerInvariant(c));

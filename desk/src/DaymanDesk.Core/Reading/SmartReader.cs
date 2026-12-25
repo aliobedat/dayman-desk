@@ -35,6 +35,8 @@ public sealed class LearnedPlace
     public string Key { get; set; } = "";
     public string Above { get; set; } = "";
     public int FromEnd { get; set; }
+    /// <summary>Which amount of the row, from its last one.</summary>
+    public int Nth { get; set; }
     /// <summary>Papers where this place held the proven total, and where another one did.</summary>
     public int Wins { get; set; }
     public int Losses { get; set; }
@@ -152,7 +154,8 @@ public static class SmartReader
         {
             var t = TotalReader.Read(sheet, Places.Find(sheet, memory), codes.Total);
             if (best == null || t.Certain && !best.Certain) best = t;
-            else if (t.Certain && best.Certain && t.Value != best.Value) best.Certain = false;
+            // «2 811,60» read as one number and as two, both proven: a comma for the decimals goes with a space for the thousands.
+            else if (t.Certain && best.Certain && t.Value != best.Value && best.Sheet.Habit.Mark == '.') best.Certain = false;
         }
         var r = new Reading { Total = best!, Codes = codes };
         r.Day = PaperReader.Day(r.Sheet, now, memory.AwaySeen >= 3 ? memory.Away : 0);
@@ -178,11 +181,11 @@ public static class SmartReader
         // What the paper's own arithmetic proves, without the learned places.
         var bare = TotalReader.Read(s, null, r.Codes.Total);
         bool again = memory.Seen.Any(p => p.Paper == r.Content);
-        if (again || r.Kind != PaperKind.Sale || r.Day.Old) return;
+        if (again || r.Kind != PaperKind.Sale) return;
+        LearnDay(r.Day, memory, now);
+        if (r.Day.Old && memory.AwaySeen < 3) return;
         if (bare.SheetRow >= 0 && bare.Certain) Places.Learn(s, memory, bare.Value, bare.SheetRow);
         else if (bare.SheetRow >= 0 && !s.Habit.Unsure) Places.Guess(s, memory, bare.Value, bare.SheetRow);
-
-        LearnDay(r.Day, memory, now);
         LearnNumbers(s, r, memory);
         if (r.Number.Made) { if (++memory.Unnumbered >= 5) memory.Numbered = 0; }
         else if (memory.Seen.Count > 0 && memory.Seen[memory.Seen.Count - 1].No == r.Number.No) memory.Numbered = 0; // it did not change: no number of a sale

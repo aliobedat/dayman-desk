@@ -5,7 +5,7 @@ internal enum Role
 {
     None,
     // Amounts.
-    Grand, Total, Net, Amount, Sub, Tax, Discount, Service, Round, Paid, Cash, Card, Change, Balance, Tip, Points,
+    Grand, Total, Net, Amount, Sub, Tax, Discount, Service, Round, Paid, Cash, Card, Change, Balance, Debt, Tip, Points,
     // Around amounts.
     Qty, Item, Incl, Excl, Summary,
     // Numbers of papers, and other numbers.

@@ -65,7 +65,7 @@ internal static class Places
             if (a.Units != value) { p.Guesses = 0; continue; }
             if (mine == null || a.Row == row) mine = p;
         }
-        if (mine == null) memory.Totals.Add(mine = New(s, row));
+        if (mine == null) memory.Totals.Add(mine = New(s, row, value));
         decimal amount = value / 1000m;
         if (mine.Last != amount) mine.Guesses = Math.Min(mine.Guesses + 1, 50);
         mine.Last = amount;
@@ -74,7 +74,7 @@ internal static class Places
         Trim(memory);
     }
 
-    static LearnedPlace New(Sheet s, int row) => new() { Key = s.Rows[row].Static, Above = AboveOf(s, row), FromEnd = s.Rows.Count - 1 - row };
+    static LearnedPlace New(Sheet s, int row, long value) => new() { Nth = NthOf(s, row, value), Key = s.Rows[row].Static, Above = AboveOf(s, row), FromEnd = s.Rows.Count - 1 - row };
 
     static void Trim(ReaderMemory memory)
     {
@@ -85,7 +85,7 @@ internal static class Places
     {
         bool words = p.Key.Count(char.IsLetter) >= 2;
         var rows = new List<int>();
-        for (int r = 0; r < s.Rows.Count; r++) if (Pick(s, r, p.Taught) != null && Same(s, s.Rows[r].Static, p.Key)) rows.Add(r);
+        for (int r = 0; r < s.Rows.Count; r++) if (Pick(s, r, p.Taught, p.Nth) != null && Same(s, s.Rows[r].Static, p.Key)) rows.Add(r);
         if (rows.Count == 0) return null;
         int FromEnd(int r) => s.Rows.Count - 1 - r;
         // A row of numbers only is told by the row above it, or by how far from the end it stands; a row of lost letters
@@ -93,13 +93,25 @@ internal static class Places
         if (!words && !(rows.Count == 1 && p.Key.Count(c => c != ' ' && c != '9') >= 4)) rows = rows.Where(r => p.Above.Length > 0 && Same(s, AboveOf(s, r), p.Above) || FromEnd(r) == p.FromEnd).ToList();
         else if (rows.Count > 1 && rows.Any(r => Same(s, AboveOf(s, r), p.Above))) rows = rows.Where(r => Same(s, AboveOf(s, r), p.Above)).ToList();
         if (rows.Count == 0) return null;
-        return Pick(s, rows.OrderBy(r => Math.Abs(FromEnd(r) - p.FromEnd)).First(), p.Taught);
+        return Pick(s, rows.OrderBy(r => Math.Abs(FromEnd(r) - p.FromEnd)).First(), p.Taught, p.Nth);
     }
 
-    /// <summary>The amount a total's row gives: the one its total word names, else the last one.</summary>
-    public static Amount? Pick(Sheet s, int r, bool any = false)
+    static List<Amount> Of(Sheet s, int r) => s.ByRow[r].Where(a => a.Units > 0 && !a.Negative).ToList();
+
+    /// <summary>How many amounts of the row stand after this value.</summary>
+    static int NthOf(Sheet s, int r, long value)
     {
-        var l = s.ByRow[r].Where(a => a.Units > 0 && !a.Negative).ToList();
+        var l = Of(s, r);
+        int i = l.FindLastIndex(a => a.Units == value);
+        return i < 0 ? -1 : l.Count - 1 - i;
+    }
+
+    /// <summary>The amount a total's row gives: the nth from its end; for a new place the one its total word names, else the last.</summary>
+    public static Amount? Pick(Sheet s, int r, bool any = false, int nth = -1)
+    {
+        var l = Of(s, r);
+        if (nth > 0 && nth < l.Count) return l[l.Count - 1 - nth];
+        if (nth == 0 && l.Count > 0) return l[l.Count - 1];
         if (l.Count == 0 && any) l = s.Amounts.Where(a => a.Row == r && a.Units > 0 && !a.Token.Unit).ToList();
         return l.Count == 0 ? null : l.FirstOrDefault(a => a.Role is Role.Grand) ?? l.FirstOrDefault(a => a.Role is Role.Total && !a.Borrowed) ?? l[l.Count - 1];
     }
@@ -141,7 +153,7 @@ internal static class Places
         }
         if (!known)
         {
-            var p = New(s, row);
+            var p = New(s, row, value);
             (p.Wins, p.Taught, p.Layout) = (1, taught, LayoutOf(s));
             memory.Totals.Add(p);
         }
