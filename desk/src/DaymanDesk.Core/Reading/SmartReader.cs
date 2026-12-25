@@ -130,6 +130,7 @@ public static class SmartReader
         public string Content = "";
         public NumberFound Number = null!;
         public Sheet Sheet => Total.Sheet;
+        public Sheet Whole = null!;
     }
 
     /// <summary>Reads one paper. Never changes the memory. now: the corrected local time of the shop.</summary>
@@ -162,7 +163,8 @@ public static class SmartReader
         var codes = TaxCodes.Read(page.Codes);
         TotalFound? best = null;
         bool shown = memory.Totals.Any(p => p.Taught);
-        foreach (var sheet in Sheet.Read(page, memory.Decimals, memory.Cells))
+        var sheets = Sheet.Read(page, memory.Decimals, memory.Cells);
+        foreach (var sheet in sheets)
         {
             var place = Places.Find(sheet, memory);
             var t = TotalReader.Read(sheet, place, codes.Total);
@@ -172,7 +174,8 @@ public static class SmartReader
             // «2 811,60» read as one number and as two, both proven: a comma for the decimals goes with a space for the thousands.
             else if (t.Certain && best.Certain && t.Value != best.Value && best.Sheet.Habit.Mark == '.') best.Certain = false;
         }
-        var r = new Reading { Total = best!, Codes = codes };
+        // (Numbers are read on the first sheet, where «1 701» is one: the same paper always gives the same number.)
+        var r = new Reading { Total = best!, Codes = codes, Whole = sheets[0] };
         r.Day = PaperReader.Day(r.Sheet, now, memory.AwaySeen >= 3 ? memory.Away : 0);
         r.Content = PaperReader.Content(r.Sheet, r.Total, r.Day);
         // The words of the owner's own sales are excused on papers that look like them.
@@ -182,7 +185,7 @@ public static class SmartReader
         if (r.Kind == PaperKind.Sale && Places.Negative(r.Sheet, memory)) r.Kind = PaperKind.Refund;
         // One word of a report is enough on a paper that does not look like this till's sales.
         if (r.Kind == PaperKind.Sale && alike < 0.5 && PaperReader.Reports(r.Sheet, excused) >= 1) r.Kind = PaperKind.Report;
-        r.Number = NumberReader.Read(r.Sheet, memory, codes, r.Content, r.Total, r.Day);
+        r.Number = NumberReader.Read(r.Whole, memory, codes, r.Content, r.Total, r.Day);
         return r;
     }
 
@@ -208,7 +211,7 @@ public static class SmartReader
         if (r.Day.Old && memory.AwaySeen < 3) return;
         if (bare.SheetRow >= 0 && bare.Certain) Places.Learn(s, memory, bare.Value, bare.SheetRow);
         else if (bare.SheetRow >= 0 && !s.Habit.Unsure) Places.Guess(s, memory, bare.Value, bare.SheetRow);
-        LearnNumbers(s, r, memory);
+        LearnNumbers(r.Whole, r, memory);
         if (r.Number.Made) { if (++memory.Unnumbered >= 5) memory.Numbered = 0; }
         else if (memory.Seen.Count > 0 && memory.Seen[memory.Seen.Count - 1].No == r.Number.No) memory.Numbered = 0; // it did not change: no number of a sale
         else { memory.Numbered = Math.Min(memory.Numbered + 1, 50); memory.Unnumbered = 0; }
@@ -306,10 +309,13 @@ public static class SmartReader
         memory.Decimals ??= s.Habit.Decimals;
         Places.Learn(s, memory, amount.Units, at, taught: true);
         memory.TaughtNoNumber = invoiceRow < 0;
+        string? before = memory.Numbers.FirstOrDefault(n => n.Taught)?.Key;
         foreach (var n in memory.Numbers) n.Taught = false;
         if (number != null)
         {
             var n = memory.Numbers.FirstOrDefault(x => x.Key == number.Key);
+            // The same phone number on both papers he showed: no number of a sale.
+            if (n != null && before == n.Key && number.Rank < 1.5 && NumberCandidate.Normal(n.Last) == number.Text) n.Same = Math.Max(n.Same, 2);
             if (n == null) memory.Numbers.Add(n = new LearnedNumber { Key = number.Key, Last = number.Text });
             n.Taught = true;
         }

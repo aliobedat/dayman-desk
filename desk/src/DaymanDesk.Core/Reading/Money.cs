@@ -73,6 +73,8 @@ internal static class Money
                     // A currency counts beside a number or among words of money, not inside a sentence («le», «us», «da»).
                     bool near = i > 0 && t.Height * 3 > PageText.Gap(row.Tokens[i - 1], t) && row.Tokens[i - 1].Kind == TokenKind.Number
                         || i + 1 < row.Tokens.Count && row.Tokens[i + 1].Kind == TokenKind.Number || foot || row.Tokens.Count == 1;
+                    // «Call us 3600», «Le 05/03»: short names that are words too stand beside a real amount.
+                    if (c >= 0 && Lexicon.IsWordToo(t.Canon)) near = i > 0 && Parted(row.Tokens[i - 1]) || i + 1 < row.Tokens.Count && Parted(row.Tokens[i + 1]);
                     if (c >= 0 && near && (currency < 0 || c == 3 || c == 0)) currency = c;
                 }
                 if (t.Kind != TokenKind.Number || t.Unit) continue;
@@ -107,8 +109,8 @@ internal static class Money
         // Mostly «60.000», and a lone «2.00» (a count, a rate): the stray one tells nothing about the money.
         // «0.850» and «1250.500» do tell: three decimals.
         if (mark != '\0' && !zero.Contains(mark) && open.TryGetValue(mark, out int many) && many > dec[mark]) { mark = '\0'; digits.Clear(); }
-        // Only three-digit groups after the mark, and a currency (or a shop) known to print none or two decimals.
-        if (mark != '\0' && open.ContainsKey(mark) && !digits.Keys.Any(d => d != 3) && (currency is 0 or 2 || currency < 0 && shop is 0 or 2)) { mark = '\0'; digits.Clear(); }
+        // «0.850» beside «26.000 Rp»: a weight, or money after all.
+        if (mark != '\0' && open.ContainsKey(mark) && !digits.Keys.Any(d => d != 3) && currency is 0 or 2 && shop != 3) h.Unsure = true;
         // «1.00  255,000  255,000»: the decimals are the quantities', the largest number of every row has none.
         if (mark != '\0' && Largest(rows, hits) is var (with, parted) && with * 4 <= parted && parted >= 2) { mark = '\0'; digits.Clear(); }
         h.Shown = mark != '\0' || thousands.Count > 0;
@@ -147,6 +149,8 @@ internal static class Money
         if (h.Decimals > 0 && footIntegers > 0) h.Short = true;
         return h;
     }
+
+    static bool Parted(Token t) => t.Kind == TokenKind.Number && t.Text.IndexOfAny(Seps) > 0;
 
     /// <summary>Of how many rows the largest number has one or two decimals (or three after a zero), and of how many it is parted in thousands.</summary>
     static (int with, int parted) Largest(List<TextRow> rows, List<Hit>[] hits)

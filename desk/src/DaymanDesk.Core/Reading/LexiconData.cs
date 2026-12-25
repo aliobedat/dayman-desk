@@ -88,7 +88,7 @@ ar Origin الفاتورة الأصلية|رقم الفاتورة الأصلية
 ar Policy سياسة|خلال|يمكن|استبدال|غير|لا يسترد|لا ترد|لا يرد|لا تستبدل|لا يستبدل|لا يمكن|أيام|شرط|شروط|يرجى|الرجاء|لا يوجد|لا|بدون فاتورة|شكرا
 ar Report عدد الحركات|رصيد أول المدة|عدد العمليات|رصيد افتتاحي|المتوقع في الدرج|تقرير|إغلاق|إغلاق الصندوق|نهاية اليوم|نهاية الوردية|من فاتورة رقم|إلى فاتورة رقم|أول فاتورة|آخر فاتورة|عدد الفواتير|كشف حساب يومي|إقفال|تقفيل|جرد|مبيعات اليوم|ملخص المبيعات|حركة الصندوق|رصيد الصندوق|تقرير المبيعات|إغلاق اليوم|إغلاق الشفت|فتح الصندوق|تسليم الصندوق|تسليم وردية|كشف مبيعات|اغلاق وردية|الرصيد الافتتاحي|رصيد الإغلاق|الرصيد الختامي|النقد المتوقع|المتوقع|النقد الفعلي|المبلغ الفعلي|العجز والزيادة|فرق الصندوق|عدد الإيصالات|عدد المبيعات|إجمالي المرتجعات|مجموع المرتجعات|إجمالي النقدي|إغلاق يومي|الإغلاق اليومي|ملخص اليوم|ملخص الوردية|المصروفات|صافي المبيعات|إجمالي مبيعات اليوم
 ar Kitchen مطبخ|تحضير|طلب تحضير|نسخة المطبخ|للمطبخ|طلب مطبخ|نسخة التحضير
-ar PreBill تسعيرة|تسعير|فاتورة مبدئية|مبدئية|مبدئي|غير مدفوعة|غير مدفوع|عرض سعر|عرض أسعار|فاتورة أولية|حساب مبدئي|كشف طاولة|حساب طاولة|غير مسددة|لم تدفع|مسودة|طلبية|سند تسليم|إذن تسليم|مذكرة تسليم|أمر بيع|فاتورة مؤقتة|مؤقتة|ليست فاتورة|هذه ليست فاتورة|بانتظار الدفع|شيك مبدئي|تدريب|طلب شراء
+ar PreBill تسعيرة|تسعير|فاتورة مبدئية|مبدئية|مبدئي|غير مدفوعة|غير مدفوع|عرض سعر|عرض أسعار|فاتورة أولية|حساب مبدئي|كشف طاولة|حساب طاولة|غير مسددة|لم تدفع|مسودة|طلبية|سند تسليم|إذن تسليم|مذكرة تسليم|أمر بيع|فاتورة مؤقتة|مؤقتة|ليست فاتورة|هذه ليست فاتورة|بانتظار الدفع|شيك مبدئي|تدريب|طلب شراء|سعر عرض|أسعار عرض
 ar Slip نسخة التاجر|تمت الموافقة|عملية مقبولة|عملية ناجحة|نسخة البنك|توقيع|حامل البطاقة|رمز التفويض
 ar Voucher سند قبض|سند صرف|إيداع|سحب|سند قيد|كشف حساب|دفعة على الحساب|شحن رصيد|إيصال استلام نقدية
 tr Grand genel toplam|ödenecek tutar|ödenecek|toplam tutar|ödenecek toplam|fatura toplamı|vergiler dahil toplam|toplam ödenecek|kdv dahil toplam|genel tutar|fiş toplamı|hesap toplamı|net tutar|son tutar|toplam ödenecek tutar
@@ -168,7 +168,7 @@ fr Origin ticket d origine|facture d origine|ticket initial|facture initiale|tic
 fr Policy échange|échangé|ni repris ni échangé|sous|jours|ne sont|délai|conserver|échangeable|remboursable|merci
 fr Report rapport z|rapport x|rapport|clôture|ticket z|ticket x|clôture de caisse|fin de journée|z de caisse|x de caisse|bande z|synthèse|z caisse|nombre de tickets|fond de caisse|clôture journalière|lecture x|lecture z|x lecture|entrée de caisse|sortie de caisse|ventes brutes|ventes nettes|ca net|ca brut|ca ttc|ca ht|chiffre d affaires|nb clients|nb tickets|nombre de clients|nombre de ventes|solde caisse|total espèces|total cb|écart de caisse|recette du jour|total des ventes
 fr Kitchen cuisine|bon de cuisine|bon cuisine|bon de commande cuisine|bon de fabrication|bon de préparation
-fr PreBill devis|facture proforma|note provisoire|provisoire|ceci n est pas une facture|non payé|bon de livraison|bon de commande|non réglé|ticket provisoire|en attente
+fr PreBill devis|facture proforma|note provisoire|provisoire|ceci n est pas une facture|non payé|bon de livraison|bon de commande|non réglé|ticket provisoire|en attente|offre de prix|offre de|offre commerciale|estimation|simulation
 fr Check addition|l addition
 es Grand total a pagar|a pagar|importe total|total factura|valor a pagar|total general|monto total|total a cancelar|importe a pagar|monto a pagar|total final|neto a pagar|total pagar|valor total|total ticket|total venta|total cuenta|total de la venta|total compra
 es Grand total iva incluido|total iva incl|total iva inc|total impuestos incluidos

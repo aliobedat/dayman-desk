@@ -135,7 +135,7 @@ internal static class TotalReader
             // OCR: the amount must also stand on another row, or in an equation.
             || !s.Exact && there.Solid == 0 && there.At.Select(a => a.Row).Distinct().Count() < 2
             || !sure && order.Any(c => c != there && !c.Step && (c.Solid >= 2 || c.Solid >= 1 && c.Word >= 2.4 && (trust < 3 || there.Solid == 0)));
-        if (trust < 3) doubt |= Word(known.amount) < 0 || there.Solid == 0 && (math.Loose(there.Value) || known.amount.Role is Role.Paid or Role.Cash or Role.Card);
+        if (trust < 3) doubt |= Word(known.amount) < 0 || there.Solid == 0 && (math.Loose(there.Value) || known.amount.Role is Role.Paid or Role.Cash or Role.Card && s.Amounts.Any(a => a.Money && a.Units > 0 && a.Units != there.Value));
         // Never against the exact sum of the items, printed under them.
         doubt |= there.Solid == 0 && order.Any(c => c != there && !c.Step && c.Proofs.TryGetValue(ProofKind.Items, out var q) && q.Plain && c.At.Any(a => a.Row > math.ItemsEnd || math.Foot < 0));
         // A row without words is told only by its place: nothing else on the paper may look like the total.

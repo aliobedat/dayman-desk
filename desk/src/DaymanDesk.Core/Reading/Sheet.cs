@@ -270,7 +270,8 @@ internal sealed class Sheet
             return hits.Any(h => h.Role is Role.Qty or Role.Item) ? Role.None : Resolve(hits, a, false);
         }
         if (Hits[up].Any(h => h.Role is Role.Qty or Role.Item)) return Role.None;
-        // Columns: the phrase over the amount, the nearest by its middle.
+        // As many labels as numbers: one for each, in their order. Else the phrase over the amount, the nearest by its middle.
+        if (Hits[up].Count == Numbers[a.Row].Count && Hits[up].Count >= 2 && above.Rtl == Rows[a.Row].Rtl) return Resolve(new List<Hit> { Hits[up][Numbers[a.Row].IndexOf(a)] }, a, false);
         Hit? best = null;
         double dist = double.MaxValue;
         foreach (var h in Hits[up])

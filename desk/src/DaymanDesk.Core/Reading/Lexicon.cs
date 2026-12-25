@@ -49,6 +49,11 @@ internal static class Lexicon
     static readonly HashSet<string> Money3 = Set("jod|jd|jds|kwd|kd|bhd|bd|omr|ro|tnd|dt|lyd|دينار|دا|دك|دب|رع|دت|دل|فلس|fils");
     static readonly HashSet<string> Money2 = Set("usd|eur|euro|euros|gbp|sar|sr|aed|dhs|dh|qar|qr|egp|le|mad|dzd|da|try|tl|inr|rs|pkr|npr|lkr|bdt|tk|myr|rm|sgd|som|сом|php|thb|cny|rmb|hkd|twd|nt|aud|cad|nzd|zar|r|ngn|kes|ksh|ghs|mxn|brl|ars|pen|uyu|chf|sek|nok|dkk|pln|czk|huf|ron|bgn|rub|руб|р|uah|kzt|azn|gel|amd|ريال|درهم|جنيه|ليره|روپيه|روپے|रु|रुपये|us|jm|bs|etb|ils|nis|شيكل|يورو|دولار|جم|رس|رق|دج|دم|لس|ls|bam|rsd|mkd|mdl|byn|birr|soles|pesos");
 
+    static readonly HashSet<string> WordsToo = Set("us|le|da|r|tk|nt|ls|try|mad|pen|won|gel|sum|som|gs|dt|sr|dh|am|ro|р|دا|دت|دم|رس");
+
+    /// <summary>A currency's short name that is an ordinary word or an initial too.</summary>
+    public static bool IsWordToo(string canon) => WordsToo.Contains(canon);
+
     static HashSet<string> Set(string s) => new(s.Split('|'), StringComparer.Ordinal);
 
     static Lexicon()
