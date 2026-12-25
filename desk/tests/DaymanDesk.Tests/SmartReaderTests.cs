@@ -619,6 +619,45 @@ public static class SmartReaderTests
         }
     }
 
+    public static void TestWordsOfNoSaleOnTheShopsOwnSales()
+    {
+        // Each kind of such paper, twice confirmed by the owner: the same words are no sign against the next ones.
+        var shops = new Func<int, string[]>[]
+        {
+            i => new[] { "HILL TOP GYM", "RECEIPT VOUCHER - SUBSCRIPTION", "Voucher No " + (3300 + i), $"25/12/2026 17:{10 + i}", $"Received {25 + i}.00", "Operation successful", "Approved" },
+            i => new[] { "نادي القمة", "سند قبض اشتراك", "رقم السند " + (3300 + i), $"25/12/2026 17:{10 + i}", $"المبلغ المقبوض {25 + i}.500 دينار", "عملية ناجحة", "تمت الموافقة" },
+            i => new[] { "PAPER MOON", "Sales Invoice No " + (700 + i), $"25/12/2026 17:{10 + i}", $"Book 1 {112 + 112 * i}.00 {112 + 112 * i}.00", $"TOTAL {112 + 112 * i}.00", $"CASH {112 + 112 * i}.00", $"VATable Sales {100 + 100 * i}.00", $"VAT Amount {12 + 12 * i}.00", "VAT-Exempt Sales 0.00", "Zero-Rated Sales 0.00", "Net Sales " + (100 + 100 * i) + ".00" },
+            i => new[] { "PAPER MOON", "DELIVERY ORDER", "KITCHEN", "Order ticket", "Receipt No " + (700 + i), $"25/12/2026 17:{10 + i}", $"Soup 2 {5 + i}.00 {10 + 2 * i}.00", $"Tea 1 1.50 1.50", $"Total {11 + 2 * i}.50" },
+        };
+        foreach (var shop in shops)
+        {
+            var m = new ReaderMemory();
+            for (int i = 0; i < 2; i++) { var p = Page(shop(i)); var r = Read(p, m); SmartReader.Remember(p, r, m, Now); Assert.True(SmartReader.Confirm(p, Read(p, m), m, Now), "confirmed " + shop(0)[1] + " " + r.Kind + " " + r.Total); }
+            for (int i = 2; i < 5; i++) { var r = Print(m, shop(i)); Assert.True(r.Certain, $"{shop(0)[1]} paper {i + 1}: {r.Kind} {r.Total} {r.TotalWhy} | {r.InvoiceNo} {r.InvoiceWhy}"); }
+            // A copy and a refund stay what they are, and a report of the day has none of its rows.
+            var back = Read(Page(new[] { "REFUND" }.Concat(shop(7)).ToArray()), m);
+            Assert.True(!back.Certain, "a refund on that paper");
+            var day = Read(Page(shop(0)[0], "DAILY CLOSING", "25/12/2026 23:00", "Gross Sales 910.00", "Returns 10.00", "TOTAL 900.00", "Expected Cash 900.00"), m);
+            Assert.True(!day.Certain, "the day's report " + day.Kind);
+        }
+        // The tax summary is no report without the owner either.
+        Sure(112.00m, "700", Page(shops[2](0)), "a tax summary of sales");
+    }
+
+    public static void TestASumOfTaxesIsNoTotal()
+    {
+        var r = Read(Page("~~~~ 4410", "25/12/2026 11:00", "AAA 1 100.00 100.00", "BBB 2 15.00 30.00", "~~ A 23%   18.70", "~~ B 8%   2.22", "~~~~   20.92", "~~~~ ~~~   130.00"));
+        Assert.True(!(r.TotalCertain && r.Total != 130.00m), "the taxes " + r.Total + " " + r.TotalWhy);
+        Assert.Equal<decimal?>(130.00m, r.Total, "the items' sum");
+    }
+
+    public static void TestTwoEquationsWithoutAWordAreNotSure()
+    {
+        var p = new[] { "~~~", "25/12/2026 11:00", "AA 5.000", "BB 0.500", "CC 4.500", "12.500", "17.000", "د.ا" };
+        NotSure(Page(p), "4.500 + 12.500 = 17.000 is no total");
+        NotSure(Page("~~~", "25/12/2026 11:00", "AA 5.000", "BB 7.500", "12.500", "4.500", "17.000", "د.ا"), "the items' sum, then more");
+    }
+
     public static void TestATaxTableRowIsOnlyAPart()
     {
         string[] Sale(params string[] foot) => new[] { "Invoice No 300", "25/12/2026 11:00", "Wine 1 100.00 100.00", "Bread 2 58.00 116.00", "Cheese 1 100.00 100.00" }.Concat(foot).ToArray();

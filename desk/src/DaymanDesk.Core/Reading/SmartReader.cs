@@ -175,10 +175,13 @@ public static class SmartReader
         var r = new Reading { Total = best!, Codes = codes };
         r.Day = PaperReader.Day(r.Sheet, now, memory.AwaySeen >= 3 ? memory.Away : 0);
         r.Content = PaperReader.Content(r.Sheet, r.Total, r.Day);
-        r.Kind = PaperReader.Kind(r.Sheet, r.Total, codes, memory.Headings);
+        // The words of the owner's own sales are excused on papers that look like them.
+        double alike = Places.Alike(r.Sheet, memory);
+        var excused = alike >= 0.5 ? memory.Headings : new List<string>();
+        r.Kind = PaperReader.Kind(r.Sheet, r.Total, codes, excused);
         if (r.Kind == PaperKind.Sale && Places.Negative(r.Sheet, memory)) r.Kind = PaperKind.Refund;
         // One word of a report is enough on a paper that does not look like this till's sales.
-        if (r.Kind == PaperKind.Sale && PaperReader.Reports(r.Sheet) >= 1 && Places.Alike(r.Sheet, memory) < 0.5) r.Kind = PaperKind.Report;
+        if (r.Kind == PaperKind.Sale && alike < 0.5 && PaperReader.Reports(r.Sheet, excused) >= 1) r.Kind = PaperKind.Report;
         r.Number = NumberReader.Read(r.Sheet, memory, codes, r.Content, r.Total, r.Day);
         return r;
     }
@@ -272,6 +275,8 @@ public static class SmartReader
     {
         if (page.Runs.Count == 0 || totalRow < 0 || totalRow >= page.Rows.Count || invoiceRow >= page.Rows.Count) return false;
         var s = Sheet.Read(page, memory.Decimals, memory.Cells)[0];
+        foreach (var h in PaperReader.Headings(s).Where(h => !memory.Headings.Contains(h)).Take(8).ToList()) memory.Headings.Add(h);
+        while (memory.Headings.Count > 16) memory.Headings.RemoveAt(0);
         int Mine(int pageRow) => s.Rows.FindIndex(r => r.Tokens.Any(t => t.PageRow == pageRow));
         int at = Mine(totalRow);
         if (at < 0 || Places.Shown(s, at, total) is not { } amount) return false;
@@ -301,8 +306,6 @@ public static class SmartReader
         memory.Decimals ??= s.Habit.Decimals;
         Places.Learn(s, memory, amount.Units, at, taught: true);
         memory.TaughtNoNumber = invoiceRow < 0;
-        foreach (var h in PaperReader.Headings(s).Where(h => !memory.Headings.Contains(h)).Take(6).ToList()) memory.Headings.Add(h);
-        while (memory.Headings.Count > 12) memory.Headings.RemoveAt(0);
         foreach (var n in memory.Numbers) n.Taught = false;
         if (number != null)
         {

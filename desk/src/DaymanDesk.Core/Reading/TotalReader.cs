@@ -138,7 +138,7 @@ internal static class TotalReader
         // Never against the exact sum of the items, printed under them.
         doubt |= there.Solid == 0 && order.Any(c => c != there && !c.Step && c.Proofs.TryGetValue(ProofKind.Items, out var q) && q.Plain && c.At.Any(a => a.Row > math.ItemsEnd || math.Foot < 0));
         // A row without words is told only by its place: nothing else on the paper may look like the total.
-        if (known.place.Key.Count(char.IsLetter) < 2) doubt |= there.Solid == 0 && order.Any(c => c != there && !c.Step && c.Proofs.Values.Any(p => p.Kind != ProofKind.Repeat && (p.Plain || p.Strength >= Enough)));
+        if (known.place.Key.Count(char.IsLetter) < 2) doubt |= (there.Solid == 0 || trust < 3) && Rival(order, there);
         found.Value = there.Value;
         found.Best = there;
         found.Row = known.amount.Token.PageRow;
@@ -188,6 +188,10 @@ internal static class TotalReader
             && !s.Amounts.Any(p => p.Units > 0 && p.Role is Role.Paid or Role.Cash or Role.Card && p.Row > row && p.Row < a.Row));
     }
 
+    /// <summary>Another amount with an equation of its own.</summary>
+    static bool Rival(List<Candidate> order, Candidate best) =>
+        order.Any(c => c != best && !c.Step && c.Proofs.Values.Any(p => p.Kind is ProofKind.Items or ProofKind.Foot or ProofKind.Pay && (p.Plain || p.Strength >= Enough)));
+
     static bool Certain(Candidate best, List<Candidate> order, Arithmetic math, Sheet s)
     {
         if (s.Habit.Unsure || best.Step) return false;
@@ -209,7 +213,7 @@ internal static class TotalReader
         // «OFFER 100% -4.000, BALANCE DUE 0.000»: nothing is payable.
         if (Nothing(s, best)) return false;
         // No word, and another amount with an equation of its own («OLD 20.000, NEW 25.000»): either may be it.
-        if (!word && best.Word < 1.4 && !(paid && best.Solid >= 2) && order.Any(c => c != best && !c.Step && c.Value > best.Value && c.Proofs.Values.Any(p => p.Kind is ProofKind.Items or ProofKind.Foot && p.Strength >= Enough))) return false;
+        if (!word && best.Word < 1.4 && !(best.Proofs.ContainsKey(ProofKind.Items) && paid && pay!.Why.Contains("change")) && Rival(order, best)) return false;
         int row = best.At.Where(a => Word(a) >= 2.4).Select(a => a.Row).DefaultIfEmpty(best.At.Min(a => a.Row)).Min();
         foreach (var c in order)
         {

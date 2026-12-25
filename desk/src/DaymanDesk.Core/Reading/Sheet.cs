@@ -310,8 +310,9 @@ internal sealed class Sheet
                 return Role.Tax;
             }
             if (sum > tax) { a.Inside = incl >= 0; return Role.Tax; }              // «GST @6% INCLUDED IN TOTAL», «VAT TOTAL»
-            if (excl > sum) return Role.Sub;
-            if (incl > sum) return hits[sum].Role == Role.Sub ? Role.Sub : Role.Grand;
+            // («AMOUNT BEFORE TAX», «TOTAL EXCL GST»: one phrase of the lexicon and the tax's name.)
+            if (excl > sum || hits[sum].Role == Role.Sub) return Role.Sub;
+            if (incl > sum) return Role.Grand;
             // An unknown word between them («TOTAL INCLUSLVE OF GST»): vague too.
             return hits[tax].From > hits[sum].To + 1 && Rows[a.Row].Tokens.Skip(hits[sum].To + 1).Take(hits[tax].From - hits[sum].To - 1).Any(t => t.Kind == TokenKind.Word) ? Role.Amount : Role.Tax;
         }

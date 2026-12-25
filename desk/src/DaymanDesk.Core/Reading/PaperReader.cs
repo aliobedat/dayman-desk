@@ -26,14 +26,15 @@ internal static class PaperReader
     /// How many different things of a day's report the paper tells: its own words, and those a receipt may print too («gross
     /// sales», «returns», «card sales»).
     /// </summary>
-    public static int Reports(Sheet s)
+    public static int Reports(Sheet s, ICollection<string> known)
     {
         int n = 0;
         var seen = new HashSet<string>(StringComparer.Ordinal);
         for (int r = 0; r < s.Rows.Count; r++)
         {
             var hits = s.Hits[r];
-            if (hits.Any(h => h.Role == Role.Policy)) continue;
+            // «VATable Sales 535.71, Zero-Rated Sales 0.00» belong to a tax summary.
+            if (hits.Any(h => h.Role is Role.Policy or Role.Tax or Role.Excl or Role.Incl) || s.Rows[r].Static is var text && (text.Contains("vat") || text.Contains("tax") || text.Contains("exempt") || text.Contains("rated")) || known.Contains(text)) continue;
             bool own = hits.Any(h => h.Role == Role.Report), sum = s.ByRow[r].Count > 0 && s.Rows[r].Tokens.Where(t => t.Kind == TokenKind.Word).Take(4).ToList() is var w
                 && (hits.Any(h => h.Role == Role.Refund) || w.Any(t => t.Canon is "sales" or "مبيعات" or "ventes" or "ventas" or "vendas" or "vendite" or "satis" or "penjualan" or "umsatz" or "продажи" or "فروش"));
             if ((own || sum) && seen.Add(s.Rows[r].Static)) n++;
@@ -41,13 +42,17 @@ internal static class PaperReader
         return n;
     }
 
-    /// <summary>A heading that says «no sale» but that the owner's own sales carry («DELIVERY ORDER», «سند قبض»).</summary>
-    static bool Doubtful(Role r) => r is Role.PreBill or Role.Kitchen or Role.Check or Role.Voucher or Role.Slip;
+    /// <summary>
+    /// Words that say «no sale» but may stand on a shop's own sales («DELIVERY ORDER», «سند قبض», «operation successful»): all but
+    /// a refund's and a copy's.
+    /// </summary>
+    static bool Doubtful(Role r) => r is Role.PreBill or Role.Kitchen or Role.Check or Role.Voucher or Role.Slip or Role.Report;
 
-    /// <summary>Those headings of this paper, for the memory.</summary>
-    public static IEnumerable<string> Headings(Sheet s) => s.Rows.Where(r => r.Static.Length >= 3 && s.Hits[r.Index].Any(h => Doubtful(h.Role))).Select(r => r.Static);
+    /// <summary>The rows of this paper that hold such a word, for the memory: the owner showed it as his sale.</summary>
+    public static IEnumerable<string> Headings(Sheet s) =>
+        s.Rows.Where(r => r.Static.Length >= 3 && (s.Hits[r.Index].Any(h => Doubtful(h.Role)) || r.Static.Contains("sales"))).Select(r => r.Static);
 
-    /// <summary>known: headings of papers the owner showed as his sales.</summary>
+    /// <summary>known: such rows of the papers the owner showed as his sales, on a paper that looks like them.</summary>
     public static PaperKind Kind(Sheet s, TotalFound total, CodeFacts codes, List<string> known)
     {
         bool money = s.Amounts.Any(a => a.Money && a.Units != 0);
@@ -92,7 +97,7 @@ internal static class PaperReader
         if (totals.Count > 0 && totals.All(a => a.Negative)) refund = true;
         bool proven = total.Best is { } b && b.Solid >= 1;
         if (refund) return PaperKind.Refund;
-        if (report >= 2 && !(report == 2 && total.Certain && s.Lines > 0) || Reports(s) >= 3) return PaperKind.Report;
+        if (report >= 2 && !(report == 2 && total.Certain && s.Lines > 0) || Reports(s, known) >= 3) return PaperKind.Report;
         if (!money) return kitchen ? PaperKind.Kitchen : PaperKind.Other;
         if (prebill || check && !paid) return PaperKind.PreBill;
         if (kitchen && !proven) return PaperKind.Kitchen;

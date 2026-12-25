@@ -395,6 +395,8 @@ internal sealed class Arithmetic
                     if (col.Skip(i).Take(k - i).Any(a => PayRole(a.Role) || a.Role is Role.Grand or Role.Total)) continue;
                     double luck = Luck(sum, g, (1 + i) * (variant <= 1 ? 1 : 2));
                     for (int j = i; j < k; j++) if (ModRole(col[j].Role)) Used.Add((sum, col[j].Units));
+                    // «VAT A 23% 18.70, VAT B 8% 2.22, SUM 20.92»: the sum of the taxes.
+                    if (v.Role is not (Role.Grand or Role.Total) && col.Skip(i).Take(k - i).All(IsTax)) { Parts.Add(v.Row); break; }
                     bool step = sums.Contains(col[i].Units);
                     // «INVOICE 5.000, OLD 20.000, NEW 25.000»: the items' total and something that is no charge.
                     if (step && !col.Skip(i + 1).Take(k - i - 1).All(a => ModRole(a.Role) || a.Negative || RateOf(a.Units, col[i].Units) > 0)) { Add(ProofKind.Foot, sum, luck, "more than the total"); continue; }
@@ -403,6 +405,15 @@ internal sealed class Arithmetic
                 }
             }
         }
+    }
+
+    /// <summary>A tax by its name, or what the percentage on its row makes of an amount printed on that row or above it.</summary>
+    bool IsTax(Amount a)
+    {
+        if (a.Role == Role.Tax) return true;
+        if (a.Role != Role.None || a.Row <= ItemsEnd && Foot >= 0) return false;
+        var p = _s.Rows[a.Row].Tokens.Where(t => t.Kind == TokenKind.Percent).Select(t => Sheet.Percent(t.Text)).Where(x => x != null).Select(x => x!.Value).ToList();
+        return p.Count > 0 && _s.Amounts.Any(b => b.Money && b != a && b.Row <= a.Row && b.Units > a.Units && p.Any(r => Math.Abs(a.Units - b.Units * r) <= Unit * 1.01 || Math.Abs(a.Units - b.Units * r / (1 + r)) <= Unit * 1.01));
     }
 
     // ---- Rounding ----
