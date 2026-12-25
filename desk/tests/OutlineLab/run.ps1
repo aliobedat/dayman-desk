@@ -1,5 +1,5 @@
 # Lab only: receipts printed by real browsers through the real Windows queue, read back from their outlines and compared.
-param([int]$Count = 110, [int]$Low = 60)
+param([int]$Count = 110, [int]$CountLow = 60, [switch]$Dump)
 $ErrorActionPreference = 'Continue'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
@@ -16,7 +16,7 @@ foreach ($f in 'cairo', 'tajawal', 'almarai', 'roboto', 'inter', 'open-sans', 'i
 }
 Write-Host "web font files: $((Get-ChildItem "$w\fonts").Count)"
 
-& $lab record 'Tahoma' 'Arial' 'Segoe UI' 'Verdana' 'Times New Roman' 'Courier New' 'Calibri'
+if ($Dump) { & $lab record all }
 
 function Add-LabPrinter($name, $driver) {
   Add-PrinterDriver -Name $driver -ErrorAction SilentlyContinue
@@ -73,10 +73,12 @@ function Print-All($browser, $name, $printer, $count, $seed) {
   Write-Host "===== $name on ${printer}: $n of $count printed in $([int]$t.Elapsed.TotalSeconds) s"
   Get-Process chrome, msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   & $lab read $printer "$dir\truth.tsv" $name "$w\keep"
+  # Every job in the log, to study the reader on a machine without Windows.
+  if ($Dump) { Get-Content "$dir\truth.tsv" -Encoding UTF8 | ForEach-Object { Write-Host "TRUTH $name-$_" }; & $lab dump $printer $name }
   Get-PrintJob -PrinterName $printer | Remove-PrintJob
 }
 $chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"; $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
 Print-All $chrome 'chrome' 'OLAB600' $Count 1
 Print-All $edge 'edge' 'OLAB600' $Count 2
-if ($low) { Print-All $chrome 'chrome203' 'OLAB203' $Low 3 }
+if ($low) { Print-All $chrome 'chrome203' 'OLAB203' $CountLow 3 }
 exit 0

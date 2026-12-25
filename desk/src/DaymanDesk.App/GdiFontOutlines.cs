@@ -46,7 +46,7 @@ sealed class GdiFontOutlines : IFontOutlines
                     if (n == GdiError) continue;
                 }
                 var contours = Contours(buffer, (int)n);
-                if (contours.Count > 0) found[chars[i]] = new FontGlyph(contours, m.CellIncX / (double)Em);
+                if (contours.Count > 0 || chars[i] == ' ') found[chars[i]] = new FontGlyph(contours, m.CellIncX / (double)Em);
             }
         }
         finally { SelectObject(dc, old); DeleteObject(font); DeleteDC(dc); }

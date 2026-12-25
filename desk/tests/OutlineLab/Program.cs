@@ -19,6 +19,7 @@ static class Lab
             case "count": Console.WriteLine(Jobs(a[1]).Count); return 0;
             case "read": return Read(a[1], a[2], a[3], a[4]);
             case "record": return Record(a.Skip(1).ToArray());
+            case "dump": foreach (var (id, doc) in Jobs(a[1])) if (ReadJob(a[1], id) is { } d) Dump($"{a[2]}-{doc}", d); return 0;
         }
         return 2;
     }
@@ -92,27 +93,58 @@ static class Lab
         Console.WriteLine("DUMPEND");
     }
 
-    /// <summary>The outlines of a few fonts as short text, for the tests on a machine without them: thousandths of an em, polygons.</summary>
+    /// <summary>
+    /// The outlines of fonts as short text, for the tests on a machine without them (fixtures/outline/fonts.txt.gz): "F family|bold",
+    /// then per character its code, its step and its contours in thousandths of an em, each point as the way from the one before.
+    /// </summary>
     static int Record(string[] families)
     {
-        var chars = new StringBuilder();
+        var chars = new StringBuilder(" ");
         for (char c = '!'; c <= '~'; c++) chars.Append(c);
         for (char c = '\u0660'; c <= '\u0669'; c++) chars.Append(c);
-        for (char c = '\uFE80'; c <= '\uFEFC'; c++) chars.Append(c);
+        for (char c = '\uFE70'; c <= '\uFEFC'; c++) chars.Append(c);
+        chars.Append("\u064B\u064C\u064D\u0651");
         var source = new GdiFontOutlines();
         var sb = new StringBuilder();
-        foreach (var f in families)
+        foreach (var f in families[0] == "all" ? source.Families : families)
             foreach (bool bold in new[] { false, true })
             {
                 var g = source.Glyphs(f, bold, chars.ToString());
-                Console.WriteLine($"RECORDED {f} {(bold ? "bold" : "regular")}: {g.Count} characters");
                 if (g.Count == 0) continue;
                 sb.Append($"F {f}|{(bold ? 1 : 0)}\n");
-                foreach (var x in g.OrderBy(x => x.Key))
-                    sb.Append($"{(int)x.Key:x} {Math.Round(x.Value.Advance * 1000)} {string.Join(";", x.Value.Contours.Select(c => string.Join(" ", c.Select(p => $"{Math.Round(p.X * 1000)} {Math.Round(p.Y * 1000)}"))))}\n");
+                foreach (var x in g.OrderBy(x => x.Key)) sb.Append($"{(int)x.Key:x} {Math.Round(x.Value.Advance * 1000)} {string.Join(";", x.Value.Contours.Select(Short).Where(c => c != ""))}\n");
             }
         Dump("fonts.txt", Encoding.UTF8.GetBytes(sb.ToString()));
         return 0;
+    }
+
+    static string Short(IReadOnlyList<OutlinePoint> contour)
+    {
+        var p = new List<(int X, int Y)>();
+        foreach (var q in contour.Select(c => ((int)Math.Round(c.X * 1000), (int)Math.Round(c.Y * 1000)))) if (p.Count == 0 || p[p.Count - 1] != q) p.Add(q);
+        if (p.Count > 1 && p[p.Count - 1] == p[0]) p.RemoveAt(p.Count - 1);
+        if (p.Count < 3) return "";
+        // A point that lies on the line between its neighbours says nothing (Douglas-Peucker, from the two ends of the shape).
+        int n = p.Count, from = p.IndexOf(p.Min()), to = p.IndexOf(p.Max());
+        if (from > to) (from, to) = (to, from);
+        var keep = new SortedSet<int> { from, to };
+        void Cut(int a, int b)
+        {
+            var (s, e) = (p[a % n], p[b % n]);
+            double dx = e.X - s.X, dy = e.Y - s.Y, len = dx * dx + dy * dy, most = 0; int at = -1;
+            for (int i = a + 1; i < b; i++)
+            {
+                var q = p[i % n];
+                double t = len == 0 ? 0 : Math.Max(0, Math.Min(1, ((q.X - s.X) * dx + (q.Y - s.Y) * dy) / len)), x = q.X - s.X - t * dx, y = q.Y - s.Y - t * dy;
+                if (x * x + y * y > most) { most = x * x + y * y; at = i; }
+            }
+            if (most <= 0.5) return;
+            Cut(a, at); keep.Add(at % n); Cut(at, b);
+        }
+        Cut(from, to); Cut(to, from + n);
+        var left = keep.Select(i => p[i]).ToList();
+        if (left.Count < 3) return "";
+        return string.Join(" ", left.Select((q, i) => i == 0 ? $"{q.X} {q.Y}" : $"{q.X - left[i - 1].X} {q.Y - left[i - 1].Y}"));
     }
 
     // ---------------------------------------------------------------- the print queue
