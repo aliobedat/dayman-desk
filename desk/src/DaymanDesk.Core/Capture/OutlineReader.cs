@@ -655,7 +655,7 @@ public static partial class OutlineReader
         var marks = new HashSet<OutlineLetter>(words.SelectMany(w => w).Where(l => IsMark(l.Char)));
         var near = figures.Concat(items.Where(i => i.Letter != null && marks.Contains(i.Letter))).ToList();
         return items.Count(i => i.Letter is { } l && "OoQDCclIiSsBZzGgqbTtJ|!".IndexOf(l.Char) >= 0 && figures.Any(f => SameLine(f.G, i.G))
-            && near.Any(f => Gap(f.G, i.G) < 0.35 * i.G.Height && f.Mid > i.G.Y && f.Mid < i.G.Y + 1.2 * i.G.Height));
+            && near.Any(f => Gap(f.G, i.G) < (IsMark(f.Letter!.Char) ? 0.45 : 0.35) * i.G.Height && f.Mid > i.G.Y && f.Mid < i.G.Y + 1.2 * i.G.Height));
     }
 
     static double Far(OutlineShape s, OutlineShape r)
