@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using DaymanDesk.Core;
 
 namespace DaymanDesk.App;
@@ -33,8 +34,74 @@ static class Installer
                 throw new SetupException("تعذّر نسخ البرنامج إلى Program Files. إن كانت نسخة قديمة تعمل فأغلقها من الأيقونة بجانب الساعة ثم أعد المحاولة.", ex.Message);
             }
         }
-        ScheduledTasks.Register(sh, InstalledExe, $"{Environment.UserDomainName}\\{Environment.UserName}");
+        ScheduledTasks.Register(sh, InstalledExe, TillUser);
         AddShortcut(sh, log);
+    }
+
+    /// <summary>
+    /// The account the till is signed in with: the logon task is its own, also when somebody typed an administrator's name and
+    /// password for the setup (the doctor then says that this account must become an administrator).
+    /// </summary>
+    public static string TillUser => SessionUser() is { } s && !s.Name.Equals(Environment.UserName, StringComparison.OrdinalIgnoreCase)
+        ? $"{s.Domain}\\{s.Name}" : $"{Environment.UserDomainName}\\{Environment.UserName}";
+
+    /// <summary>Who is signed in at this screen; null when Windows does not say (a service).</summary>
+    public static (string Domain, string Name)? SessionUser()
+    {
+        string name = Ask(5 /* WTSUserName */), domain = Ask(7 /* WTSDomainName */);
+        return name.Length == 0 ? null : (domain.Length == 0 ? Environment.MachineName : domain, name);
+
+        static string Ask(int what)
+        {
+            if (!WTSQuerySessionInformation(IntPtr.Zero, -1, what, out var p, out _)) return "";
+            try { return Marshal.PtrToStringUni(p) ?? ""; } finally { WTSFreeMemory(p); }
+        }
+    }
+
+    [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode)] static extern bool WTSQuerySessionInformation(IntPtr server, int session, int what, out IntPtr text, out int bytes);
+    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr p);
+
+    const string UninstallKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\DaymanDesk";
+
+    /// <summary>Desk 3: «دايماً ديسك» in Windows' list of programs, where an owner looks to remove one. Best effort.</summary>
+    public static void AddUninstallEntry(RollingLog log)
+    {
+        try
+        {
+            using var hklm = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Default);
+            using var k = hklm.CreateSubKey(UninstallKey);
+            k.SetValue("DisplayName", "دايماً ديسك");
+            k.SetValue("DisplayVersion", Runtime.Version);
+            k.SetValue("Publisher", "Dayman");
+            k.SetValue("DisplayIcon", InstalledExe);
+            k.SetValue("InstallLocation", InstallDir);
+            k.SetValue("UninstallString", $"\"{InstalledExe}\" --uninstall");
+            k.SetValue("NoModify", 1); k.SetValue("NoRepair", 1);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { log.Warn("uninstall entry: " + ex.Message); }
+    }
+
+    static void RemoveUninstallEntry()
+    {
+        try
+        {
+            using var hklm = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Default);
+            hklm.DeleteSubKeyTree(UninstallKey, throwOnMissingSubKey: false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+    }
+
+    /// <summary>
+    /// Desk 3: the end of an uninstall, after the printers, tasks and shortcut are as before Desk: the program's entry, its
+    /// folder and its data (the pairing with it) go once this process has ended (a running exe cannot delete itself).
+    /// </summary>
+    public static void RemoveFiles()
+    {
+        RemoveUninstallEntry();
+        Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+            $"/c for /l %i in (1,1,30) do (ping -n 2 127.0.0.1 >nul & rd /s /q \"{InstallDir}\" 2>nul & rd /s /q \"{Runtime.DataDir}\" 2>nul " +
+            $"& if not exist \"{InstallDir}\" if not exist \"{Runtime.DataDir}\" exit)")
+        { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory });
     }
 
     public static void RemoveTasks(IShell sh)

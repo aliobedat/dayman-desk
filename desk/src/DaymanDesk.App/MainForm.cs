@@ -872,6 +872,13 @@ sealed class MainForm : Form
 
     void StopAndRestore()
     {
+        if (_rt.Cfg.Current.Listen)
+        {
+            if (!Ask("سيتوقف دايماً ديسك على هذا الجهاز، وتعود إعدادات الطابعات كما كانت قبله. هل تريد المتابعة؟")) return;
+            RunBusy(_rt.StopAndRestore, "لم نتأكد من إرجاع إعدادات كل الطابعات. أعد المحاولة بعد لحظات.",
+                "توقف دايماً ديسك: عادت إعدادات الطابعات كما كانت، وحُذفت مهام البرنامج واختصاره. تُطبع الفواتير كالمعتاد بلا ورقة QR.");
+            return;
+        }
         if (!Ask("سترجع طابعات الفواتير إلى منافذها الأصلية، ويتوقف وضع الشبكة ودايماً ديسك عن العمل على هذا الجهاز. هل تريد المتابعة؟")) return;
         RunBusy(_rt.StopAndRestore, "لم نتأكد من إرجاع كل الطابعات. اضغط «إيقاف وإرجاع الطابعة» مرة أخرى، أو أرجع منفذ الطابعة يدوياً كما في تبويب «مساعدة».", "أُعيدت الطابعات إلى منافذها الأصلية وتوقف دايماً ديسك. تُطبع الفواتير الآن مباشرة. إن كان وضع الشبكة مفعّلاً فأعد في جهاز الكاشير عنوان الطابعة الحقيقي.", after: LoadNetwork);
     }
@@ -906,10 +913,10 @@ sealed class MainForm : Form
         }));
     }
 
-    async Task Pair()
+    async Task Pair(string? given = null)
     {
         if (!_pair.Enabled) return;
-        string code = _code.Text.Trim();
+        string code = given ?? _code.Text.Trim();
         if (DeskAgent.PairCodeProblem(code) is { } problem)
         {
             ShowPairError(problem);
@@ -959,7 +966,48 @@ sealed class MainForm : Form
 
     bool Ask(string text) => !Preview && Ui.Ask(this, text, "دايماً ديسك");
 
+    /// <summary>Desk 3: on a PC that listens the setup window is the owner's window; this one stays behind its «تفاصيل».</summary>
+    internal Action? Home;
+
+    internal void Balloon(string text) => _tray.ShowBalloonTip(4000, "دايماً ديسك", text, ToolTipIcon.Info);
+
+    /// <summary>The setup file was run again on a 2.x shop: pairs with its code when the PC is not paired; the window opens as always.</summary>
+    internal async Task PairFromSetup(string? code)
+    {
+        ShowDetails();
+        if (code == null || _rt.Cfg.Current.Paired) return;
+        if (_tabs != null) _tabs.SelectedIndex = 2;
+        await Pair(code);
+    }
+
+    /// <summary>«إزالة»: everything Desk changed on this PC goes back, and it says so; on a failure all stays as it is.</summary>
+    internal void Uninstall(IWin32Window? owner)
+    {
+        if (!Ui.Ask(owner, "سيُزال دايماً ديسك من هذا الجهاز، وتعود إعدادات الطابعات كما كانت قبله. تبقى الفواتير تُطبع كالمعتاد بلا ورقة QR. هل تريد المتابعة؟", "دايماً ديسك")) return;
+        Application.UseWaitCursor = true;
+        try { _rt.StopAndRestore(); }
+        catch (Exception ex)
+        {
+            Application.UseWaitCursor = false;
+            _rt.Log.Error("uninstall: " + ex);
+            Ui.Msg(owner, (ex is SetupException se ? se.Arabic : "لم تكتمل الإزالة.") + "\n\nلم يُحذف شيء. أعد المحاولة بعد لحظات.", "دايماً ديسك", MessageBoxIcon.Error);
+            return;
+        }
+        Application.UseWaitCursor = false;
+        // «كل شيء جاهز» must not stand behind this message.
+        foreach (var f in Application.OpenForms.Cast<Form>().Where(f => f.Visible).ToList()) f.Hide();
+        Ui.Msg(null, "أُزيل دايماً ديسك: عادت إعدادات الطابعات كما كانت، وحُذفت مهام البرنامج واختصاره وملفاته. ألغِ هذا الجهاز أيضاً من لوحة التحكم ← الإعدادات ← دايماً ديسك.", "دايماً ديسك", MessageBoxIcon.Information);
+        Installer.RemoveFiles();
+        ExitApp();
+    }
+
     void ShowWindow()
+    {
+        if (Home != null) Home();
+        else ShowDetails();
+    }
+
+    internal void ShowDetails()
     {
         ShowInTaskbar = true;
         Show();

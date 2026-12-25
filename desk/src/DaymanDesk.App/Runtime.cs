@@ -305,7 +305,7 @@ sealed partial class Runtime : IDisposable
         try { if (EventWaitHandle.TryOpenExisting(AutoUpdate.UpEvent, out var up)) using (up) up.Set(); }
         catch (Exception ex) { Log.Warn("update: signal failed: " + ex.Message); }
         // WO-135: an installed PC gets this version's task XML (the watchdog's restore without the exe). Best effort.
-        try { ScheduledTasks.Register(Shell, Installer.InstalledExe, $"{Environment.UserDomainName}\\{Environment.UserName}"); Log.Info("update: scheduled tasks registered again"); }
+        try { ScheduledTasks.Register(Shell, Installer.InstalledExe, Installer.TillUser); Log.Info("update: scheduled tasks registered again"); }
         catch (Exception ex) { Log.Warn("update: scheduled tasks not registered again: " + ex.Message); }
         StateChanged?.Invoke();
     }

@@ -14,7 +14,7 @@ namespace DaymanDesk.E2E;
 /// The real program on the real Windows spooler. Arg: the path of DaymanDesk.exe. Ten invented tills print in their own way, and
 /// everything that can go wrong with printing goes wrong once. Exit 0 when every check passed.
 /// </summary>
-static class Program
+static partial class Program
 {
     const string Slow = "E2E SLOW", Direct = "E2E DIRECT", New = "E2E NEW", ArabicRaw = "E2E ARABIC";
     const string TextDriver = "Generic / Text Only", V3 = "MS Publisher Imagesetter", V4 = "Microsoft PCL6 Class Driver";
@@ -39,6 +39,8 @@ static class Program
         Console.OutputEncoding = new UTF8Encoding(false);
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         if (Environment.GetEnvironmentVariable("CI") != "true") { Console.WriteLine("CI only"); return 2; }
+        if (args[0] == "setup") return SetupRun(Path.GetFullPath(args[1]));
+        if (args[0] == "doctor") return DoctorRun(Path.GetFullPath(args[1]));
         _exe = Path.GetFullPath(args[0]);
         try { Run(); }
         catch (Exception ex) { Check("the test ran to its end", false, ex.ToString()); }

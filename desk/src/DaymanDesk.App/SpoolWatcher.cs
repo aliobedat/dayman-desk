@@ -49,6 +49,8 @@ sealed class SpoolWatcher : IDisposable
         /// <summary>The last job before they were switched on (-1: nothing to watch), and the job that then came with its text.</summary>
         public long SwitchedAt = -1;
         public uint Drawn;
+        /// <summary>How the last slip went: as ESC/POS bytes, or drawn by the driver.</summary>
+        public bool? SlipRaw;
         /// <summary>Guards Jobs, Next and LastGone. Never held while something prints.</summary>
         public readonly object Lock = new();
         public readonly Dictionary<uint, Known> Jobs = new();
@@ -420,7 +422,7 @@ sealed class SpoolWatcher : IDisposable
         try
         {
             h = SpoolNative.Open(receipt.Printer);
-            bool raw = slip.Raw || _slips.SpeaksEscPos(q.Name, q.Driver);
+            bool raw = GoesRaw(q, slip);
             if (TooLate(q, h, receipt, 0, out _)) { _log.Info("slip: a newer paper is on the printer: not printed"); return false; }
             job = raw ? new RawSlipJob(receipt.Printer, slip) : _slips.Drawn(receipt.Printer, slip);
             id = job.Begin();
@@ -436,6 +438,7 @@ sealed class SpoolWatcher : IDisposable
                 return false;
             }
             id = 0;
+            q.SlipRaw = raw;
             _log.Info($"slip: behind its receipt, {receipt.Since.ElapsedMilliseconds} ms after it was read");
             return true;
         }
@@ -446,6 +449,24 @@ sealed class SpoolWatcher : IDisposable
             job?.Dispose();
             SpoolNative.Close(h);
         }
+    }
+
+    /// <summary>As the owner found it works, else ESC/POS bytes when the POS or the driver speaks them.</summary>
+    bool GoesRaw(PrinterQueue q, Slip slip) =>
+        _cfg.Read(c => c.SlipWay.TryGetValue(q.Name, out var way) ? way : (bool?)null) ?? (slip.Raw || _slips.SpeaksEscPos(q.Name, q.Driver));
+
+    /// <summary>The owner saw no slip: this one again, now, the other way, which the printer keeps.</summary>
+    public bool PrintOtherWay(string printer, Slip slip)
+    {
+        var q = Find(printer);
+        if (q == null) return false;
+        bool raw = !(q.SlipRaw ?? GoesRaw(q, slip)); // (the driver may have told its language only after that slip)
+        _cfg.Update(c => c.SlipWay[printer] = raw);
+        _log.Info($"slip: «{printer}»: no paper came out, now " + (raw ? "as ESC/POS bytes" : "drawn by its driver"));
+        using SlipJob job = raw ? new RawSlipJob(printer, slip) : _slips.Drawn(printer, slip);
+        if (job.Begin() == 0 || !job.Print()) return false;
+        job.End();
+        return true;
     }
 
     /// <summary>A paper sent after this receipt began to print (or is gone from the queue already).</summary>

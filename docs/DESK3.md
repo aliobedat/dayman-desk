@@ -114,14 +114,18 @@ total word in any of the lexicon's languages. Against: words for subtotal, tax, 
 
 ## D3-4 Setup and doctor
 - The owner downloads `DaymanDeskSetup-<CODE>.exe` from his dashboard. The code in the name pairs the till: nothing to
-  type. The code lives 7 days and works once. Typing a code still works.
-- Then one screen: «اطبع فاتورتين من برنامج الكاشير». Desk listens to all printers, finds the one that printed a sale,
-  shows what it read, prints a slip, done. No printer list, no field confirmation; both stay as a fallback.
-- The doctor checks and repairs what it can, and says one clear next step for the rest, on the till, on the owner's
-  dashboard and to us: Windows version, .NET, administrator, antivirus block, clock, TLS and root certificates,
-  internet and server, spooler service, printers (none, offline, paused, direct, shared from another PC, virtual),
-  POS that prints without Windows, OCR engine, QR language, start with Windows, sleep, a PC that forgets everything at
-  restart.
+  type (`setup.cpp` finds it in renamed copies too). It lives 7 days and works once; without one the window asks for a code.
+- One window (`SetupForm`, `AutoSetup`, `SetupSteps`): the shop's name, two receipts, «هل خرجت ورقة عليها كود QR؟», ready. No
+  printer list, no field confirmation; both stay behind «تفاصيل». A restart in the middle goes on where it was.
+- The two receipts are where a person sees the numbers. He goes on: `SmartReader.Confirm`. «الأرقام غير صحيحة», or a paper
+  without a total: its lines (`PickRowsForm`), he taps the two lines or says there is no number: `SmartReader.Teach`, the other paper
+  is read again, the newest gets its slip. The pages of these papers stay in memory, never on disk.
+- «لا، لم تخرج»: first the printer (doctor), then the same slip the other way (ESC/POS bytes or through the driver), which is kept.
+- `Doctor` (Core) decides from facts alone, one finding per area, causes first. `DoctorPc` (App) collects them, each probe with
+  its own time limit, and repairs. It runs in the setup, on «افحص الجهاز», at each start, when a problem begins, and when a till that
+  had papers has none for a working day. Its ids go with the heartbeat (`setupStage`, `doctor`, contract v1.6).
+- Real Windows: «Install as an owner does» in `desk.yml` (`SpoolE2E setup`), and `doctor-e2e.yml`, which breaks a PC in one
+  way after another.
 
 ## Proof before a shop gets it
 All old tests green. The receipt lab: right, unsure and wrong counts on generated receipts (countries, languages,

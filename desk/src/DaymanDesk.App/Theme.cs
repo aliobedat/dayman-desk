@@ -23,6 +23,9 @@ static class Ui
     public static readonly Font Heading = Make(PlexFonts.Semi, "Segoe UI Semibold", 11.5f);
     public static readonly Font Title = Make(PlexFonts.Semi, "Segoe UI Semibold", 15f);
     public static readonly Font Mono = new("Consolas", 10f);
+    // Desk 3: the setup window, read by an owner standing at the till.
+    public static readonly Font Large = Make(PlexFonts.Regular, "Segoe UI", 11.5f);
+    public static readonly Font Huge = Make(PlexFonts.Semi, "Segoe UI Semibold", 20f);
     public static readonly Font BigNumber = Make(PlexFonts.Semi, "Segoe UI Semibold", 20f);
 
     static Font Make(FontFamily? plex, string fallback, float size)

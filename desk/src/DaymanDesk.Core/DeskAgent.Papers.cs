@@ -399,11 +399,7 @@ public sealed partial class DeskAgent
 
     async Task HandlePaperAsync(Paper p, PaperRead read, ReadResult r, string printer, PaperLane lane, TaskCompletionSource<bool> placed)
     {
-        var rec = new ReceiptRecord
-        {
-            At = p.At, Kind = read.Kind, InvoiceNo = r.InvoiceNo, Total = r.Total, Confidence = r.Certain ? 1 : r.TotalCertain || r.InvoiceCertain ? 0.5 : 0,
-            OcrMs = read.OcrMs, NonReceipt = read.Nothing || (read.Page != null && !SaleLike(r)),
-        };
+        var rec = RecordOf(new KeptPaper { Paper = p, Read = read, Printer = printer, Lane = lane }, r);
         try { await JudgePaperAsync(p, read, r, printer, lane, rec, placed).ConfigureAwait(false); }
         catch (Exception ex)
         {
@@ -487,6 +483,7 @@ public sealed partial class DeskAgent
             rec.Status = r.TotalWhy == Disagree ? "قراءتا الصورة مختلفتان: بلا QR"
                 : !r.TotalCertain ? "لم يتأكد البرنامج من المجموع: بلا QR" : "لم يتأكد البرنامج من رقم الفاتورة: بلا QR";
             SetProblem(read.Kind == ReceiptKind.Image ? Problems.ImageUnreadable : Problems.ParseFailed);
+            rec.Unsure = true;
             if (++lane.Unsure >= AskAfter) await AskOwnerAsync(read, r, printer).ConfigureAwait(false);
             await ReportAsync("warn", "parse_failed", PaperSummary(read, r), SampleOf(read.Page)).ConfigureAwait(false);
         }
@@ -518,11 +515,7 @@ public sealed partial class DeskAgent
     /// <summary>Sends this paper's rows to the owner's dashboard («تأكيد الحقول»), unless one is waiting there already.</summary>
     async Task AskOwnerAsync(PaperRead read, ReadResult r, string printer)
     {
-        var ask = new FieldConfirmation
-        {
-            Lines = read.Page!.Lines, InvoiceLine = r.InvoiceRow, TotalLine = r.TotalRow, InvoiceNo = r.InvoiceNo, Total = r.Total, At = Amman.Now,
-            FromImage = read.Kind == ReceiptKind.Image, Page = read.Page, Printer = printer,
-        };
+        var ask = Confirmation(read, r, printer);
         bool send = false;
         lock (_lock)
         {

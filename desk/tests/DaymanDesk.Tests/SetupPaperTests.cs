@@ -1,0 +1,215 @@
+using System.Text.Json;
+using DaymanDesk.Core;
+
+namespace DaymanDesk.Tests;
+
+/// <summary>
+/// Desk 3: the receipts of the setup, with the real reader: the owner sees the numbers, accepts them or shows their rows, and from
+/// then on this till's papers are read there.
+/// </summary>
+public static class SetupPaperTests
+{
+    /// <summary>No word for a total and nothing to add up: the reader guesses it, and is not sure.</summary>
+    static string[] Tailor(int no, string total) => new[] { "محل خياطة النور", "شارع الجامعة", $"سند {no}", "تفصيل ثوب", total, "شكرا لكم" };
+    /// <summary>And a number without a word: on a first paper it could be anything.</summary>
+    static string[] Bare(int no, string total) => new[] { "محل خياطة النور", "كاشير 3", $"{no}", "تفصيل ثوب", "الثمن " + total, "شكرا لكم" };
+
+    sealed class Rig
+    {
+        const string Base = "https://daymanjo.com/c/shop/s/";
+        public readonly FakeHandler Http = new();
+        public readonly List<string> Slips = new();
+        public readonly ConfigStore Cfg;
+        public readonly DeskAgent Agent;
+        public readonly SetupSteps Steps = new();
+        public bool TooLate;
+
+        public Rig()
+        {
+            var dir = Tmp.Dir();
+            Cfg = new ConfigStore(Path.Combine(dir, "config.json"));
+            Cfg.Update(c =>
+            {
+                c.DeviceToken = "tok"; c.SamplesSent = DeskAgent.FirstSamples; c.ClaimBase = Base; c.Listen = true;
+                c.SignKeyProtected = DeskSigner.CreateKey().Item1; c.DeviceNumber = 3; c.KeyRegistered = true;
+            });
+            Agent = new DeskAgent(Cfg, new DeskApiClient(new HttpClient(Http), "https://t/api/desk"), new OfflineQueue(Path.Combine(dir, "q.json")),
+                new RollingLog(Path.Combine(dir, "logs")), (_, _) => false, "3.0.0", () => DateTimeOffset.Parse("2026-12-25T18:00:00+03:00"));
+            Http.Respond = (r, _) => r.RequestUri!.AbsolutePath.EndsWith("/receipt")
+                ? FakeHandler.Json(200, $"{{\"code\":\"SRVRC0DE11\",\"claimUrl\":\"{Base}SRVRC0DE11\",\"expiresAt\":\"x\",\"already\":false}}")
+                : r.RequestUri.AbsolutePath.EndsWith("/codes") ? FakeHandler.Json(404, "{}") : new HttpResponseMessage(System.Net.HttpStatusCode.NoContent);
+        }
+
+        public async Task<ReceiptRecord> Paper(params string[] lines)
+        {
+            var content = new SpoolContent { Kind = SpoolKind.Page, Page = ReceiptPage.FromLines(lines, "emf"), Why = "emf" };
+            var paper = Agent.ProcessPaperAsync("XP-80", () => content, s => { if (TooLate) return false; Slips.Add(s.InvoiceNo ?? "made"); return true; });
+            // The till opens its drawer right after: an unsure paper then waits no 3 s for a second half.
+            var drawer = Agent.ProcessPaperAsync("XP-80", () => new SpoolContent { Kind = SpoolKind.Raw, Raw = new byte[] { 0x1B, 0x70, 0, 25, 250 } }, _ => false);
+            var rec = await paper;
+            Steps.Paper(rec);
+            await drawer;
+            return rec;
+        }
+
+        /// <summary>«number total» of each receipt the server got.</summary>
+        public string Server()
+        {
+            lock (Http.Calls) return string.Join(", ", Http.Calls.Where(c => c.req.RequestUri!.AbsolutePath.EndsWith("/receipt"))
+                .Select(c => JsonDocument.Parse(c.body).RootElement).Select(b => b.GetProperty("invoiceNo").GetString() + " " + b.GetProperty("amount").GetString()));
+        }
+
+        /// <summary>What the reader knows of the printer (it learns right after the record is out).</summary>
+        public ReaderMemory Memory()
+        {
+            for (int i = 0; i < 100; i++, Thread.Sleep(20))
+                if (Cfg.Read(c => c.Memories.TryGetValue("XP-80", out var m) ? m : null) is { Sales: > 0 } known) return known;
+            return Cfg.Current.Memories["XP-80"];
+        }
+
+        public string Shown() => string.Join(", ", Steps.Sales.Select(s => $"{(s.Result!.InvoiceMade ? "made" : s.InvoiceNo)} {s.Total:0.000}{(s.Result.Certain ? "" : "?")}"));
+
+        /// <summary>As the window does after a correction or a «نعم، صحيحة».</summary>
+        public async Task Settle()
+        {
+            if (Steps.Sales.LastOrDefault() is { Registered: false } last) Steps.Settled(last, await Agent.SettleAsync(last));
+        }
+    }
+
+    public static async Task TestOwnerAcceptsNumbersTheReaderWasNotSureOf()
+    {
+        var rig = new Rig();
+        await rig.Paper(Tailor(4471, "35.000"));
+        await rig.Paper(Tailor(4472, "20.000"));
+        Assert.Equal("4471 35.000?, 4472 20.000?", rig.Shown(), "read, not sure");
+        Assert.True(rig.Slips.Count == 0 && rig.Steps.AskNumbers, "no slip on a guess: the owner is asked");
+
+        rig.Agent.ConfirmPapers(rig.Steps.Sales);
+        rig.Steps.Accept();
+        await rig.Settle();
+        Assert.Equal("4472", string.Join(",", rig.Slips), "the slip of the newest receipt comes out at once");
+        Assert.Equal("4472 20.000", rig.Server(), "and it is registered");
+        Assert.True(rig.Steps.AskQr, "now the question about the slip");
+
+        var next = await rig.Paper(Tailor(4473, "15.500"));
+        Assert.True(next.QrPrinted && next.Total == 15.5m && next.InvoiceNo == "4473", "from now on by itself: " + next.Status);
+    }
+
+    public static async Task TestAcceptingNeverSaysThatThePapersHaveNoNumber()
+    {
+        var rig = new Rig();
+        await rig.Paper(Bare(4471, "35.000"));
+        await rig.Paper(Bare(4472, "20.000"));
+        Assert.Equal("made 35.000?, made 20.000?", rig.Shown(), "a bare number may be anything on the first papers");
+        rig.Agent.ConfirmPapers(rig.Steps.Sales);
+        Assert.True(!rig.Memory().TaughtNoNumber, "nobody said that there is none");
+        var next = await rig.Paper(Bare(4473, "15.500"));
+        Assert.True(next.QrPrinted && next.InvoiceNo == "4473", $"found by its growth: {next.InvoiceNo} {next.Status}");
+
+        // The same receipt again: the reader knows its number from before and names no row. That is no «none» either.
+        var other = new Rig();
+        await other.Paper(Tailor(4471, "35.000"));
+        await other.Paper(Tailor(4471, "35.000"));
+        Assert.Equal(-1, other.Steps.Sales.Single().Result!.InvoiceRow);
+        other.Agent.ConfirmPapers(other.Steps.Sales);
+        Assert.True(!other.Memory().TaughtNoNumber, "a reprint");
+    }
+
+    public static async Task TestOwnerShowsTheTwoRows()
+    {
+        var rig = new Rig();
+        var first = await rig.Paper(Bare(4471, "35.000"));
+        // What he would get, as he taps: nothing is learned yet.
+        var seen = rig.Agent.Try(first, 2, 4);
+        Assert.True(seen.Total == 35m && seen.InvoiceNo == "4471" && seen.Certain, $"{seen.Total} {seen.InvoiceNo} {seen.TotalWhy} {seen.InvoiceWhy}");
+        Assert.True(rig.Agent.Try(first, 2, 3).Total == null, "no amount on that row");
+        Assert.True(rig.Agent.Try(first, 0, 4).InvoiceNo == null, "no number on that row");
+        Assert.True(!rig.Memory().Totals.Any(t => t.Taught), "tapping teaches nothing");
+
+        Assert.Equal(null, rig.Agent.TeachPaper(first, 2, 4), "learned");
+        rig.Steps.Corrected(first, rig.Agent.ReadAgain);
+        Assert.Equal("4471 35.000", rig.Shown(), "the paper itself is read again, not remembered as it was");
+        await rig.Settle();
+        Assert.Equal("4471", string.Join(",", rig.Slips), "its slip comes out");
+        await rig.Paper(Bare(4472, "20.000"));
+        Assert.Equal("4471 35.000, 4472 20.000", rig.Shown(), "the second one by itself");
+        Assert.Equal("4471 35.000, 4472 20.000", rig.Server(), "and the server has both");
+    }
+
+    public static async Task TestACorrectionReadsTheOtherPaperAgain()
+    {
+        var rig = new Rig();
+        await rig.Paper(Bare(4471, "35.000"));
+        var second = await rig.Paper(Bare(4472, "20.000"));
+        Assert.Equal(null, rig.Agent.TeachPaper(second, 2, 4));
+        rig.Steps.Corrected(second, rig.Agent.ReadAgain);
+        Assert.Equal("4471 35.000, 4472 20.000", rig.Shown(), "both papers with what he showed on one");
+        await rig.Settle();
+        Assert.Equal("4472", string.Join(",", rig.Slips), "only the newest gets a slip: it lies under its own receipt");
+    }
+
+    public static async Task TestPapersWithoutANumber()
+    {
+        var rig = new Rig();
+        string[] Paper(string total) => new[] { "محل خياطة النور", "تفصيل ثوب", total, "شكرا لكم" };
+        var first = await rig.Paper(Paper("35.000"));
+        Assert.Equal(null, rig.Agent.TeachPaper(first, -1, 2), "«لا يوجد رقم على الفاتورة»");
+        Assert.True(rig.Memory().TaughtNoNumber, "his own words");
+        var next = await rig.Paper(Paper("20.000"));
+        Assert.True(next.QrPrinted && next.Result!.InvoiceMade, next.Status);
+    }
+
+    public static async Task TestARowWithoutItsNumberIsRefused()
+    {
+        var rig = new Rig();
+        var first = await rig.Paper(Bare(4471, "35.000"));
+        Assert.True(rig.Agent.TeachPaper(first, 2, 3) != null, "no amount there");
+        Assert.True(rig.Agent.TeachPaper(first, 5, 4) != null, "no number there");
+        Assert.True(!rig.Memory().Totals.Any(t => t.Taught), "nothing learned");
+    }
+
+    /// <summary>Sure, and wrong (here: somebody showed a wrong row before): we hear of it, the slip that is out is called worthless.</summary>
+    public static async Task TestACertainReceiptIsCorrected()
+    {
+        var rig = new Rig();
+        string[] Two(int no, string deposit, string price) => new[] { "محل خياطة النور", $"سند {no}", "عربون", deposit, "تفصيل ثوب", price, "شكرا لكم" };
+        var first = await rig.Paper(Two(4471, "5.000", "35.000"));
+        Assert.Equal(null, rig.Agent.TeachPaper(first, 1, 3));
+        var wrong = await rig.Paper(Two(4472, "7.000", "20.000"));
+        Assert.True(wrong.QrPrinted && wrong.Total == 7m, $"the deposit taken for the total: {wrong.Total} {wrong.Status}");
+
+        Assert.Equal(null, rig.Agent.TeachPaper(wrong, 1, 5));
+        rig.Steps.Corrected(wrong, rig.Agent.ReadAgain);
+        Assert.Equal("4471 35.000, 4472 20.000", rig.Shown());
+        Assert.True(rig.Steps.BadSlip && rig.Steps.OneMore && !rig.Steps.AskQr, "that slip is worthless: throw it away and print another receipt");
+        lock (rig.Http.Calls)
+            Assert.True(rig.Http.Calls.Any(c => c.req.RequestUri!.AbsolutePath.EndsWith("/report") && c.body.Contains("\"level\":\"error\"") && c.body.Contains("corrected a certain receipt")), "we are told");
+        var next = await rig.Paper(Two(4473, "5.000", "15.500"));
+        Assert.True(next.Total == 15.5m && next.QrPrinted && !rig.Steps.BadSlip && rig.Steps.AskQr, $"{next.Total} {next.Status}");
+    }
+
+    public static async Task TestANewerPaperKeepsTheSlipAway()
+    {
+        var rig = new Rig();
+        await rig.Paper(Tailor(4471, "35.000"));
+        await rig.Paper(Tailor(4472, "20.000"));
+        rig.TooLate = true;
+        rig.Agent.ConfirmPapers(rig.Steps.Sales);
+        rig.Steps.Accept();
+        await rig.Settle();
+        Assert.True(rig.Slips.Count == 0 && rig.Steps.OneMore, "never under another receipt: the next one brings a slip");
+        rig.TooLate = false;
+        await rig.Paper(Tailor(4473, "15.500"));
+        Assert.True(rig.Steps.AskQr, "and is asked about");
+    }
+
+    /// <summary>The pages of the setup's papers never reach the disk.</summary>
+    public static async Task TestPagesStayInMemory()
+    {
+        var rig = new Rig();
+        await rig.Paper(Tailor(4471, "35.000"));
+        rig.Cfg.Update(_ => { });
+        var disk = string.Join("\n", Directory.GetFiles(Path.GetDirectoryName(rig.Cfg.Path)!, "*", SearchOption.AllDirectories).Select(f => { using var s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite); return new StreamReader(s).ReadToEnd(); }));
+        Assert.True(!disk.Contains("35.000") && !disk.Contains("شارع الجامعة") && !disk.Contains("شارع"), "neither its amounts nor its rows");
+    }
+}

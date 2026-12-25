@@ -18,6 +18,15 @@ public sealed class ReceiptRecord
     public bool NonReceipt { get; set; }
     /// <summary>WO-139: how long the OCR of an image receipt took (ms; null for text and for an image not read).</summary>
     public long? OcrMs { get; init; }
+    /// <summary>Desk 3: the printer whose queue it came through (null on a port).</summary>
+    public string? Printer { get; init; }
+    /// <summary>Desk 3: a sale whose total or number the reader is not sure of (no QR).</summary>
+    public bool Unsure { get; set; }
+    /// <summary>Desk 3: the paper's text with places and what the reader said of it, while this record lives (never stored).</summary>
+    public ReceiptPage? Page { get; init; }
+    public ReadResult? Result { get; init; }
+    /// <summary>What DeskAgent needs to read the paper again or to print its slip later.</summary>
+    internal object? Kept { get; init; }
     public string KindLabel => NonReceipt ? "ليست فاتورة" : Kind switch { ReceiptKind.Text => "نص", ReceiptKind.Image => "صورة", _ => "غير معروف" };
 }
 
@@ -1594,17 +1603,20 @@ public sealed partial class DeskAgent
 
     const string PairAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
+    /// <summary>Contract v1.6: case, spaces and dashes do not matter («ab2cd-ef3gh»).</summary>
+    public static string CleanPairCode(string? code) => new((code ?? "").ToUpperInvariant().Where(ch => !char.IsWhiteSpace(ch) && ch is not ('-' or '–' or '\u206F' or '\u200E' or '\u200F')).ToArray());
+
     /// <summary>
-    /// WO-91: the pairing code as the server makes it (6 characters of PairAlphabet, case-insensitive). Null when
-    /// valid, else the Arabic reason; Arabic letters mean the keyboard is on Arabic.
+    /// WO-91: the pairing code as the server makes it (6 characters of PairAlphabet, case-insensitive; contract v1.6:
+    /// 10 in an install link). Null when valid, else the Arabic reason; Arabic letters mean the keyboard is on Arabic.
     /// </summary>
     public static string? PairCodeProblem(string? code)
     {
-        string c = (code ?? "").Trim().ToUpperInvariant();
+        string c = CleanPairCode(code);
         if (c.Any(TextNormalizer.IsArabicLetter))
             return "لوحة المفاتيح على العربية. بدّل لوحة المفاتيح إلى الإنجليزية (Alt+Shift) ثم اكتب رمز الربط.";
-        if (c.Length != 6 || !c.All(ch => PairAlphabet.Contains(ch)))
-            return "رمز الربط 6 خانات من حروف إنجليزية وأرقام (بلا 0 ولا 1 ولا O ولا I ولا L). انسخه كما يظهر في لوحة التحكم.";
+        if (c.Length is not (6 or 10) || !c.All(ch => PairAlphabet.Contains(ch)))
+            return "رمز الربط 6 خانات (أو 10) من حروف إنجليزية وأرقام (بلا 0 ولا 1 ولا O ولا I ولا L). انسخه كما يظهر في لوحة التحكم.";
         return null;
     }
 
@@ -1710,7 +1722,7 @@ public sealed partial class DeskAgent
         if (problemText?.Length > 400) problemText = problemText[..400];
         var sentAt = _clock();
         var res = await _api.HeartbeatAsync(cfg.DeviceToken!, new HeartbeatRequest(_version, cfg.LastPrintKind, _queue.Count, LastForwardMs,
-            string.IsNullOrEmpty(cfg.LastProblem) ? null : cfg.LastProblem, problemText, AppliedSampleId)).ConfigureAwait(false);
+            string.IsNullOrEmpty(cfg.LastProblem) ? null : cfg.LastProblem, problemText, AppliedSampleId, cfg.SetupStage, cfg.Doctor)).ConfigureAwait(false);
         NoteReach(res.Status);
         if (res.Ok && res.Value != null)
         {
@@ -1800,7 +1812,7 @@ public sealed partial class DeskAgent
     public async Task<ApiResult<PairResponse>> PairAsync(string code, string deviceName)
     {
         var key = NewKey(); // WO-95: one key per pairing, sent with it (v1.3)
-        var res = await _api.PairAsync(new PairRequest(code.Trim().ToUpperInvariant(), deviceName, _version, key?.Spki)).ConfigureAwait(false);
+        var res = await _api.PairAsync(new PairRequest(CleanPairCode(code), deviceName, _version, key?.Spki)).ConfigureAwait(false);
         if (res.Ok && res.Value != null && !string.IsNullOrEmpty(res.Value.Token))
         {
             var v = res.Value;

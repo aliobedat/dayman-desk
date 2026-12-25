@@ -215,6 +215,18 @@ public sealed class DeskConfig
     public string? LastProblemDetail { get; set; }
     public DateTimeOffset? LastProblemAt { get; set; }
 
+    // Desk 3 (contract v1.6): how far the setup went (SetupSteps), what the doctor found wrong last (null: it never ran,
+    // empty: all is well), and when the last paper of a sale was read.
+    public string? SetupStage { get; set; }
+    /// <summary>The setup began and the PC is not paired yet: its code ("" when none came), for a restart in between. Null: no setup is open.</summary>
+    public string? SetupCode { get; set; }
+    public List<string>? Doctor { get; set; }
+    public DateTimeOffset? LastPaperAt { get; set; }
+    /// <summary>The printers sales came through (the last three): the ones the doctor looks at.</summary>
+    public List<string> SalePrinters { get; set; } = new();
+    /// <summary>Printer -> true: its slip goes as ESC/POS bytes, false: drawn by its driver. Only where the owner said the usual way gave no paper.</summary>
+    public Dictionary<string, bool> SlipWay { get; set; } = new();
+
     // Unknown print formats already reported today (WO-89: one report per format per day).
     public string? UnknownFormatsDay { get; set; }
     public List<string> UnknownFormatsReported { get; set; } = new();
@@ -238,6 +250,8 @@ public sealed class DeskConfig
         KeepsText ??= new();
         SpeaksEscPos ??= new();
         Memories ??= new();
+        SalePrinters ??= new();
+        SlipWay ??= new();
         Shapes ??= new();
         if (Printers.Count == 0 && !string.IsNullOrEmpty(PrinterName))
             Printers.Add(new PrinterRoute

@@ -32,7 +32,7 @@ jobs:
           $d = "desk/src/DaymanDesk.App/tessdata"
           New-Item -ItemType Directory -Force $d | Out-Null
           foreach ($l in "ara", "eng") {
-            Invoke-WebRequest "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/$l.traineddata" -OutFile "$d/$l.traineddata"
+            Invoke-WebRequest "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/$l.traineddata" -OutFile "$d/$l.traineddata" -MaximumRetryCount 5 -RetryIntervalSec 5
             Write-Host "$l $((Get-Item "$d/$l.traineddata").Length) bytes"
           }
 
@@ -50,7 +50,7 @@ jobs:
             "OFL.txt"                        = "7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da"
           }
           foreach ($f in $want.Keys) {
-            Invoke-WebRequest "https://raw.githubusercontent.com/google/fonts/$commit/ofl/ibmplexsansarabic/$f" -OutFile "$d/$f"
+            Invoke-WebRequest "https://raw.githubusercontent.com/google/fonts/$commit/ofl/ibmplexsansarabic/$f" -OutFile "$d/$f" -MaximumRetryCount 5 -RetryIntervalSec 5
             $h = (Get-FileHash "$d/$f" -Algorithm SHA256).Hash.ToLowerInvariant()
             if ($h -ne $want[$f]) { throw "$f SHA-256 mismatch: $h" }
             Write-Host "$f $((Get-Item "$d/$f").Length) bytes, SHA-256 ok"
@@ -196,6 +196,59 @@ jobs:
           Get-Content $out
           if ($p.ExitCode -ne 0) { throw "the signature does not verify with the key built into the program (wrong DESK_UPDATE_KEY?)" }
 
+      # Desk 3: the doctor on a real Windows. Looking changes nothing; then a till is broken on purpose and repaired.
+      - name: Doctor
+        shell: powershell
+        run: |
+          $exe = Join-Path $pwd "desk/publish/DaymanDesk.exe"
+          function Examine([string[]]$more) {
+            $out = Join-Path $env:RUNNER_TEMP "doctor.json"; Remove-Item $out -ErrorAction SilentlyContinue
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            $p = Start-Process $exe -ArgumentList (@('--doctor', "`"$out`"") + $more) -PassThru
+            if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "the doctor hangs" }
+            $t = Get-Content $out -Raw -Encoding UTF8
+            Write-Host "== doctor $more ($($sw.ElapsedMilliseconds) ms)"; Write-Host $t
+            $log = Join-Path $env:TEMP "dayman-doctor\desk.log"
+            if (Test-Path $log) { Get-Content $log -Encoding UTF8 -Tail 12 | Write-Host }
+            if ($sw.ElapsedMilliseconds -gt 30000) { throw "the doctor took more than 30 s" }
+            return ($t | ConvertFrom-Json)
+          }
+          function Has($r, $id, $state) { @($r.findings | Where-Object { $_.id -eq $id -and $_.state -eq $state }).Count -eq 1 }
+          # A runner is healthy, but it has no real printer.
+          $r = Examine @()
+          if ($r.timedOut.Count) { throw "no answer from: $($r.timedOut)" }
+          if (@($r.problems | Where-Object { $_ -ne 'no_printer' }).Count) { throw "a healthy Windows has problems: $($r.problems)" }
+          # A till: a printer of its own, set to print directly, paused, and then the spooler switched off.
+          Add-PrinterDriver -Name "Generic / Text Only"
+          Add-PrinterPort -Name "TILLPORT" -PrinterHostAddress "127.0.0.1" -PortNumber 9
+          Add-Printer -Name "Till" -DriverName "Generic / Text Only" -PortName "TILLPORT"
+          $w = Get-WmiObject Win32_Printer -Filter "Name='Till'"; $w.Direct = $true; [void]$w.Put(); [void]$w.Pause()
+          $r = Examine @()
+          if (-not (Has $r 'printer_direct' 'problem')) { throw "direct printing not seen" }
+          Stop-Service Spooler -Force; Set-Service Spooler -StartupType Disabled
+          $r = Examine @('--repair')
+          foreach ($id in 'spooler_off', 'printer_direct', 'printer_error') { if (-not (Has $r $id 'fixed')) { throw "$id was not repaired" } }
+          if ($r.problems.Count) { throw "still wrong: $($r.problems)" }
+          $w = Get-WmiObject Win32_Printer -Filter "Name='Till'"
+          if ($w.Direct -or $w.PrinterState -eq 1) { throw "Windows says direct $($w.Direct), state $($w.PrinterState)" }
+          # A POS that prints past Windows: this script holds a connection to port 9100 of another address (its own LAN one).
+          $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -ne '127.0.0.1' } | Select-Object -First 1).IPAddress
+          $l = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Any), 9100; $l.Start()
+          $c = New-Object Net.Sockets.TcpClient $ip, 9100
+          $r = Examine @('--no-paper')
+          $c.Close(); $l.Stop()
+          if ($r.problems[0] -ne 'pos_bypasses_windows') { throw "the POS was not caught: $($r.problems)" }
+          # An old Desk's leftovers, on a PC that listens.
+          $r = Examine @('--no-paper')
+          if ($r.problems.Count -or -not (Has $r 'no_paper' 'problem')) { throw "expected no_paper on the till only: $($r.problems)" }
+          Add-PrinterPort -Name "DAYMAN_9100" -PrinterHostAddress "127.0.0.1" -PortNumber 9100
+          Add-Printer -Name "Dayman Raw (Till)" -DriverName "Generic / Text Only" -PortName "TILLPORT"
+          Set-Printer -Name "Till" -PortName "DAYMAN_9100"
+          $r = Examine @('--listen', '--repair')
+          if (-not (Has $r 'two_desks' 'fixed')) { throw "old desk not cleaned" }
+          if ((Get-Printer -Name "Till").PortName -ne 'TILLPORT' -or (Get-Printer -Name "Dayman Raw*") -or (Get-PrinterPort -Name "DAYMAN_*")) { throw "old desk left something" }
+          Remove-Printer -Name "Till"; Remove-PrinterPort -Name "TILLPORT"
+
       - name: Version and SHA256
         id: meta
         shell: pwsh
@@ -267,6 +320,66 @@ jobs:
           if ($o -notmatch 'https: ok' -or $o -notmatch 'http: ok') { throw "a .NET 4.8 download way failed" }
           if (([regex]::Matches($o, 'signer "Microsoft Corporation" -> trusted')).Count -ne 2) { throw "the .NET 4.8 installer did not verify" }
           if (([regex]::Matches($o, 'SHA-256 [0-9a-f]{64} -> the pinned file')).Count -ne 2) { throw "the .NET 4.8 installer is not the pinned file" }
+
+      # Desk 3: the pairing code from the file's own name, as browsers and people leave it; never a guess.
+      - name: Setup names
+        shell: pwsh
+        run: |
+          $src = (Resolve-Path desk/publish/DaymanDeskSetup.exe).Path
+          $dir = Join-Path $env:RUNNER_TEMP "names"; New-Item -ItemType Directory -Force $dir | Out-Null
+          $copyAr = -join [char[]](0x0646, 0x0633, 0x062E, 0x0629)
+          $names = @(
+            @('DaymanDeskSetup-K7Q2M9.exe', 'K7Q2M9'),
+            @('DaymanDeskSetup-K7Q2M9XP2T.exe', 'K7Q2M9XP2T'),
+            @('DaymanDeskSetup-K7Q2M9XP2T (1).exe', 'K7Q2M9XP2T'),
+            @('DaymanDeskSetup-K7Q2M9XP2T(12).exe', 'K7Q2M9XP2T'),
+            @('DaymanDeskSetup-K7Q2M9XP2T_1.exe', 'K7Q2M9XP2T'),
+            @('DaymanDeskSetup-K7Q2M9XP2T - Copy.exe', 'K7Q2M9XP2T'),
+            @('DaymanDeskSetup-K7Q2M9XP2T - Copy (2).exe', 'K7Q2M9XP2T'),
+            @("DaymanDeskSetup-K7Q2M9XP2T - $copyAr.exe", 'K7Q2M9XP2T'),
+            @('daymandesksetup-k7q2m9xp2t.exe', 'K7Q2M9XP2T'),
+            @('DaymanDeskSetup-K7Q2M9XP2T.exe.exe', 'K7Q2M9XP2T'),
+            @('DaymanDeskSetup_K7Q2M9XP2T.exe', 'K7Q2M9XP2T'),
+            @('Copy of DaymanDeskSetup-K7Q2M9XP2T.exe', 'K7Q2M9XP2T'),
+            @('DaymanDeskSetup (1).exe', 'none'),
+            @('DaymanDeskSetup - Copy.exe', 'none'),
+            @('DaymanDeskSetup-K7Q2M9X.exe', 'none'),
+            @('DaymanDeskSetup-K7Q2M0.exe', 'none'),
+            @('setup.exe', 'none')
+          )
+          function Check($file, $arg) {
+            $psi = New-Object Diagnostics.ProcessStartInfo $file, $arg
+            $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true
+            $p = [Diagnostics.Process]::Start($psi); $o = $p.StandardOutput.ReadToEnd(); $p.WaitForExit()
+            if ($o -notmatch '(?m)^code: (\S+)') { throw "no code line: $o" }; $code = $Matches[1]
+            $start = if ($code -eq 'none') { '--setup' } else { "--setup $code" }
+            if ($o -notmatch "(?m)^start: DaymanDesk.exe $start\s*$") { throw "wrong start line for ${file}: $o" }
+            return $code
+          }
+          foreach ($pair in $names) {
+            $n, $want = $pair
+            $f = Join-Path $dir $n; Copy-Item -LiteralPath $src $f
+            $c = Check $f '--check'; Write-Host "$n -> $c"
+            Remove-Item -LiteralPath $f
+            if ($c -ne $want) { throw "$n gave $c, not $want" }
+          }
+          # After a reboot the code comes as an argument (RunOnce).
+          if ((Check $src '--check --code K7Q2M9XP2T') -ne 'K7Q2M9XP2T') { throw "--code not read" }
+
+      # Desk 3: the owner's whole way on a real Windows with the real setup file: a fake server, a fake printer, the window's
+      # own buttons pressed (desk/tests/SpoolE2E/SetupRun.cs).
+      - name: Install as an owner does
+        shell: pwsh
+        timeout-minutes: 12
+        run: |
+          dotnet build desk/tests/SpoolE2E -c Release -o desk/e2e
+          if ($LASTEXITCODE) { exit 1 }
+          Set-Service Spooler -StartupType Automatic; Start-Service Spooler
+          Add-Content "$env:windir\System32\drivers\etc\hosts" "`n127.0.0.1 daymanjo.com"
+          $setup = Join-Path $env:RUNNER_TEMP "DaymanDeskSetup-K7Q2M9XP2T (1).exe"
+          Copy-Item desk/publish/DaymanDeskSetup.exe $setup
+          & desk/e2e/SpoolE2E.exe setup $setup
+          exit $LASTEXITCODE
 
       - name: Screenshots of the Arabic UI (review only)
         continue-on-error: true

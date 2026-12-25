@@ -26,9 +26,12 @@ public sealed record CodesRequest(int Count,
 public sealed record CodesResponse(List<string>? Codes, string? ClaimBase, int? Voided = null);
 /// <summary>v1.4 (WO-97): the current problem's code and Arabic text (scrubbed), null when none.</summary>
 /// v1.4: fieldsApplied = the sample id whose owner choice was applied or refused (the server stops answering it).
+/// v1.6: setupStage = how far the setup went; doctor = the ids of what the doctor found wrong (empty: all is well).
 public sealed record HeartbeatRequest(string AppVersion, string PrintKind, int QueueLength, long LastForwardMs,
     string? LastProblem = null, string? LastProblemText = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FieldsApplied = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FieldsApplied = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SetupStage = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<string>? Doctor = null);
 /// <summary>v1.1: latestVersion and downloadUrl are optional (omitted when the server has no download set).
 /// v1.4: fieldsConfirmed, once, after the owner confirmed the first receipt's lines on his dashboard.</summary>
 public sealed record HeartbeatResponse(string ServerTime, bool QrEnabled, int CodeValidityDays,

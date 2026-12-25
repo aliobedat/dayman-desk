@@ -83,6 +83,7 @@ sealed partial class Runtime
 
     bool Place(SpoolJob j, Slip slip)
     {
+        _lastSlip = Tuple.Create(j.Printer, slip);
         try { return Queues.PlaceSlip(j, slip); }
         catch (Exception ex)
         {
