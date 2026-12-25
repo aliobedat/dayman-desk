@@ -43,47 +43,67 @@ internal static class LetterWidths
             var near = new Dictionary<string, double>();
             static void Least(Dictionary<string, double> d, Letter l, double w)
             {
-                if (l.Digit) Put(d, "0", w);
+                if (l.Digit) Put(d, AnyDigit, w);
                 Put(d, l.Text, w);
             }
             static void Put(Dictionary<string, double> d, string k, double w) { if (!d.TryGetValue(k, out var o) || w < o) d[k] = w; }
-            int digits = 0;
-            foreach (var l in all) if (l.Width > 0.02 * l.Em) { Least(said, l, l.Width); if (l.Digit) digits++; }
-            // Two letters set one after the other, both held at the left (or both at the right): the space between is one letter wide.
+            foreach (var l in all) if (l.Width > 0.02 * l.Em) Least(said, l, l.Width);
+            // Two letters placed one by one, both held at the same end: the space between them is one letter wide.
             for (int i = 1; i < all.Count; i++)
             {
                 var (a, b) = (all[i - 1], all[i]);
-                if (a.AtRight != b.AtRight || Math.Abs(a.Foot - b.Foot) > 0.1 * a.Em) continue;
                 double step = Math.Abs(a.X - b.X);
-                if (step < 0.02 * a.Em) continue;
-                var one = (a.X < b.X) == a.AtRight ? b : a;
-                if (double.IsNaN(one.Width)) Least(near, one, step);
+                if (a.Hold != b.Hold || a.Run == b.Run || a.Hold == 2 || Math.Abs(a.Foot - b.Foot) > 0.1 * a.Em || step < 0.02 * a.Em) continue;
+                var one = (a.X < b.X) == (a.Hold == 1) ? b : a;
+                bool alone = one == a ? i < 2 || all[i - 2].Run != a.Run : i + 1 == all.Count || all[i + 1].Run != b.Run;
+                if (alone && double.IsNaN(one.Width)) Least(near, one, step);
             }
-            // In a fixed font every letter is as wide as a digit.
-            double dot = said.Where(k => k.Key is "." or "," or ":").Select(k => k.Value).DefaultIfEmpty(0).Min(), digit = said.TryGetValue("0", out var d0) ? d0 : 0;
-            bool even = digit > 0 && dot > 0.9 * digit || font.Key.Font.IndexOf("courier", StringComparison.OrdinalIgnoreCase) >= 0
-                || font.Key.Font.IndexOf("mono", StringComparison.OrdinalIgnoreCase) >= 0 || font.Key.Font.IndexOf("consol", StringComparison.OrdinalIgnoreCase) >= 0;
+            double digit = said.TryGetValue(AnyDigit, out var d0) ? d0 : 0, even = Even(said.Concat(near.Where(k => !said.ContainsKey(k.Key))));
+            if (even == 0 && Fixed.Any(f => font.Key.Font.IndexOf(f, StringComparison.OrdinalIgnoreCase) >= 0)) even = digit > 0 ? digit : 0.6 * font.Key.Item2;
+            // The usual digit: most fonts have one width for all ten, in some the 1 is narrow.
+            var ten = said.Where(k => k.Key.Length == 1 && char.IsDigit(k.Key[0])).Select(k => k.Value).OrderBy(v => v).ToList();
+            digit = ten.Count == 0 ? 0 : ten[ten.Count / 2];
             foreach (var l in all)
             {
-                double typical = (even && l.Text[0] < 0x600 ? Math.Max(Typical(l.Text), 0.6) : Typical(l.Text)) * l.Em;
-                string key = l.Digit ? "0" : l.Text;
+                double typical = even > 0 && !SpoolRows.IsMark(l.Text) ? even : Typical(l.Text) * l.Em;
                 if (double.IsNaN(l.Width))
                 {
-                    l.Guess = !said.TryGetValue(key, out var w);
-                    if (l.Guess) w = near.TryGetValue(key, out var s) ? Math.Min(s, 1.35 * typical) : typical;
+                    l.Guess = !said.TryGetValue(l.Text, out var w) && !(l.Digit && (w = digit) > 0);
+                    // A step much wider than the letter holds a gap too.
+                    bool Fits(string key, out double step) => near.TryGetValue(key, out step) && step <= (l.Digit || even > 0 ? 1.2 : 1.35) * typical;
+                    if (l.Guess && !Fits(l.Text, out w) && !(l.Digit && Fits(AnyDigit, out w))) w = typical;
                     l.Width = w;
                 }
-                else if (l.Digit && digits >= 3 ? l.Width > 1.25 * digit : l.Width > Math.Max(1.35 * typical, 0.68 * l.Em) && (l.Text[0] < 0x590 || l.Width > 1.7 * l.Em))
-                    l.Width = l.Digit && digits >= 3 ? digit : typical;
-                if (l.AtRight) { l.X -= l.Width; l.AtRight = false; }
+                // Wider than its letter: the string jumps to the next column.
+                else if (l.Digit && ten.Count >= 3 ? l.Width > Math.Max(1.3 * digit, 0.68 * l.Em) : l.Width > Math.Max(1.35 * typical, 0.68 * l.Em) && (l.Text[0] < 0x590 || l.Width > 1.7 * l.Em))
+                    l.Width = l.Digit && ten.Count >= 3 ? digit : typical;
             }
+        }
+        // Strings whose letters had no places of their own: one letter after the other.
+        foreach (var run in letters.Where(l => l.Loose).GroupBy(l => l.Run))
+        {
+            double x = run.First().X - (run.First().Hold is 0 ? 0 : run.Sum(l => l.Width) / run.First().Hold);
+            foreach (var l in run) { l.X = x; x += l.Width; l.Loose = false; }
         }
     }
 
+    const string AnyDigit = "0-9";
+    static readonly string[] Fixed = { "courier", "consol", "mono" };
+
+    /// <summary>The one width of the letters of a fixed font, or 0: five different ones or more, nearly all the same.</summary>
+    public static double Even(IEnumerable<KeyValuePair<string, double>> widths)
+    {
+        var w = widths.Where(k => k.Value > 0 && !SpoolRows.IsMark(k.Key)).Select(k => k.Value).OrderBy(v => v).ToList();
+        if (w.Count < 5) return 0;
+        double mid = w[w.Count / 2];
+        return w.Count(v => Math.Abs(v - mid) <= 0.03 * mid) >= 0.7 * w.Count ? mid : 0;
+    }
+
     /// <summary>A usual width in em, for the few letters whose job and font say nothing.</summary>
-    static double Typical(string s)
+    public static double Typical(string s)
     {
         char c = s[0];
+        if (SpoolRows.IsMark(s)) return 0;
         if (c is >= '\uFE70' and <= '\uFEFC' || c is >= '\u0621' and <= '\u06D3')
         {
             char b = SpoolRows.Fold(s) is { Length: > 0 } f ? f[f.Length - 1] : c;
@@ -120,31 +140,33 @@ internal static class SpoolRows
     public static List<TextRun> Runs(List<Letter> letters)
     {
         var spaces = Spaces(letters);
-        // Two rules draw no letter but touch some: the marks above and below Arabic letters, and the underline character.
         var seen = letters.Where(l => l.Text.Trim().Length > 0 && !IsMark(l.Text)).OrderBy(l => l.Middle).ThenBy(l => l.X).ToList();
         var rows = new List<List<Letter>>();
-        double sum = 0, tall = 0;
+        double sum = 0, foot = 0, tall = 0;
         foreach (var l in seen)
         {
             var row = rows.Count > 0 ? rows[rows.Count - 1] : null;
-            // The rule ReceiptPage groups by, so both see the same rows.
-            if (row != null && Math.Abs(l.Middle - sum / row.Count) <= 0.5 * Math.Min(l.Height, tall)) { row.Add(l); sum += l.Middle; tall = Math.Max(tall, l.Height); }
-            else { rows.Add(new List<Letter> { l }); sum = l.Middle; tall = l.Height; }
+            // The rule ReceiptPage groups by, so both see the same rows; and letters of any size on one foot line.
+            double least = Math.Min(l.Height, tall);
+            if (row != null && (Math.Abs(l.Middle - sum / row.Count) <= 0.5 * least || Math.Abs(l.Foot - foot / row.Count) <= 0.1 * least)) { row.Add(l); sum += l.Middle; foot += l.Foot; tall = Math.Max(tall, l.Height); }
+            else { rows.Add(new List<Letter> { l }); sum = l.Middle; foot = l.Foot; tall = l.Height; }
         }
         var runs = new List<TextRun>();
         foreach (var row in rows) Row(row, spaces, runs);
         return runs;
     }
 
-    // The width of a space per font: the space's own, else the point's or the comma's, which are as wide in nearly every font.
+    // The width of a space per font: the one width of a fixed font, else the space's own, else the point's or the comma's, which are
+    // as wide in nearly every font.
     static Dictionary<(string, double), double> Spaces(List<Letter> letters)
     {
         var d = new Dictionary<(string, double), double>();
-        foreach (var g in letters.Where(l => !l.Guess && l.Text is " " or "\u00A0" or "." or "," or ":").GroupBy(Key))
+        foreach (var g in letters.GroupBy(Key))
         {
-            var space = g.Where(l => l.Text is " " or "\u00A0").Select(l => l.Width).ToList();
-            double w = (space.Count > 0 ? space : g.Select(l => l.Width).ToList()).Min();
-            d[g.Key] = Math.Min(0.62 * g.Key.Item2, Math.Max(0.2 * g.Key.Item2, w));
+            double em = g.Key.Item2, w = LetterWidths.Even(g.GroupBy(l => l.Text).Select(t => new KeyValuePair<string, double>(t.Key, t.Min(l => l.Width))));
+            if (w == 0) w = g.Where(l => l.Text is " " or "\u00A0").Select(l => l.Width).DefaultIfEmpty(0).Min();
+            if (w == 0) w = g.Where(l => l.Text is "." or "," or ":").Select(l => l.Width).DefaultIfEmpty(0).Min();
+            if (w > 0) d[g.Key] = Math.Min(0.75 * em, Math.Max(0.2 * em, w));
         }
         return d;
     }
@@ -167,7 +189,8 @@ internal static class SpoolRows
                 var (a, b) = (row[i - 1], row[i]);
                 double gap = b.X - Right(row, i), sa = SpaceOf(a), sb = SpaceOf(b);
                 word = gap > (a.Guess || b.Guess ? 0.7 : 0.5) * Math.Min(sa, sb);
-                end = gap > 1.6 * Math.Max(sa, sb);
+                // Two spaces are 2; GDI+ sets parts of one string up to 1.6 apart.
+                end = gap > 1.75 * Math.Max(sa, sb);
             }
             if (i > 0 && end)
             {
@@ -213,7 +236,7 @@ internal static class SpoolRows
     static bool IsLine(Letter l) => l.Text is "_" or "-" or "\u2013" or "\u2014" or "\u00AF" or "=";
 
     /// <summary>What takes no place of its own and says nothing here: Arabic vowel marks, direction marks, zero-width characters.</summary>
-    static bool IsMark(string s)
+    public static bool IsMark(string s)
     {
         foreach (char c in s)
             if (!(c is >= '\u064B' and <= '\u065F' or '\u0670' or >= '\uFE70' and <= '\uFE7F' or >= '\u0591' and <= '\u05BD' or >= '\u200B' and <= '\u200D' or '\u2060' or '\uFEFF' or '\u00AD' or '\u0640'
@@ -223,11 +246,11 @@ internal static class SpoolRows
 
     public static bool IsRtl(char c) => c is >= '\u0590' and <= '\u08FF' or >= '\uFB1D' and <= '\uFDFF' or >= '\uFE70' and <= '\uFEFE' && !char.IsDigit(c) && char.IsLetter(c);
 
-    /// <summary>Presentation forms and full-width forms to plain letters; everything else as it is.</summary>
+    /// <summary>Presentation forms and full-width forms to plain letters, without their Arabic vowel marks; everything else as it is.</summary>
     public static string Fold(string s)
     {
         bool plain = true;
-        foreach (char c in s) if (c is >= '\uFB00' and <= '\uFDFF' or >= '\uFE70' and <= '\uFEFC' or >= '\uFF00' and <= '\uFFEF') plain = false;
+        foreach (char c in s) if (c is >= '\uFB00' and <= '\uFDFF' or >= '\uFE70' and <= '\uFEFC' or >= '\uFF00' and <= '\uFFEF' || s.Length > 1 && IsMark(c.ToString())) plain = false;
         if (plain) return s;
         var sb = new StringBuilder();
         foreach (char c in s.Normalize(NormalizationForm.FormKC))

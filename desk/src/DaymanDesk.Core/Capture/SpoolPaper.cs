@@ -21,11 +21,16 @@ internal sealed class Letter
 
     /// <summary>What it reads (a ligature: two characters, in reading order); Hole when the font does not say.</summary>
     public string Text = "";
-    /// <summary>The known end of the foot line: the left one, or the right one when AtRight. The left one after Settle().</summary>
+    /// <summary>The left end of the letter on the line it stands on.</summary>
     public double X, Foot;
-    public bool AtRight;
     /// <summary>NaN when the job does not say it, until Settle().</summary>
     public double Width = double.NaN;
+    /// <summary>
+    /// The job gave the place of the string only, not of its letters: until Settle(), X is that place, the same for the whole run,
+    /// and Hold says which part of the string stands on it: 0 its left end, 1 its right end, 2 its middle.
+    /// </summary>
+    public bool Loose;
+    public int Hold;
     /// <summary>The width is learned or guessed, not the job's.</summary>
     public bool Guess;
     public double Em;
@@ -174,38 +179,39 @@ internal sealed class SpoolPaper
     void Visible()
     {
         // The last solid area over a point says what the eye sees there: later than the letter, it hides it; earlier, it is its background.
-        const int bands = 512;
-        double top = double.MaxValue, bottom = double.MinValue;
-        void Span(double y) { top = Math.Min(top, y); bottom = Math.Max(bottom, y); }
-        foreach (var l in Letters) Span(l.Middle);
-        foreach (var s in _shapes) { var b = Bounds(s.Contours); Span((b.T + b.B) / 2); }
-        if (top > bottom) return;
-        double step = Math.Max((bottom - top) / bands, 1e-3);
-        var band = new List<Fill>?[bands + 1];
-        int At(double y) => (int)Math.Min(bands, Math.Max(0, (y - top) / step));
+        const int cells = 256;
+        var all = Letters.Aggregate(Box.None, (b, l) => b.Or(new Box(l.X, l.Middle, l.X, l.Middle)));
+        foreach (var s in _shapes) all = all.Or(Bounds(s.Contours));
+        if (all.L > all.R) return;
+        double stepX = Math.Max((all.R - all.L) / cells, 1e-3), stepY = Math.Max((all.B - all.T) / cells, 1e-3);
+        int Cell(double v, double from, double step) => (int)Math.Min(cells, Math.Max(0, (v - from) / step));
+        var small = new List<Fill>?[(cells + 1) * (cells + 1)];
+        var big = new List<Fill>();
         foreach (var f in _fills)
         {
-            if (f.Box.B < top || f.Box.T > bottom) continue;
-            for (int i = At(f.Box.T), to = At(f.Box.B); i <= to; i++) (band[i] ??= new()).Add(f);
+            int l = Cell(f.Box.L, all.L, stepX), r = Cell(f.Box.R, all.L, stepX), t = Cell(f.Box.T, all.T, stepY), b = Cell(f.Box.B, all.T, stepY);
+            if ((r - l + 1) * (b - t + 1) > 400) { big.Add(f); continue; }
+            for (int y = t; y <= b; y++) for (int x = l; x <= r; x++) (small[y * (cells + 1) + x] ??= new()).Add(f);
         }
         long work = 0;
-        bool Seen(double x, double y, double small, uint color, int order)
+        bool Seen(double x, double y, double tall, uint color, int order, bool shape)
         {
             uint back = 0xFFFFFF;
-            var fills = band[At(y)];
-            for (int i = (fills?.Count ?? 0) - 1; i >= 0; i--)
+            var here = small[Cell(y, all.T, stepY) * (cells + 1) + Cell(x, all.L, stepX)];
+            for (int i = (here?.Count ?? 0) - 1, k = big.Count - 1; i >= 0 || k >= 0;)
             {
-                if (++work > 60_000_000) throw new SpoolReader.BadJobException("too many shapes for a receipt");
-                var f = fills![i];
+                if (++work > 100_000_000) throw new SpoolReader.BadJobException("too many shapes for a receipt");
+                var f = k < 0 || i >= 0 && here![i].Order > big[k].Order ? here![i--] : big[k--];
                 if (f.Order == order || !f.Box.Has(x, y)) continue;
-                if (f.Order > order) { if (f.Known) return false; continue; }
-                if (!f.Known) { if (Math.Min(f.Box.R - f.Box.L, f.Box.B - f.Box.T) < small) continue; return true; }
+                if (f.Order > order) { if (f.Known && !(shape && f.Color == color)) return false; continue; } // ink over a drawn shape of the same ink only joins it
+                if (!f.Known) { if (Math.Min(f.Box.R - f.Box.L, f.Box.B - f.Box.T) < tall) continue; return true; }
+                if (shape && f.Color == color && f.Box.B - f.Box.T <= 3 * tall) continue;
                 back = f.Color;
                 break;
             }
             return Math.Abs(Light(color) - Light(back)) >= 40;
         }
-        Hidden += Letters.RemoveAll(l => !Seen(l.X + l.Width / 2, l.Middle, l.Height, l.Color, l.Order));
+        Hidden += Letters.RemoveAll(l => !Seen(l.X + l.Width / 2, l.Middle, l.Height, l.Color, l.Order, false));
         // Text off the paper, unless the size of the paper is plainly not the one it was drawn for.
         if (Width > 0 && Height > 0)
         {
@@ -217,7 +223,7 @@ internal sealed class SpoolPaper
         {
             var b = Bounds(s.Contours);
             // The area over the middle of a letter with a hole («0») is its own bounding box: only solid rectangles hide an outline.
-            if (Seen((b.L + b.R) / 2, (b.T + b.B) / 2, b.B - b.T, s.Color, s.Order) && !(b.Area > 0.25 * Width * Height && Width > 0))
+            if (Seen((b.L + b.R) / 2, (b.T + b.B) / 2, b.B - b.T, s.Color, s.Order, true) && !(b.Area > 0.25 * Width * Height && Width > 0))
                 Outlines.Add(new GlyphOutline(s.Contours, s.EvenOdd));
         }
     }
@@ -299,8 +305,10 @@ internal sealed class SpoolPaper
             if (n == 0 || holes * 3 > n) return false;
             // The band a line of text takes, against the pictures (a code is not text) and the letter-sized outlines.
             double text = Letters.Sum(l => l.Width * l.Height * 1.8), picture = 0;
+            int looked = 0;
             foreach (var p in _pictures)
-                if (!Codes.Any(c => c.X < p.R && p.L < c.X + c.Width && c.Y < p.B && p.T < c.Y + c.Height))
+                // Not a code, nor a faint picture behind the text.
+                if (!(n >= 60 && p.Area > text && looked++ < 50 && Letters.Count(l => p.Has(l.X + l.Width / 2, l.Middle)) * 2 > n) && !Codes.Any(c => c.X < p.R && p.L < c.X + c.Width && c.Y < p.B && p.T < c.Y + c.Height))
                     picture += (Width > 0 && Height > 0 ? p.And(new Box(0, 0, Width, Height)) : p).Area;
             double tall = 3 * Letters.Max(l => l.Height);
             int outlines = Outlines.Count(o => o.Height <= tall && o.Width <= 2 * tall && o.Contours.Sum(c => c.Count) > 5);
