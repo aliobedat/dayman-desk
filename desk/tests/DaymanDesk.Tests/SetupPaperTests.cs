@@ -176,7 +176,15 @@ public static class SetupPaperTests
         string[] Two(int no, string deposit, string price) => new[] { "محل خياطة النور", $"سند {no}", "عربون", deposit, "تفصيل ثوب", price, "شكرا لكم" };
         var first = await rig.Paper(Two(4471, "5.000", "35.000"));
         Assert.Equal(null, rig.Agent.TeachPaper(first, 1, 3));
+        // The reader itself now doubts such a paper, so one that is sure and wrong is put in its place.
+        var real = rig.Agent.ReadPage;
+        rig.Agent.ReadPage = (page, memory, now) =>
+        {
+            var r = real(page, memory, now);
+            return new ReadResult { Kind = PaperKind.Sale, Total = 7m, TotalCertain = true, TotalRow = 3, InvoiceNo = r.InvoiceNo, InvoiceCertain = true, InvoiceRow = 1 };
+        };
         var wrong = await rig.Paper(Two(4472, "7.000", "20.000"));
+        rig.Agent.ReadPage = real;
         Assert.True(wrong.QrPrinted && wrong.Total == 7m, $"the deposit taken for the total: {wrong.Total} {wrong.Status}");
 
         Assert.Equal(null, rig.Agent.TeachPaper(wrong, 1, 5));
