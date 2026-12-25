@@ -100,7 +100,7 @@ public static class SpoolReader
             if (job == null || job.Length == 0) return Bad("empty");
             if (StartsWith(job, 0x50, 0x4B, 0x03, 0x04)) return Finish("xps", XpsReader.Pages(job, glyphs), Array.Empty<byte[]>());
             if (EmfPage.IsEmf(job, 0)) return Emf(new List<(int, int)> { (0, job.Length) }, job, new Dictionary<string, TrueTypeFont>(), glyphs);
-            if (job.Length >= 16 && U32(job, 0) == 0x00010000 && U32(job, 4) is >= 16 and < 0x10000) return Spool(job, glyphs);
+            if (StartsWith(job, 0, 0, 1, 0)) return job.Length >= 16 && U32(job, 4) is >= 16 and < 0x10000 ? Spool(job, glyphs) : Bad("emf: a broken header");
             if (Array.TrueForAll(job, b => b == 0)) return Bad("only zeros");
             return new SpoolContent { Kind = SpoolKind.Raw, Raw = job, Why = $"raw {job.Length} bytes" };
         }

@@ -59,18 +59,17 @@ internal static class LetterWidths
                 bool alone = one == a ? i < 2 || all[i - 2].Run != a.Run : i + 1 == all.Count || all[i + 1].Run != b.Run;
                 if (alone && double.IsNaN(one.Width)) Least(near, one, step);
             }
-            // In a fixed font every letter is as wide as a digit.
-            double dot = said.Where(k => k.Key is "." or "," or ":").Select(k => k.Value).DefaultIfEmpty(0).Min(), digit = said.TryGetValue("0", out var d0) ? d0 : 0;
-            bool even = digit > 0 && dot > 0.9 * digit || dot == 0 && (font.Key.Font.IndexOf("courier", StringComparison.OrdinalIgnoreCase) >= 0
-                || font.Key.Font.IndexOf("mono", StringComparison.OrdinalIgnoreCase) >= 0 || font.Key.Font.IndexOf("consol", StringComparison.OrdinalIgnoreCase) >= 0);
+            double digit = said.TryGetValue("0", out var d0) ? d0 : 0, even = Even(said.Concat(near.Where(k => !said.ContainsKey(k.Key))));
+            if (even == 0 && Fixed.Any(f => font.Key.Font.IndexOf(f, StringComparison.OrdinalIgnoreCase) >= 0)) even = digit > 0 ? digit : 0.6 * font.Key.Item2;
             foreach (var l in all)
             {
-                double typical = (even && l.Text[0] < 0x600 ? Math.Max(Typical(l.Text), 0.6) : Typical(l.Text)) * l.Em;
+                double typical = even > 0 && !SpoolRows.IsMark(l.Text) ? even : Typical(l.Text) * l.Em;
                 string key = l.Digit ? "0" : l.Text;
                 if (double.IsNaN(l.Width))
                 {
                     l.Guess = !said.TryGetValue(key, out var w);
-                    if (l.Guess) w = near.TryGetValue(key, out var s) ? Math.Min(s, 1.35 * typical) : typical;
+                    // A step much wider than the letter holds a gap too.
+                    if (l.Guess) w = near.TryGetValue(key, out var s) && s <= (l.Digit || even > 0 ? 1.2 : 1.35) * typical ? s : typical;
                     l.Width = w;
                 }
                 else if (l.Digit && digits >= 3 ? l.Width > 1.25 * digit : l.Width > Math.Max(1.35 * typical, 0.68 * l.Em) && (l.Text[0] < 0x590 || l.Width > 1.7 * l.Em))
@@ -83,6 +82,17 @@ internal static class LetterWidths
             double x = run.First().X - (run.First().Hold is 0 ? 0 : run.Sum(l => l.Width) / run.First().Hold);
             foreach (var l in run) { l.X = x; x += l.Width; l.Loose = false; }
         }
+    }
+
+    static readonly string[] Fixed = { "courier", "consol", "mono" };
+
+    /// <summary>The one width of the letters of a fixed font, or 0: five different ones or more, nearly all the same.</summary>
+    public static double Even(IEnumerable<KeyValuePair<string, double>> widths)
+    {
+        var w = widths.Where(k => k.Value > 0 && !SpoolRows.IsMark(k.Key)).Select(k => k.Value).OrderBy(v => v).ToList();
+        if (w.Count < 5) return 0;
+        double mid = w[w.Count / 2];
+        return w.Count(v => Math.Abs(v - mid) <= 0.03 * mid) >= 0.7 * w.Count ? mid : 0;
     }
 
     /// <summary>A usual width in em, for the few letters whose job and font say nothing.</summary>
@@ -129,28 +139,31 @@ internal static class SpoolRows
         // Two rules draw no letter but touch some: the marks above and below Arabic letters, and the underline character.
         var seen = letters.Where(l => l.Text.Trim().Length > 0 && !IsMark(l.Text)).OrderBy(l => l.Middle).ThenBy(l => l.X).ToList();
         var rows = new List<List<Letter>>();
-        double sum = 0, tall = 0;
+        double sum = 0, foot = 0, tall = 0;
         foreach (var l in seen)
         {
             var row = rows.Count > 0 ? rows[rows.Count - 1] : null;
-            // The rule ReceiptPage groups by, so both see the same rows.
-            if (row != null && Math.Abs(l.Middle - sum / row.Count) <= 0.5 * Math.Min(l.Height, tall)) { row.Add(l); sum += l.Middle; tall = Math.Max(tall, l.Height); }
-            else { rows.Add(new List<Letter> { l }); sum = l.Middle; tall = l.Height; }
+            // The rule ReceiptPage groups by, so both see the same rows; and letters of any size on one foot line.
+            double least = Math.Min(l.Height, tall);
+            if (row != null && (Math.Abs(l.Middle - sum / row.Count) <= 0.5 * least || Math.Abs(l.Foot - foot / row.Count) <= 0.1 * least)) { row.Add(l); sum += l.Middle; foot += l.Foot; tall = Math.Max(tall, l.Height); }
+            else { rows.Add(new List<Letter> { l }); sum = l.Middle; foot = l.Foot; tall = l.Height; }
         }
         var runs = new List<TextRun>();
         foreach (var row in rows) Row(row, spaces, runs);
         return runs;
     }
 
-    // The width of a space per font: the space's own, else the point's or the comma's, which are as wide in nearly every font.
+    // The width of a space per font: the one width of a fixed font, else the space's own, else the point's or the comma's, which are
+    // as wide in nearly every font.
     static Dictionary<(string, double), double> Spaces(List<Letter> letters)
     {
         var d = new Dictionary<(string, double), double>();
-        foreach (var g in letters.Where(l => !l.Guess && l.Text is " " or "\u00A0" or "." or "," or ":").GroupBy(Key))
+        foreach (var g in letters.GroupBy(Key))
         {
-            var space = g.Where(l => l.Text is " " or "\u00A0").Select(l => l.Width).ToList();
-            double w = (space.Count > 0 ? space : g.Select(l => l.Width).ToList()).Min();
-            d[g.Key] = Math.Min(0.62 * g.Key.Item2, Math.Max(0.2 * g.Key.Item2, w));
+            double em = g.Key.Item2, w = LetterWidths.Even(g.GroupBy(l => l.Text).Select(t => new KeyValuePair<string, double>(t.Key, t.Min(l => l.Width))));
+            if (w == 0) w = g.Where(l => l.Text is " " or "\u00A0").Select(l => l.Width).DefaultIfEmpty(0).Min();
+            if (w == 0) w = g.Where(l => l.Text is "." or "," or ":").Select(l => l.Width).DefaultIfEmpty(0).Min();
+            if (w > 0) d[g.Key] = Math.Min(0.75 * em, Math.Max(0.2 * em, w));
         }
         return d;
     }

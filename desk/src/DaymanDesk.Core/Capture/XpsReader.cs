@@ -340,6 +340,7 @@ internal sealed class XpsReader
         foreach (var g in Parse(Get(e, "Indices") ?? "", text, font))
         {
             double own = (g.Number is { } n ? font?.Width(n) : null) ?? double.NaN;
+            if (own == 0 && g.Text.Length > 0 && char.IsLetterOrDigit(g.Text[0])) own = double.NaN; // a glyph left out of the font's subset
             double step = double.IsNaN(g.Step) ? double.IsNaN(own) ? LetterWidths.Typical(g.Text.Length > 0 ? g.Text : "0") : own : g.Step;
             // How wide the letter itself is, whatever the step to the next: a wide step is a gap the eye sees.
             double wide = (double.IsNaN(own) ? step : own) * em, left = rtl ? x - g.Right * em - wide : x + g.Right * em, foot = y - g.Up * em;
