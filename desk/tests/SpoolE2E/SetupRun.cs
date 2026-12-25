@@ -34,8 +34,9 @@ static partial class Program
         Process.Start(new ProcessStartInfo(setup) { UseShellExecute = false });
         Check("the code in the file's name paired the till", Until(120, () => _server.Of("/pair").Count > 0)
             && _server.Of("/pair")[0].GetProperty("code").GetString() == code && _server.Of("/pair")[0].GetProperty("deviceName").GetString() == Environment.MachineName);
+        Say($"   from opening the file to paired: {clock.Elapsed.TotalSeconds:0.0} s");
         Check("it listens and says so", Until(60, () => Stages().Contains("listening")), string.Join(" ", Stages()));
-        Say($"   from opening the file to listening: {clock.Elapsed.TotalSeconds:0} s");
+        Say($"   from opening the file to listening: {clock.Elapsed.TotalSeconds:0.0} s");
         Check("the printer is read", Until(20, () => (Attributes()[Till] & 0x102) == 0x100), Show(Attributes()));
         Shot("e2e-waiting");
 
@@ -48,6 +49,7 @@ static partial class Program
         Thread.Sleep(3000);
         int two = Print(Till);
         Check("two receipts were read", Until(40, () => _server.Of("/receipt").Count >= 2 && Stages().Contains("first_sale")), string.Join(" ", Stages()));
+        Say($"   from opening the file to two receipts read (3 s between them): {clock.Elapsed.TotalSeconds:0.0} s");
         Check("no paper yet", paper.Bytes.Length == 0);
         Check("it asks about the slip", Until(20, () => Button("لا، لم تخرج") != IntPtr.Zero));
         Shot("e2e-ask");
@@ -140,7 +142,9 @@ static partial class Program
         Expect("no slip on a guess, and the newest receipt's slip once he has shown it", Till, paper, "R5001 R5002 Q5002");
         Check("then it asks about the slip", Until(20, () => Button("نعم، خرجت") != IntPtr.Zero));
         Press("نعم، خرجت");
+        var slip = Stopwatch.StartNew();
         Raw(Till, "POS", Lines(Odd(5003, "15.500")));
+        if (_paper && Until(20, () => paper.Order().Contains("Q5003"))) Say($"   from sending a receipt to its slip on paper: {slip.Elapsed.TotalSeconds:0.0} s");
         Settle(paper);
         Expect("the next receipt by itself", Till, paper, "R5003 Q5003");
         Check("with its own numbers", _server.Of("/receipt").Any(r => r.GetProperty("invoiceNo").GetString() == "5003" && r.GetProperty("amount").GetString() == "15.500"));
