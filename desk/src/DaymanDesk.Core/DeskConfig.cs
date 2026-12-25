@@ -60,6 +60,14 @@ public sealed class ListenedPrinter
     public bool KeptJobs { get; set; }
     /// <summary>«Print directly to the printer» was on.</summary>
     public bool Direct { get; set; }
+    /// <summary>
+    /// «Enable advanced printing features» was off, so the driver made the printer's bytes before the queue and the text was
+    /// lost; the program switched it on. LeaveRaw: tried and put back, or not wanted (the POS sends text itself): never again.
+    /// </summary>
+    public bool RawOnly { get; set; }
+    public bool LeaveRaw { get; set; }
+    /// <summary>A job drawn after the switch was read and printed: it stays on.</summary>
+    public bool TextProven { get; set; }
 }
 
 public sealed class DeskConfig

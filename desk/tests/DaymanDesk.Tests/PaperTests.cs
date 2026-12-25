@@ -61,8 +61,8 @@ public static class PaperTests
         }
 
         public Task<ReceiptRecord> Paper(params string[] lines) => Job(lines[0], Page(lines));
-        public Task<ReceiptRecord> Job(string name, SpoolContent content, string printer = "XP-80", Action? nothing = null) =>
-            Agent.ProcessPaperAsync(printer, () => content, s => { if (TooLate) return false; lock (Slips) Slips.Add((s.Url, s.InvoiceNo, name)); return true; }, nothing);
+        public Task<ReceiptRecord> Job(string name, SpoolContent content, string printer = "XP-80", Action<PaperForm>? form = null) =>
+            Agent.ProcessPaperAsync(printer, () => content, s => { if (TooLate) return false; lock (Slips) Slips.Add((s.Url, s.InvoiceNo, name)); return true; }, form);
 
         public List<JsonElement> Bodies(string path)
         {
@@ -133,9 +133,9 @@ public static class PaperTests
     public static async Task TestDrawerKickPrintsNothing()
     {
         var rig = new Rig();
-        bool nothing = false;
-        var rec = await rig.Job("kick", Raw(new byte[] { 0x1B, 0x40, 0x1B, 0x70, 0, 25, 250, 0x1B, 0x40, 0x1B, 0x70, 1, 25, 250, 0x1B, 0x40, 0x0A, 0x0A }), nothing: () => nothing = true);
-        Assert.True(nothing && rec.NonReceipt, rec.Status);
+        PaperForm? form = null;
+        var rec = await rig.Job("kick", Raw(new byte[] { 0x1B, 0x40, 0x1B, 0x70, 0, 25, 250, 0x1B, 0x40, 0x1B, 0x70, 1, 25, 250, 0x1B, 0x40, 0x0A, 0x0A }), form: f => form = f);
+        Assert.True(form == PaperForm.Nothing && rec.NonReceipt, rec.Status);
     }
 
     public static async Task TestTwoJobsReadAsOneReceipt()
@@ -259,16 +259,23 @@ public static class PaperTests
         Assert.Equal(1, rig.Cfg.Current.ShadowSame, "a new day starts from zero");
     }
 
+    /// <summary>The first bytes real drivers send (lab, 25 Dec 2026), and the languages a slip must be drawn for.</summary>
     public static void TestPrinterLanguage()
     {
         static byte[] A(string s) => Encoding.ASCII.GetBytes(s);
+        static byte[] H(string hex, int more = 3000) => Convert.FromHexString(hex.Replace(" ", "")).Concat(Receipts.Garbage(5, more)).ToArray();
         Assert.True(PrinterLanguage.IsEscPos(Receipts.Raster()), "GS v 0");
-        Assert.True(PrinterLanguage.IsEscPos(A("  x\r\n\f")), "text only driver");
-        Assert.True(!PrinterLanguage.IsEscPos(A("\u001b%-12345X@PJL")), "PCL");
-        Assert.True(!PrinterLanguage.IsEscPos(A("%!PS-Adobe-3.0")), "PostScript");
-        Assert.True(!PrinterLanguage.IsEscPos(A("PK\u0003\u0004")), "XPS");
-        Assert.True(!PrinterLanguage.IsEscPos(A("\u001b@\u001b*rA\u001b*rB")), "Star");
-        Assert.True(!PrinterLanguage.IsEscPos(Array.Empty<byte>()), "nothing");
+        Assert.True(PrinterLanguage.IsEscPos(A("  Dayman 123\r\n\f")), "text only driver");
+        foreach (var (name, page) in new[]
+        {
+            ("PCL", A("\u001b%-12345X@PJL")), ("PostScript", A("%!PS-Adobe-3.0")), ("XPS", A("PK\u0003\u0004")), ("nothing", Array.Empty<byte>()),
+            ("Star raster", A("\u001b@\u001b*rA\u001b*rB")),
+            ("Star POP10", H("1B 40 1B 1E 41 01 1B 1D 03 03 00 00 1B 1D 74 20 1B 30 1B 1E 43 30")),
+            ("Xprinter XP-B1", H("53 45 54 20 52 45 53 50 4F 4E 53 45 20 22 31 30 22 2C 4F 4E 0D 0A 43 4E 5F 53 45 4E 44 49 44 20 31 30 2C 62 69 74 6D 61 70 0D 0A 00")),
+            ("RP-800", H("1F 9A 40 53 74 61 72 74 20 51 44 43 4D 44 0A 1C 74 1F 9C 40 53 74 61 72 74 20 46 54 43 4D 44 0A 1A 01 07 00 00 06 05")),
+            ("Fujitsu FP-1000", H("1D 65 75 45 00 1D 65 75 43 01 1B 3D 01 1D 50 CB CB 1B 52 00 1B 74 00 1D 65 79 1D 65 78 00 1B 4A 1F 1D 65 76 04 20 2C")),
+            ("label printer", A("SIZE 102 mm,152 mm\r\nREFERENCE 0,0\r\nTEXT 1,1,\"Dayman 123\"\r\n")), ("ZPL", A("^XA\r\n~SD15\r\n^FO0,0^GFB,126672")),
+        }) Assert.True(!PrinterLanguage.IsEscPos(page), name);
     }
 
     /// <summary>The size of each version, and the known penalty-free parts; the whole code is read back by a camera library in the lab.</summary>

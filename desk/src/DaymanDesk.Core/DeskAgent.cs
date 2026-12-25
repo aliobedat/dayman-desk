@@ -239,6 +239,9 @@ public sealed partial class DeskAgent
     /// <summary>WO-91: a drawer kick, an init or a status query sent as a print job: a few control bytes, no picture.</summary>
     static bool IsPrinterCommand(AnalysisResult a) => a.Kind == ReceiptKind.Unknown && a.Format is "escpos-other" or "empty" && a.TextChars < 20;
 
+    /// <summary>Desk 3: a short job that is only a printer command (drawer kick, status query): nothing came out on paper.</summary>
+    public static bool PrintsNothing(byte[] job) => job.Length < 512 && IsPrinterCommand(ReceiptAnalyzer.Analyze(job));
+
     /// <summary>
     /// WO-127: the next part of the held (uncut) receipt: same kind, under 8 MB together, same picture width (an image
     /// part may start with ESC @: Windows drivers start every job with it) or same code page and no ESC @ (text).

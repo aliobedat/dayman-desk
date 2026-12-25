@@ -42,7 +42,7 @@ public sealed partial class DeskAgent
     {
         public Func<SpoolContent> Content = null!;
         public Func<Slip, bool> Place = null!;
-        public Action? PrintedNothing;
+        public Action<PaperForm>? Form;
         public DateTimeOffset At;
         public readonly Stopwatch Since = Stopwatch.StartNew();
         public PaperRead? Read;
@@ -65,10 +65,10 @@ public sealed partial class DeskAgent
     /// <summary>A paper taken from the Windows queue of <paramref name="printer"/>. Call in print order; returns at once.</summary>
     /// <param name="content">What the job holds (read here, in turn, never on the caller's thread).</param>
     /// <param name="place">Prints a slip right behind this paper; false when it is too late.</param>
-    /// <param name="printedNothing">Called when the job is a printer command: it does not count as a newer paper.</param>
-    public Task<ReceiptRecord> ProcessPaperAsync(string printer, Func<SpoolContent> content, Func<Slip, bool> place, Action? printedNothing = null)
+    /// <param name="form">Told once what the job turned out to be, before any slip.</param>
+    public Task<ReceiptRecord> ProcessPaperAsync(string printer, Func<SpoolContent> content, Func<Slip, bool> place, Action<PaperForm>? form = null)
     {
-        var p = new Paper { Content = content, Place = place, PrintedNothing = printedNothing, At = _now() };
+        var p = new Paper { Content = content, Place = place, Form = form, At = _now() };
         PaperLane? lane;
         bool start;
         lock (_lock)
@@ -159,6 +159,7 @@ public sealed partial class DeskAgent
     {
         var c = p.Content();
         var r = new PaperRead { Why = $"{c.Kind} {c.Why}".Trim() };
+        bool drawn = false;
         switch (c.Kind)
         {
             case SpoolKind.Page:
@@ -175,15 +176,24 @@ public sealed partial class DeskAgent
                     (r.CodePage, r.CodeTable) = (a.CodePage, a.CodeTable);
                     r.Page = ReceiptPage.FromLines(a.Lines, "escpos");
                 }
-                else if (a.Kind == ReceiptKind.Image) await ReadPictureAsync(r, _ocr == null ? null : RasterDecoder.Decode(job)).ConfigureAwait(false);
+                else if (a.Kind == ReceiptKind.Image)
+                {
+                    drawn = true;
+                    p.Form?.Invoke(PaperForm.RawDrawn);
+                    await ReadPictureAsync(r, _ocr == null ? null : RasterDecoder.Decode(job)).ConfigureAwait(false);
+                }
                 else if (IsPrinterCommand(a)) r.Nothing = true;
                 else r.UnknownFormat = a.Format;
                 break;
             case SpoolKind.Picture:
                 r.Kind = ReceiptKind.Image;
+                p.Form?.Invoke(PaperForm.Drawing); // before the OCR, which takes seconds
                 await ReadPictureAsync(r, _ocr == null ? null : RenderAll(c.Metafiles)).ConfigureAwait(false);
                 break;
         }
+        if (c.Kind != SpoolKind.Picture && !drawn)
+            p.Form?.Invoke(r.Nothing ? PaperForm.Nothing : c.Kind == SpoolKind.Unreadable ? PaperForm.Unreadable : c.Kind == SpoolKind.Page ? PaperForm.Drawing
+                : r.Kind == ReceiptKind.Text ? PaperForm.RawText : PaperForm.RawDrawn);
         return r;
     }
 
@@ -350,7 +360,7 @@ public sealed partial class DeskAgent
 
     async Task JudgePaperAsync(Paper p, PaperRead read, ReadResult r, string printer, PaperLane lane, ReceiptRecord rec, TaskCompletionSource<bool> placed)
     {
-        if (read.Nothing) { p.PrintedNothing?.Invoke(); rec.Status = StatusCommand; return; }
+        if (read.Nothing) { rec.Status = StatusCommand; return; }
         var cfg = _cfg.Current;
         if (cfg.LastPrintKind != read.Wire && read.Page != null && SaleLike(r)) _cfg.Update(c => c.LastPrintKind = read.Wire);
         if (!r.Certain) placed.TrySetResult(true); // nothing will print: the next paper goes on
