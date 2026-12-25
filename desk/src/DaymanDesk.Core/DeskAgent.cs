@@ -22,6 +22,11 @@ public sealed class ReceiptRecord
     public string? Printer { get; init; }
     /// <summary>Desk 3: a sale whose total or number the reader is not sure of (no QR).</summary>
     public bool Unsure { get; set; }
+    /// <summary>Desk 3: the paper's text with places and what the reader said of it, while this record lives (never stored).</summary>
+    public ReceiptPage? Page { get; init; }
+    public ReadResult? Result { get; init; }
+    /// <summary>What DeskAgent needs to read the paper again or to print its slip later.</summary>
+    internal object? Kept { get; init; }
     public string KindLabel => NonReceipt ? "ليست فاتورة" : Kind switch { ReceiptKind.Text => "نص", ReceiptKind.Image => "صورة", _ => "غير معروف" };
 }
 

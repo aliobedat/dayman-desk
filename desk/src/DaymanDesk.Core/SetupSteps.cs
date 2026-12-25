@@ -1,14 +1,17 @@
 namespace DaymanDesk.Core;
 
 /// <summary>
-/// Desk 3: the three lines of the setup window without the window: what each paper means, when to ask about the QR slip,
-/// and how far the shop is (SetupStage, what the server shows the owner and us).
+/// Desk 3: the three lines of the setup window without the window: what each paper means, when to ask whether the numbers are
+/// right and whether the QR slip came out, and how far the shop is (SetupStage, what the server shows the owner and us).
+/// It keeps the last papers with their pages, in memory only.
 /// </summary>
 public sealed class SetupSteps
 {
     public const string Paired = "paired", Listening = "listening", FirstPaper = "first_paper", FirstSale = "first_sale", QrPrinted = "qr_printed";
     static readonly string[] Order = { Paired, Listening, FirstPaper, FirstSale, QrPrinted };
     public const int SalesWanted = 2;
+    /// <summary>So many slips and no word from the owner: they come out (a window he closed answers nothing).</summary>
+    public const int Silence = 5;
 
     /// <summary>Forward only (a new pairing starts again). True when the stage changed.</summary>
     public static bool Advance(ConfigStore cfg, string stage)
@@ -21,21 +24,26 @@ public sealed class SetupSteps
     public static bool Done(DeskConfig c) => c.SetupStage == QrPrinted;
 
     readonly List<ReceiptRecord> _sales = new();
+    bool _slip, _accepted, _answered;
+    int _refused, _slips;
+
     /// <summary>The last two different sales read, oldest first.</summary>
     public IReadOnlyList<ReceiptRecord> Sales => _sales;
     public ReceiptRecord? LastPaper { get; private set; }
     /// <summary>The last paper was one of the two sales again: the owner is asked for another one.</summary>
     public bool Repeated { get; private set; }
-    /// <summary>So many slips and no word from the owner: they come out (a window he closed answers nothing).</summary>
-    public const int Silence = 5;
-    bool _slip, _answered;
-    int _refused, _slips;
+    /// <summary>A slip with numbers the owner corrected is out: he is told to throw it away.</summary>
+    public bool BadSlip { get; private set; }
 
     public bool SalesDone => _sales.Count >= SalesWanted;
+    /// <summary>The last paper has rows but no total was found on it, and nothing says that it is another document: the owner shows the rows.</summary>
+    public ReceiptRecord? Unread => LastPaper is { Page: not null, Total: not > 0, Result.Kind: PaperKind.Unknown or PaperKind.Sale or PaperKind.Other } p ? p : null;
+    /// <summary>Two sales read and the reader is not sure of them (no slip came out): the owner says whether the numbers are right.</summary>
+    public bool AskNumbers => SalesDone && !_slip && !_accepted && !_answered && _refused == 0;
+    /// <summary>The numbers are settled, but no slip could go behind a receipt yet: the next one brings it.</summary>
+    public bool OneMore => SalesDone && !_slip && _accepted && _refused == 0 && !_answered;
     /// <summary>«هل خرجت ورقة عليها كود QR؟»: a slip was sent to the printer and the owner has not said whether it came out.</summary>
     public bool AskQr => SalesDone && _slip && !_answered;
-    /// <summary>Two sales read, no slip yet: one more paper settles what is still unsure (an invoice number without a label).</summary>
-    public bool OneMore => SalesDone && !_slip && _refused == 0 && !_answered;
     public bool Finished { get; private set; }
     /// <summary>Both ways of printing the slip were refused.</summary>
     public bool SlipFailed => _refused >= 2;
@@ -49,9 +57,11 @@ public sealed class SetupSteps
         if (r.QrPrinted)
         {
             _slip = true;
+            BadSlip = false;
             if (++_slips >= Silence && _refused == 0) _answered = Finished = true;
         }
-        int same = r.InvoiceNo == null ? -1 : _sales.FindIndex(s => s.InvoiceNo == r.InvoiceNo);
+        // The same number and total: the same receipt again. The same number on another total is a number read wrong, and both are shown.
+        int same = r.InvoiceNo == null ? -1 : _sales.FindIndex(s => s.InvoiceNo == r.InvoiceNo && s.Total == r.Total);
         if (same >= 0)
         {
             Repeated = !SalesDone;
@@ -63,8 +73,37 @@ public sealed class SetupSteps
         return FirstSale;
     }
 
-    /// <summary>«الأرقام غير صحيحة» was corrected: the two papers are printed again.</summary>
-    public void Restart() { _sales.Clear(); LastPaper = null; Repeated = _slip = _answered = false; _slips = 0; }
+    /// <summary>The paper a correction starts from: the one the reader was not sure of, else the newest.</summary>
+    public ReceiptRecord? ToCorrect => Unread ?? _sales.LastOrDefault(s => s.Page != null && s.Result?.Certain == false) ?? _sales.LastOrDefault(s => s.Page != null)
+        ?? (LastPaper?.Page != null ? LastPaper : null);
+
+    /// <summary>The owner said that the numbers shown are right.</summary>
+    public void Accept() => _accepted = true;
+
+    /// <summary>
+    /// The owner showed the rows on one paper: all papers are read again with that (a paper nobody could read becomes a sale). A slip
+    /// that already came out with a corrected receipt is worth nothing, so the question about it waits for a new one.
+    /// </summary>
+    public void Corrected(ReceiptRecord paper, Func<ReceiptRecord, ReceiptRecord> readAgain)
+    {
+        _accepted = true;
+        _slip = false;
+        BadSlip |= paper.QrPrinted;
+        bool among = _sales.Contains(paper);
+        for (int i = 0; i < _sales.Count; i++) _sales[i] = readAgain(_sales[i]);
+        _sales.RemoveAll(s => s.Total is not > 0);
+        if (among) LastPaper = _sales.LastOrDefault();
+        else if (readAgain(paper) is { NonReceipt: false, Total: > 0 } now) { bool slip = _slip; Paper(now); _slip = slip; }
+    }
+
+    /// <summary>A sale got its slip after the owner settled its numbers.</summary>
+    public void Settled(ReceiptRecord was, ReceiptRecord now)
+    {
+        int i = _sales.IndexOf(was);
+        if (i >= 0) _sales[i] = now;
+        if (LastPaper == was) LastPaper = now;
+        if (now.QrPrinted) { _slip = true; _slips++; }
+    }
 
     /// <summary>The owner's answer. No: false asks the caller to try the other way of printing; the question comes back with its slip.</summary>
     public void Answer(bool came)
@@ -77,4 +116,13 @@ public sealed class SetupSteps
 
     /// <summary>The other way of printing has just printed a slip: ask again.</summary>
     public void SlipPrinted() => _slip = true;
+
+    /// <summary>A new pairing begins from nothing.</summary>
+    public void Restart()
+    {
+        _sales.Clear();
+        LastPaper = null;
+        Repeated = BadSlip = _slip = _accepted = _answered = Finished = false;
+        _slips = _refused = 0;
+    }
 }

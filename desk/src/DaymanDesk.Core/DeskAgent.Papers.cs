@@ -376,12 +376,7 @@ public sealed partial class DeskAgent
 
     async Task HandlePaperAsync(Paper p, PaperRead read, ReadResult r, string printer, PaperLane lane, TaskCompletionSource<bool> placed)
     {
-        var rec = new ReceiptRecord
-        {
-            At = p.At, Kind = read.Kind, InvoiceNo = r.InvoiceNo, Total = r.Total, Confidence = r.Certain ? 1 : r.TotalCertain || r.InvoiceCertain ? 0.5 : 0,
-            Printer = printer, OcrMs = read.OcrMs, NonReceipt = read.Nothing || (read.Page != null && !SaleLike(r)),
-        };
-        if (read.Page != null && !rec.NonReceipt) lock (_lock) _lastRead = Tuple.Create(read, r, printer);
+        var rec = RecordOf(new KeptPaper { Paper = p, Read = read, Printer = printer, Lane = lane }, r);
         try { await JudgePaperAsync(p, read, r, printer, lane, rec, placed).ConfigureAwait(false); }
         catch (Exception ex)
         {

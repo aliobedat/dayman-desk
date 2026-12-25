@@ -236,12 +236,15 @@ public static class DoctorTests
         Assert.Equal(SetupSteps.FirstSale, s.Paper(Sale("101", 5m)), "first sale");
         s.Paper(Sale("101", 5m));
         Assert.True(s.Repeated && s.Sales.Count == 1, "the same receipt again is not the second");
-        s.Paper(Sale("102", 3.5m));
-        Assert.True(s.SalesDone && s.OneMore && !s.AskQr, "read, no slip yet: one more");
+        s.Paper(Sale("101", 3.5m));
+        Assert.True(s.SalesDone && !s.Repeated, "the same number on another total is a number read wrong: both are shown");
+        Assert.True(s.AskNumbers && !s.AskQr && !s.OneMore, "read, but not sure (no slip): are the numbers right?");
+        s.Accept();
+        Assert.True(s.OneMore && !s.AskNumbers, "accepted, and still no slip: the next receipt brings it");
         s.Paper(Sale("103", 4m, qr: true));
         Assert.True(s.AskQr && s.Sales.Count == 2 && s.Sales[1].InvoiceNo == "103", "asks once the slip was sent");
         s.Answer(false);
-        Assert.True(!s.AskQr && !s.SlipFailed && !s.OneMore, "the other way is tried");
+        Assert.True(!s.AskQr && !s.SlipFailed && !s.OneMore && !s.AskNumbers, "the other way is tried");
         s.SlipPrinted();
         Assert.True(s.AskQr, "asks again");
         s.Answer(false);
