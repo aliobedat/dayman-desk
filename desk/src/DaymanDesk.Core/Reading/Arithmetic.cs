@@ -144,6 +144,7 @@ internal sealed class Arithmetic
         List<List<Amount>> rows = new(), factors = new();
         for (int r = 0; r < to; r++)
         {
+            if (_tips.Contains(r)) continue;
             var l = _s.ByRow[r].Where(a => a.Units != 0 && a.Role is not (Role.Change or Role.Points or Role.Balance or Role.Debt or Role.Tip or Role.Qty)).ToList();
             var line = l.Where(a => !a.Token.Factor).ToList();
             if (line.Count > 0) rows.Add(line); else if (l.Count > 0) { rows.Add(l); factors.Add(l); }
@@ -242,6 +243,7 @@ internal sealed class Arithmetic
         var r = new List<Amount>();
         for (int i = Math.Max(0, from); i < _s.Rows.Count && r.Count < 7; i++)
         {
+            if (_tips.Contains(i)) continue;
             var m = _s.ByRow[i].Where(a => ModRole(a.Role) && a.Units != 0).ToList();
             if (m.Count == 0) continue;
             var x = m.OrderBy(a => a.Units).First();
@@ -375,10 +377,10 @@ internal sealed class Arithmetic
     void RunningSums()
     {
         int variant = 0;
+        var sums = new HashSet<long>();
         foreach (var col in Columns(_s.Rows.Count))
         {
             variant++;
-            var sums = new HashSet<long>();
             for (int k = 1; k < col.Count; k++)
             {
                 var v = col[k];
@@ -561,6 +563,8 @@ internal sealed class Arithmetic
     /// Ideas for a tip under the total («18%: Tip 3.60  Total 23.60», «20%: Tip 4.00  Total 24.00»): rows with the same words
     /// whose amounts are other percentages of one value printed above. Nothing of them is payable.
     /// </summary>
+    readonly HashSet<int> _tips = new();
+
     void Ideas()
     {
         var rows = new List<(int row, long of, double rate)>();
@@ -574,7 +578,7 @@ internal sealed class Arithmetic
         }
         foreach (var g in rows.GroupBy(x => x.of).Where(g => g.Select(x => x.rate).Distinct().Count() >= 2))
             foreach (var x in g)
-                if (g.Any(y => y.rate != x.rate && _s.Rows[y.row].Static == _s.Rows[x.row].Static)) Parts.Add(x.row);
+                if (g.Any(y => y.rate != x.rate && _s.Rows[y.row].Static == _s.Rows[x.row].Static)) { Parts.Add(x.row); _tips.Add(x.row); }
     }
 
     /// <summary>The same value in another currency: some number of the paper is the rate between the two.</summary>
@@ -612,7 +616,7 @@ internal sealed class Arithmetic
         if (pairs.Count == 0) return;
         foreach (var (row, n, t) in pairs)
         {
-            if (t == 0 || Parts.Contains(row) || !_targets.ContainsKey(n + t)) continue;
+            if (t == 0 || t * 2 >= n || Parts.Contains(row) || !_targets.ContainsKey(n + t)) continue;
             double rate = RateOf(t, n);
             double luck = Luck(n + t, _s.Step, pairs.Count) + (rate == 0 ? -0.7 : _s.Rates.Contains(rate) ? 0.7 : 0.2);
             Add(ProofKind.Foot, n + t, luck, "net and tax");
