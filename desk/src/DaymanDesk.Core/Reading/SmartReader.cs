@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace DaymanDesk.Core;
 
 /// <summary>What a printed paper is. Only a Sale ever gets a QR.</summary>
@@ -26,6 +28,45 @@ public sealed class ReadResult
     public bool Certain => Kind == PaperKind.Sale && TotalCertain && InvoiceCertain && !Old;
 }
 
+/// <summary>A place that held the proven total.</summary>
+public sealed class LearnedPlace
+{
+    /// <summary>The row's text without its numbers, and that of the row above it.</summary>
+    public string Key { get; set; } = "";
+    public string Above { get; set; } = "";
+    public int FromEnd { get; set; }
+    /// <summary>Papers where this place held the proven total, and where another one did.</summary>
+    public int Wins { get; set; }
+    public int Losses { get; set; }
+    /// <summary>Papers in a row without this place.</summary>
+    public int Idle { get; set; }
+    /// <summary>The shop owner pointed at it.</summary>
+    public bool Taught { get; set; }
+}
+
+/// <summary>A place that holds a number, and what it did from paper to paper.</summary>
+public sealed class LearnedNumber
+{
+    public string Key { get; set; } = "";
+    public string Last { get; set; } = "";
+    /// <summary>Sales in a row that kept the last number, that changed it, and that grew it by a small step.</summary>
+    public int Same { get; set; }
+    public int Changed { get; set; }
+    public int Grew { get; set; }
+    public int Idle { get; set; }
+    public bool Taught { get; set; }
+}
+
+/// <summary>A sale paper read before: its content as one word, the number it got, its day.</summary>
+public sealed class SeenPaper
+{
+    public string Paper { get; set; } = "";
+    public string No { get; set; } = "";
+    public string Day { get; set; } = "";
+    public bool Made { get; set; }
+    public bool Sure { get; set; }
+}
+
 /// <summary>What the reader learned from one printer's papers. Stored in config.json, so plain properties only.</summary>
 public sealed class ReaderMemory
 {
@@ -34,35 +75,173 @@ public sealed class ReaderMemory
     /// when it knows the shop's currency. It decides only what a page leaves open: «12.500» with no currency.
     /// </summary>
     public int? Decimals { get; set; }
+    public List<LearnedPlace> Totals { get; set; } = new();
+    public List<LearnedNumber> Numbers { get; set; } = new();
+    /// <summary>The last sale papers, newest last.</summary>
+    public List<SeenPaper> Seen { get; set; } = new();
+    /// <summary>The static rows of a sale paper, and on how many of the last papers each was.</summary>
+    public Dictionary<string, int> Rows { get; set; } = new();
+    /// <summary>Sale papers learned (counted up to 100).</summary>
+    public int Sales { get; set; }
+    /// <summary>Sales in a row that printed a number, and that did not.</summary>
+    public int Numbered { get; set; }
+    public int Unnumbered { get; set; }
+    /// <summary>The shop owner said that his papers print no invoice number.</summary>
+    public bool TaughtNoNumber { get; set; }
+    /// <summary>A PC with a wrong clock: the same distance in days on every new paper, and on how many in a row.</summary>
+    public int Away { get; set; }
+    public int AwaySeen { get; set; }
 }
 
 /// <summary>Desk 3: reads a receipt it has never seen, by its arithmetic, its layout and what changes between receipts.</summary>
 public static class SmartReader
 {
+    /// <summary>How many papers a till remembers, to know a reprint of one.</summary>
+    const int SeenPapers = 60;
+    const int NumberPlaces = 40, StaticRows = 60;
+
+    /// <summary>Everything one paper says.</summary>
+    sealed class Reading
+    {
+        public TotalFound Total = null!;
+        public CodeFacts Codes = null!;
+        public PaperKind Kind;
+        public DayFound Day = null!;
+        public string Content = "";
+        public NumberFound Number = null!;
+        public Sheet Sheet => Total.Sheet;
+    }
+
     /// <summary>Reads one paper. Never changes the memory. now: the corrected local time of the shop.</summary>
     public static ReadResult Read(ReceiptPage page, ReaderMemory memory, DateTime now)
     {
-        var total = Total(page, memory);
-        return new ReadResult
+        try
         {
-            Kind = total.Value > 0 ? PaperKind.Sale : PaperKind.Unknown,
-            Total = total.Value > 0 ? total.Value / 1000m : null,
-            TotalCertain = total.Certain, TotalWhy = total.Why, TotalRow = total.Row,
-        };
+            var r = Reason(page, memory, now);
+            if (r == null) return new ReadResult { Kind = PaperKind.Other };
+            bool total = r.Total.Value > 0;
+            return new ReadResult
+            {
+                Kind = r.Number.Missing && r.Kind == PaperKind.Sale ? PaperKind.Unknown : r.Kind,
+                Total = total ? r.Total.Value / 1000m : null,
+                TotalCertain = total && r.Total.Certain, TotalWhy = r.Total.Why, TotalRow = r.Total.Row,
+                InvoiceNo = r.Number.No, InvoiceCertain = r.Number.Certain, InvoiceMade = r.Number.Made, InvoiceWhy = r.Number.Why, InvoiceRow = r.Number.Row,
+                PrintedTime = r.Day.Time, Old = r.Day.Old,
+            };
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Never a reason to stop the program: an unread paper is reported, as any other.
+            return new ReadResult { TotalWhy = "reader error " + ex.GetType().Name };
+        }
     }
 
-    static TotalFound Total(ReceiptPage page, ReaderMemory memory)
+    static Reading? Reason(ReceiptPage page, ReaderMemory memory, DateTime now)
     {
+        if (page.Runs.Count == 0) return null;
+        var codes = TaxCodes.Read(page.Codes);
         TotalFound? best = null;
         foreach (var sheet in Sheet.Read(page, memory.Decimals))
         {
-            var t = TotalReader.Read(sheet, null, null);
-            if (best == null || (t.Certain && !best.Certain)) best = t;
+            var t = TotalReader.Read(sheet, Places.Find(sheet, memory), codes.Total);
+            if (best == null || t.Certain && !best.Certain) best = t;
             else if (t.Certain && best.Certain && t.Value != best.Value) best.Certain = false;
         }
-        return best!;
+        var r = new Reading { Total = best!, Codes = codes };
+        r.Day = PaperReader.Day(r.Sheet, now, memory.AwaySeen >= 3 ? memory.Away : 0);
+        r.Content = PaperReader.Content(r.Sheet, r.Total, r.Day);
+        r.Kind = PaperReader.Kind(r.Sheet, r.Total, codes);
+        r.Number = NumberReader.Read(r.Sheet, memory, codes, r.Content, r.Total, r.Day);
+        return r;
     }
 
     /// <summary>Learns from a paper after it was handled (called once per printed paper, in print order).</summary>
-    public static void Remember(ReceiptPage page, ReadResult result, ReaderMemory memory, DateTime now) { }
+    public static void Remember(ReceiptPage page, ReadResult result, ReaderMemory memory, DateTime now)
+    {
+        try { Learn(page, memory, now); }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { }
+    }
+
+    static void Learn(ReceiptPage page, ReaderMemory memory, DateTime now)
+    {
+        var r = Reason(page, memory, now);
+        if (r == null || r.Kind is not (PaperKind.Sale or PaperKind.Unknown)) return;
+        var s = r.Sheet;
+        if (s.Habit.Shown && !s.Habit.Unsure && s.Exact) memory.Decimals = s.Habit.Decimals;
+        // What the paper's own arithmetic proves, without the learned places.
+        var bare = TotalReader.Read(s, null, r.Codes.Total);
+        if (bare.Certain && bare.Row >= 0 && r.Kind == PaperKind.Sale) Places.Learn(s, memory, bare.Value, bare.SheetRow);
+        bool again = memory.Seen.Any(p => p.Paper == r.Content);
+        if (again || r.Kind != PaperKind.Sale) return;
+
+        LearnDay(r.Day, memory, now);
+        LearnNumbers(s, r, memory);
+        if (r.Number.Made) { if (++memory.Unnumbered >= 5) memory.Numbered = 0; }
+        else { memory.Numbered = Math.Min(memory.Numbered + 1, 50); memory.Unnumbered = 0; }
+        if (r.Number.No != null)
+            memory.Seen.Add(new SeenPaper { Paper = r.Content, No = r.Number.No, Made = r.Number.Made, Sure = r.Number.Certain, Day = now.ToString("yyMMdd", CultureInfo.InvariantCulture) });
+        if (memory.Seen.Count > SeenPapers) memory.Seen.RemoveRange(0, memory.Seen.Count - SeenPapers);
+        memory.Sales = Math.Min(memory.Sales + 1, 100);
+    }
+
+    /// <summary>A till whose clock is wrong prints every new sale the same number of days away, at the time of the day it is.</summary>
+    static void LearnDay(DayFound day, ReaderMemory memory, DateTime now)
+    {
+        if (!day.Printed || day.Time is not { } t) return;
+        bool live = day.HasTime && Math.Abs((t.TimeOfDay - now.TimeOfDay).TotalMinutes) <= 10;
+        if (day.Away == 0 || !live) { if (day.Away == 0) memory.AwaySeen = 0; return; }
+        if (memory.Away == day.Away) memory.AwaySeen = Math.Min(memory.AwaySeen + 1, 9);
+        else { memory.Away = day.Away; memory.AwaySeen = 1; }
+    }
+
+    static void LearnNumbers(Sheet s, Reading r, ReaderMemory memory)
+    {
+        var here = NumberReader.Collect(s, r.Codes).Where(c => c.Rank > -1).GroupBy(c => c.Key).Select(g => g.First()).ToList();
+        foreach (var n in memory.Numbers) n.Idle++;
+        foreach (var c in here)
+        {
+            string text = c.Text.Length > 40 ? c.Text.Substring(c.Text.Length - 40) : c.Text;
+            var n = memory.Numbers.FirstOrDefault(x => x.Key == c.Key);
+            if (n == null) { memory.Numbers.Add(new LearnedNumber { Key = c.Key, Last = text }); continue; }
+            n.Idle = 0;
+            if (n.Last == text) { n.Same++; n.Grew = 0; continue; }
+            n.Grew = NumberCandidate.Growth(n.Last, text) is > 0 and <= 50 ? Math.Min(n.Grew + 1, 50) : 0;
+            n.Changed = Math.Min(n.Changed + 1, 50);
+            n.Same = 0;
+            n.Last = text;
+        }
+        while (memory.Numbers.Count > NumberPlaces) memory.Numbers.Remove(memory.Numbers.OrderBy(n => n.Taught ? 1 : 0).ThenByDescending(n => n.Idle).First());
+    }
+
+    /// <summary>
+    /// The shop owner pointed at the row of the invoice number and at the row of the total on this very page (indexes of
+    /// page.Rows; invoiceRow -1: there is no number). Both places are kept as confirmed by a person: later papers of the same
+    /// layout are read there with certainty, unless their arithmetic clearly says otherwise. False when a row holds no value.
+    /// </summary>
+    public static bool Teach(ReceiptPage page, int invoiceRow, int totalRow, ReaderMemory memory, DateTime now)
+    {
+        if (page.Runs.Count == 0 || totalRow < 0 || totalRow >= page.Rows.Count || invoiceRow >= page.Rows.Count) return false;
+        var s = Sheet.Read(page, memory.Decimals)[0];
+        int Mine(int pageRow) => s.Rows.FindIndex(r => r.Tokens.Any(t => t.PageRow == pageRow));
+        int at = Mine(totalRow);
+        if (at < 0 || Places.Pick(s, at, true) is not { } amount) return false;
+        NumberCandidate? number = null;
+        if (invoiceRow >= 0)
+        {
+            int row = Mine(invoiceRow);
+            number = row < 0 ? null : NumberReader.Collect(s, TaxCodes.Read(page.Codes)).Where(c => c.Token.Row == row).OrderByDescending(c => c.Rank).ThenByDescending(c => c.Text.Count(char.IsDigit)).FirstOrDefault();
+            if (number == null) return false;
+        }
+        memory.Decimals ??= s.Habit.Decimals;
+        Places.Learn(s, memory, amount.Units, at, taught: true);
+        memory.TaughtNoNumber = invoiceRow < 0;
+        foreach (var n in memory.Numbers) n.Taught = false;
+        if (number != null)
+        {
+            var n = memory.Numbers.FirstOrDefault(x => x.Key == number.Key);
+            if (n == null) memory.Numbers.Add(n = new LearnedNumber { Key = number.Key, Last = number.Text });
+            n.Taught = true;
+        }
+        return true;
+    }
 }

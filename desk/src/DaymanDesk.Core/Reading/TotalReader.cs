@@ -24,7 +24,8 @@ internal sealed class TotalFound
     public long Value;
     public bool Certain;
     public string Why = "";
-    public int Row = -1;
+    /// <summary>Its row in ReceiptPage.Rows, and in the sheet.</summary>
+    public int Row = -1, SheetRow = -1;
     public Candidate? Best;
     public Sheet Sheet = null!;
     public Arithmetic Math = null!;
@@ -36,7 +37,8 @@ internal static class TotalReader
     /// <summary>A proof weaker than this (about one chance in six) is no proof.</summary>
     public const double Enough = 0.8;
 
-    public static TotalFound Read(Sheet s, Func<Amount, bool>? learned, decimal? code)
+    /// <summary>place: the amount at the place that held the total on this shop's papers. code: the total a tax QR says.</summary>
+    public static TotalFound Read(Sheet s, (Amount amount, LearnedPlace place)? place, decimal? code)
     {
         var math = new Arithmetic(s);
         var found = new TotalFound { Sheet = s, Math = math };
@@ -54,7 +56,7 @@ internal static class TotalReader
         {
             c.Word = c.At.Max(Word);
             if (c.At.Any(a => a.Token.Height >= 1.3 * usual && a.Row >= math.ItemsEnd)) c.Look = 0.7;
-            if (learned != null) c.Learned = c.At.Any(learned);
+            c.Learned = place is { } p && p.amount.Units == c.Value;
         }
         foreach (var p in math.Proofs)
             if (all.TryGetValue(p.Value, out var c) && (!c.Proofs.TryGetValue(p.Kind, out var old) || old.Strength < p.Strength)) c.Proofs[p.Kind] = p;
@@ -73,7 +75,9 @@ internal static class TotalReader
         var best = order[0];
         found.Best = best;
         found.Value = best.Value;
-        found.Row = best.At.OrderByDescending(Word).ThenBy(a => a.Row).First().Row;
+        var shown = best.At.OrderByDescending(Word).ThenBy(a => a.Row).First();
+        found.Row = shown.Token.PageRow;
+        found.SheetRow = shown.Row;
         found.Why = string.Join("; ", best.Proofs.Values.OrderByDescending(p => p.Strength).Select(p => p.Why).Concat(best.Word >= 1.5 ? new[] { "word" } : Array.Empty<string>()));
         if (math.Unprinted is { } un && un.total == best.Value && !s.Habit.Unsure && best.Proofs.Values.Any(p => p.Kind != ProofKind.Repeat && (p.Plain || p.Strength >= Enough)))
         {
@@ -83,7 +87,17 @@ internal static class TotalReader
             return found;
         }
         if (order.Count > 1 && best.Score - order[1].Score < 1) return found;
-        found.Certain = Certain(best, order, math, s);
+        found.Certain = Certain(best, order, math, s) && (place == null || best.Learned || best.Proofs.ContainsKey(ProofKind.Code));
+        // The owner showed this place: it stands unless the arithmetic clearly gives another total.
+        if (place is { } t && t.place.Taught && !best.Learned && !(best.Solid >= 2 || found.Certain) || place is { } u && u.place.Taught && best.Learned && !found.Certain)
+        {
+            var a = place.Value.amount;
+            found.Value = a.Units;
+            found.Row = a.Token.PageRow;
+            found.SheetRow = a.Row;
+            found.Certain = !s.Habit.Unsure;
+            found.Why = "the place the shop showed";
+        }
         return found;
     }
 
