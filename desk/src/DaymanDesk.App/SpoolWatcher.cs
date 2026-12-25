@@ -420,7 +420,6 @@ sealed class SpoolWatcher : IDisposable
         try
         {
             h = SpoolNative.Open(receipt.Printer);
-            // Asked before looking at the queue: the first time a driver is asked it takes a second.
             bool raw = slip.Raw || _slips.SpeaksEscPos(q.Name, q.Driver);
             if (TooLate(q, h, receipt, 0, out _)) { _log.Info("slip: a newer paper is on the printer: not printed"); return false; }
             job = raw ? new RawSlipJob(receipt.Printer, slip) : _slips.Drawn(receipt.Printer, slip);

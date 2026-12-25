@@ -581,7 +581,7 @@ public sealed partial class DeskAgent
                 var memory = _cfg.Read(c => c.Memories.TryGetValue(key, out var m) ? m : null) ?? NewMemory();
                 var r = ReadPage(page, memory, now);
                 Learn(key, m => SmartReader.Remember(page, r, m, now));
-                _cfg.Update(c =>
+                _cfg.UpdateSoon(c =>
                 {
                     if (c.ShadowDay != day)
                     {

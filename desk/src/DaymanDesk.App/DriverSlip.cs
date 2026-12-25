@@ -36,7 +36,6 @@ sealed class DriverSlip
     readonly ConfigStore _cfg;
     readonly RollingLog _log;
     readonly string _dir;
-    readonly object _ask = new();
 
     public DriverSlip(ConfigStore cfg, RollingLog log, string dir) { _cfg = cfg; _log = log; _dir = dir; }
 
@@ -44,43 +43,58 @@ sealed class DriverSlip
 
     /// <summary>
     /// ESC/POS bytes when the printer takes them: a driver may cut the paper or open the cash drawer at every document of
-    /// its own. No answer from the driver: false (a drawn slip is right on any printer), and it is asked again next time.
+    /// its own. Not known yet: false (a drawn slip is right on any printer, and no slip waits for the answer), and the driver
+    /// is asked right after.
     /// </summary>
     public bool SpeaksEscPos(string printer, string driver)
     {
+        if (driver.StartsWith("Generic / Text", StringComparison.OrdinalIgnoreCase)) return true; // it can draw no QR
         string key = printer + "|" + driver;
-        if (Known(key) is { } known) return known;
-        lock (_ask)
+        if (_cfg.Read(c => c.SpeaksEscPos.TryGetValue(key, out var known) ? known : (bool?)null) is { } yes) return yes;
+        lock (_asked)
         {
-            if (Known(key) is { } meanwhile) return meanwhile;
-            var file = Path.Combine(_dir, "language-" + Guid.NewGuid().ToString("N") + ".prn");
-            try
-            {
-                using (var job = new DrawnSlipJob(printer, null, file))
-                {
-                    if (job.Begin() == 0 || !job.Print()) return false;
-                    job.End();
-                }
-                var page = Written(file);
-                if (page == null) { _log.Warn($"slip: the driver of «{printer}» gave no page"); return false; }
-                bool yes = PrinterLanguage.IsEscPos(page);
-                _log.Info($"slip: «{printer}» ({driver}) " + (yes ? "speaks ESC/POS" : "gets its slip through the driver") + $" ({page.Length} B page)");
-                _cfg.Update(c => c.SpeaksEscPos[key] = yes);
-                return yes;
-            }
-            catch (Exception ex) { _log.Warn("slip: language: " + ex.Message); return false; }
-            finally { try { File.Delete(file); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } }
+            _asked.TryGetValue(key, out int times);
+            if (times >= MostTimes) return false;
+            _asked[key] = times + 1;
         }
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(1500).ConfigureAwait(false); // the slip first
+            Ask(printer, driver, key);
+        });
+        return false;
     }
 
-    bool? Known(string key) => _cfg.Read(c => c.SpeaksEscPos.TryGetValue(key, out var known) ? known : (bool?)null);
+    /// <summary>A driver that gives no page is asked this often, once per slip.</summary>
+    const int MostTimes = 3;
+    readonly Dictionary<string, int> _asked = new();
 
-    /// <summary>The file once the spooler closed it, or null after 8 s.</summary>
+    void Ask(string printer, string driver, string key)
+    {
+        var file = Path.Combine(_dir, "language-" + Guid.NewGuid().ToString("N") + ".prn");
+        try
+        {
+            using (var job = new DrawnSlipJob(printer, null, file))
+            {
+                if (job.Begin() == 0 || !job.Print()) return;
+                job.End();
+            }
+            var page = Written(file);
+            if (page == null) { _log.Warn($"slip: the driver of «{printer}» gave no page"); return; }
+            bool yes = PrinterLanguage.IsEscPos(page);
+            _log.Info($"slip: «{printer}» ({driver}) " + (yes ? "speaks ESC/POS" : "gets its slip through the driver") + $" ({page.Length} B page)");
+            _cfg.Update(c => c.SpeaksEscPos[key] = yes);
+        }
+        catch (Exception ex) { _log.Warn("slip: language: " + ex.Message); }
+        finally { try { File.Delete(file); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } }
+    }
+
+    /// <summary>The file once the spooler closed it, or null after 30 s (it prints after what is in the queue).</summary>
     static byte[]? Written(string file)
     {
-        for (int i = 0; i < 160; i++)
+        for (int i = 0; i < 300; i++)
         {
-            Thread.Sleep(50);
+            Thread.Sleep(100);
             try
             {
                 using var f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None);
