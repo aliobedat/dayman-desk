@@ -40,6 +40,9 @@ sealed class SpoolWatcher : IDisposable
         /// </summary>
         public long Went;
         public bool Ours, Read;
+        /// <summary>When it was seen first, and seen on the printer (Environment.TickCount).</summary>
+        public int SeenAt = Environment.TickCount, BeganAt;
+        public bool Ended;
         /// <summary>A printer command: it does not come between a receipt and its slip.</summary>
         public bool Nothing;
     }
@@ -68,6 +71,11 @@ sealed class SpoolWatcher : IDisposable
         public readonly Dictionary<uint, QueuedSlip> Slips = new();
         /// <summary>A slip could not be decided on now: look again at once, not in a second.</summary>
         public volatile bool Soon;
+        /// <summary>How long the last papers were on the printer, in milliseconds, and when this PC was last too slow for it (0: never).</summary>
+        public readonly Queue<int> Took = new();
+        public int SlowAt;
+        /// <summary>The last papers that came.</summary>
+        public readonly Queue<Known> Newest = new();
         /// <summary>The jobs handed on (number and time sent), newest last: a paper is read once, whatever Windows' lists say later.</summary>
         public readonly List<(uint Id, long Submitted)> Handed = new();
     }
@@ -412,9 +420,9 @@ sealed class SpoolWatcher : IDisposable
                         continue;
                     }
                     var (go, why) = Decide(q, jobs, s);
+                    if (why == null && go && !Sure(q, s, asked.ElapsedMilliseconds)) { go = false; q.Soon = true; }
                     if (why == null && go && !InPlace(q, jobs, s, mine, out uint to))
                     {
-                        if (asked.ElapsedMilliseconds > Fresh) { again = true; break; }
                         if (++s.Moves > 5) why = "Windows did not put it behind its receipt";
                         else { SpoolNative.Move(h, s.Id, to); again = true; break; }
                     }
@@ -428,8 +436,9 @@ sealed class SpoolWatcher : IDisposable
                     }
                     else if (go != s.Free)
                     {
-                        if (asked.ElapsedMilliseconds > Fresh) { again = true; break; }
+                        asked.Restart();
                         if (go ? SpoolNative.Resume(h, s.Id) : SpoolNative.Pause(h, s.Id)) s.Free = go;
+                        if (asked.ElapsedMilliseconds > Fresh(q)) q.SlowAt = Environment.TickCount | 1;
                         if (go) said.Add($"slip: behind its receipt, {s.Receipt.Since.ElapsedMilliseconds} ms after it was read (job {s.Receipt.Id}, slip {s.Id} at place {mine.Position})");
                         again = true; // seen once more: what came in that moment
                         break;
@@ -442,8 +451,24 @@ sealed class SpoolWatcher : IDisposable
         return lost;
     }
 
-    /// <summary>A look at the queue older than this is not acted on, in milliseconds.</summary>
-    const int Fresh = 8;
+    /// <summary>
+    /// How old a look at the queue may be, in milliseconds: a paper must not begin and end meanwhile. Half the quickest of
+    /// the last papers; a printer that swallows its papers at once, or is not known yet, leaves next to nothing.
+    /// </summary>
+    static int Fresh(PrinterQueue q) => q.Took.Count == 0 ? 8 : Math.Min(100, Math.Max(8, q.Took.Min() / 2));
+
+    /// <summary>
+    /// Whether this PC is quick enough for this printer to be sure that no other paper went since the look. While papers come close
+    /// together and Windows has just answered late, a slip is not let go: better none than one under another receipt. When no other
+    /// paper came for a second, there is nothing to be mixed up with.
+    /// </summary>
+    static bool Sure(PrinterQueue q, QueuedSlip s, long age)
+    {
+        int now = Environment.TickCount;
+        if (age > Fresh(q)) q.SlowAt = now | 1;
+        bool alone = q.Jobs.Values.All(k => k == s.Of || k.Ours || k.Nothing || k.Ended) && q.Newest.All(k => k == s.Of || k.Nothing || now - k.SeenAt > 1000);
+        return alone ? age < 250 : q.SlowAt == 0 || now - q.SlowAt > 10_000;
+    }
 
     /// <summary>
     /// Whether nothing can print between this slip and its receipt now, or why it is too late for good. Not sure: it waits.
@@ -564,13 +589,28 @@ sealed class SpoolWatcher : IDisposable
             }
             foreach (var j in jobs)
             {
-                if (!q.Jobs.TryGetValue(j.Id, out var k)) q.Jobs[j.Id] = k = new Known { Order = ++q.Next, Submitted = j.Submitted };
+                if (!q.Jobs.TryGetValue(j.Id, out var k))
+                {
+                    q.Jobs[j.Id] = k = new Known { Order = ++q.Next, Submitted = j.Submitted };
+                    if (!j.Ours && !q.Slips.ContainsKey(j.Id)) q.Newest.Enqueue(k);
+                    if (q.Newest.Count > 5) q.Newest.Dequeue();
+                }
                 if (j.Ours || q.Slips.ContainsKey(j.Id)) k.Ours = true; // Windows lists a job a moment before it has its name
                 if (!j.Has(SpoolNative.Printing | SpoolNative.Printed | SpoolNative.Complete)) continue;
+                if (!k.Begun) k.BeganAt = Environment.TickCount;
                 k.Begun = true;
+                if (!k.Ours && !k.Ended && j.Has(SpoolNative.Printed | SpoolNative.Complete)) Ended(q, k);
                 if (!k.Ours && k.Went == 0) k.Went = ++q.Went;
             }
         }
+    }
+
+    static void Ended(PrinterQueue q, Known k)
+    {
+        k.Ended = true;
+        if (k.Nothing) return;
+        q.Took.Enqueue(Environment.TickCount - k.BeganAt);
+        if (q.Took.Count > 10) q.Took.Dequeue();
     }
 
     static void Gone(PrinterQueue q, Known k)
