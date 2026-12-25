@@ -23,7 +23,7 @@ public static class SelfTest
             b.Out = TextWriter.Null;
             int code = b.Report(all, 0);
             string counts = string.Join(" ", bad.OrderBy(q => q.Key).Select(q => q.Key + "=" + q.Value));
-            if (want.TryGetValue(kind, out var w)) Check(bad.GetValueOrDefault(w) > 0 && code == 1 && bad.Keys.All(k => k == Bad.None || k == w || (kind == "clash" && k == Bad.Split)), $"fake {kind}: {counts}");
+            if (want.TryGetValue(kind, out var w)) Check(bad.GetValueOrDefault(w) > 0 && code == 1 && bad.Keys.All(k => k == Bad.None || k == w || (kind == "clash" && k == Bad.Split) || (kind == "cut" && k == Bad.Number)), $"fake {kind}: {counts}");
             else Check(bad.Keys.All(k => k == Bad.None) && code == 0, $"fake {kind}: {counts}");
         }
 
@@ -44,7 +44,7 @@ public static class SelfTest
                 sales++;
                 string all = string.Join("\n", p.Sheet.Rows.SelectMany(r => r.Cells.Select(c => c.Text)));
                 if (!all.Contains(shop.S.M.Plain(p.Truth.Total))) { if (noTotal++ < 3) Console.WriteLine($"     no total on paper: shop {seed} {Bench.Say(p.Truth)}"); }
-                if (p.Truth.Numbers.Count > 0 && !all.Contains(shop.S.D(p.Truth.Numbers[0]))) { if (noNumber++ < 3) Console.WriteLine($"     no number on paper: shop {seed} {Bench.Say(p.Truth)}"); }
+                if (p.Truth.Numbers.Count > 0 && !all.Contains(shop.S.D(p.Truth.Numbers[0])) && !all.Contains(p.Truth.Numbers[0])) { if (noNumber++ < 3) Console.WriteLine($"     no number on paper: shop {seed} {Bench.Say(p.Truth)}"); }
             }
         }
         Check(noTotal == 0 && noNumber == 0, $"{sales} sales print their total and number ({noTotal} and {noNumber} do not)");

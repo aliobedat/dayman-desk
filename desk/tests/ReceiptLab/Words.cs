@@ -51,6 +51,7 @@ public static partial class Words
         count = Items | No. of Items | Total Items | Item Count | Total Qty | Qty Sold | Pieces
         inv = Invoice No | Invoice # | Invoice | Receipt No | Receipt # | Receipt | Bill No | Bill # | Inv No | Check # | Check No | Ticket # | Sales Receipt # | Tax Invoice No | INV | Doc No | Slip No | Rcpt | Sale No | Bill
         order = Order | Order No | Order # | Token No | Your Order | Queue No
+        orderno = Order No | Order # | Order | Order Number
         till = Till | Terminal | POS | Counter | Register | Station | Lane | Reg
         shift = Shift | Shift No | Session
         table = Table | Table No | Tbl
@@ -85,7 +86,7 @@ public static partial class Words
         saved = You saved | Your savings today | Total savings
         tipadvice = Suggested tip | Tip guide
         hname = Item | Description | Product | Item Name | Particulars | DESCRIPTION
-        hqty = Qty | QTY | Qnty | Q | No.
+        hqty = Qty | QTY | Qnty | Q | Pcs
         hprice = Price | Rate | Unit Price | U.Price | Each
         hamt = Amount | Total | Value | AMT | Amount
         hcode = Code | SKU | No
@@ -140,6 +141,7 @@ public static partial class Words
         count = عدد الأصناف | عدد القطع | مجموع الكميات | عدد المواد | الكمية الكلية
         inv = رقم الفاتورة | فاتورة رقم | رقم الفاتوره | فاتورة | الفاتورة | رقم الإيصال | ايصال رقم | رقم السند | رقم البيع | فاتورة بيع رقم | رقم فاتورة البيع | رقم | الرقم التسلسلي
         order = رقم الطلب | الطلب | طلب رقم | رقم الدور | دورك
+        orderno = رقم الطلب | طلب رقم | طلبية رقم
         till = الصندوق | صندوق رقم | نقطة البيع | رقم الجهاز | كاونتر | نقطة بيع رقم
         shift = الوردية | وردية | الشفت | رقم الوردية
         table = طاولة | الطاولة | رقم الطاولة | طاولة رقم
@@ -229,6 +231,7 @@ public static partial class Words
         count = Nombre d'articles | Articles | Nb articles | Qté totale
         inv = Ticket N° | Facture N° | N° Ticket | Ticket | N° facture | Reçu N° | Facture | Ticket de caisse n° | N° pièce | Note N°
         order = Commande | Commande N° | N° commande | Bipper
+        orderno = Commande N° | N° commande
         till = Caisse | Caisse N° | Poste | Borne
         shift = Service | Session
         table = Table | Table N°
@@ -318,6 +321,7 @@ public static partial class Words
         count = Ürün Adedi | Toplam Adet | Kalem Sayısı
         inv = FİŞ NO | Fiş No | FATURA NO | Fatura No | Belge No | Adisyon No | Fiş Sıra No
         order = Sipariş No | Sıra No | Sipariş
+        orderno = Sipariş No
         till = KASA | Kasa No | EKÜ NO | Yazarkasa
         shift = Vardiya
         table = Masa | Masa No | MASA

@@ -445,6 +445,21 @@ public abstract class Shop
 
     protected abstract void DrawSale(Sheet s, Sale x, Mark mark);
 
+    /// <summary>A pre-bill or a quotation has no invoice number yet, and nothing was paid.</summary>
+    protected static bool Numbered(Mark mark) => mark is Mark.None or Mark.Copy or Mark.Refund;
+
+    // Short hands for the templates written by hand.
+    protected string Cash(decimal v, CurOn rank = CurOn.All) => M.Show(v, rank);
+    protected string Bare(decimal v) => M.Plain(v);
+    protected string N(string s) => S.D(s);
+    protected string N(decimal v, string format = "0.###") => MoneyStyle.Script(v.ToString(format, CultureInfo.InvariantCulture), S.AllDigits ? M.Digits : Digits.Latin);
+    protected string PaidBy(Sale x, string cash, string card, string other) => x.Paid.Count == 0 ? cash : x.Paid[0].how switch { "cash" => cash, "card" => card, _ => other };
+    protected decimal Given(Sale x) => x.Paid.Sum(p => p.amount);
+    /// <summary>One tax rate, inside the prices or on top of them.</summary>
+    protected void Taxed(bool included, params decimal[] rates) { P.Rates = rates; P.TaxIncluded = included; }
+    protected void Baskets(int min, int max, double single) { P.Min = min; P.Max = max; P.SingleP = single; }
+    protected void Counts(NoForm form, int first, int pad = 6, string prefix = "", int step = 1) => No = new Numbering { Form = form, Next = first, Pad = pad, Prefix = prefix, StepMax = step };
+
     /// <summary>The word that tells a paper from a plain sale, big or framed.</summary>
     protected void Banner(Sheet s, Mark mark)
     {

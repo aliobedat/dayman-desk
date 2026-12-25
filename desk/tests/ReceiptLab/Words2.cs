@@ -23,6 +23,7 @@ public static partial class Words
         count = Artículos | Nº de artículos | Total unidades
         inv = Factura simplificada | Nº Factura | Ticket | Nº Ticket | Factura | Recibo Nº | Doc. Nº | Fra. Simpl.
         order = Pedido | Nº Pedido | Turno
+        orderno = Nº Pedido | Pedido
         till = Caja | CAJA | TPV | Puesto
         shift = Turno | Sesión
         table = Mesa | MESA | Nº Mesa
@@ -112,6 +113,7 @@ public static partial class Words
         count = Artikel | Anzahl Artikel | Posten
         inv = Bon-Nr | Beleg-Nr. | Rechnung Nr. | Rechnungs-Nr | Bonnr. | Belegnummer | Quittung Nr. | Kassenbon-Nr.
         order = Bestellung | Bestell-Nr. | Abholnummer
+        orderno = Bestell-Nr.
         till = Kasse | Kassen-Nr. | Filiale
         shift = Schicht
         table = Tisch | Tisch-Nr.
@@ -201,6 +203,7 @@ public static partial class Words
         count = Articoli | N. articoli | Pezzi
         inv = DOCUMENTO N. | Documento N. | Scontrino n. | Ricevuta n. | Fattura n. | DOC. N. | N. scontrino
         order = Ordine | Ordine n. | Comanda n.
+        orderno = Ordine n. | Comanda n.
         till = Cassa | CASSA | Cassa n.
         shift = Turno
         table = Tavolo | TAVOLO
@@ -290,6 +293,7 @@ public static partial class Words
         count = تعداد اقلام | تعداد کل
         inv = شماره فاکتور | فاکتور | شماره صورتحساب | شماره فیش | فیش شماره | ش فاکتور
         order = شماره سفارش | سفارش | نوبت
+        orderno = شماره سفارش
         till = صندوق | شماره صندوق
         shift = شیفت
         table = میز | شماره میز
@@ -377,6 +381,7 @@ public static partial class Words
         count = کل اشیاء | تعداد اشیاء
         inv = بل نمبر | انوائس نمبر | رسید نمبر | بل نمبر
         order = آرڈر نمبر | ٹوکن نمبر
+        orderno = آرڈر نمبر
         till = کاؤنٹر
         table = میز نمبر
         cashier = کیشیئر
@@ -428,6 +433,7 @@ public static partial class Words
         count = कुल वस्तुएं | कुल मात्रा
         inv = बिल नं | बिल संख्या | चालान नं | रसीद नं | इनवॉइस नं
         order = ऑर्डर नं | टोकन नं
+        orderno = ऑर्डर नं
         till = काउंटर
         table = टेबल नं
         cashier = कैशियर
@@ -480,6 +486,7 @@ public static partial class Words
         count = Jumlah Item | Total Qty | Item
         inv = No. Struk | No Nota | Nota | No. Faktur | No Transaksi | No. Bon | Struk No
         order = No. Pesanan | Antrian | Order
+        orderno = No. Pesanan
         till = Kasir | POS | Mesin
         shift = Shift
         table = Meja | No. Meja
@@ -556,6 +563,7 @@ public static partial class Words
         count = Bilangan Item | Jumlah Kuantiti
         inv = No. Resit | No. Bil | No. Invois | Resit | Bil No
         order = No. Pesanan | No. Giliran
+        orderno = No. Pesanan
         till = Kaunter | Mesin
         table = Meja | No. Meja
         cashier = Juruwang | Dilayan oleh

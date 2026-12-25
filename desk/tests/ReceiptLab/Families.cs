@@ -6,7 +6,17 @@ public sealed record Family(string Name, string Country, Func<int, double, Way?,
 /// <summary>Every kind of shop the bench can open.</summary>
 public static class Families
 {
-    static readonly Family[] Public = Array.Empty<Family>();
+    static readonly Family[] Public =
+    {
+        new("us-diner", "US", (s, n, w) => new UsDiner(s, n, w)), new("tr-fiscal", "TR", (s, n, w) => new TrFiscal(s, n, w)),
+        new("fr-ticket", "FR", (s, n, w) => new FrTicket(s, n, w)), new("sa-tax-invoice", "SA", (s, n, w) => new SaTax(s, n, w)),
+        new("jo-grocer", "JO", (s, n, w) => new JoGrocer(s, n, w)), new("fuel", "AE", (s, n, w) => new Fuel(s, n, w)),
+        new("in-gst", "IN", (s, n, w) => new InGst(s, n, w)), new("laundry", "KW", (s, n, w) => new Laundry(s, n, w)),
+        new("big-order-number", "JO", (s, n, w) => new BigOrder(s, n, w)), new("no-words", "JO", (s, n, w) => new NoWords(s, n, w)),
+        new("id-minimart", "ID", (s, n, w) => new IdMart(s, n, w)), new("a4-invoice", "AE", (s, n, w) => new WideInvoice(s, n, w)),
+        new("my-kopitiam", "MY", (s, n, w) => new MyKopitiam(s, n, w)), new("parking", "GB", (s, n, w) => new Parking(s, n, w)),
+        new("eg-restaurant", "EG", (s, n, w) => new EgRestaurant(s, n, w)),
+    };
 
     /// <summary>The families of the file given with -p:Hidden (class HiddenTemplates, field All); none in a normal build.</summary>
     static readonly Family[] Secret = (Family[]?)typeof(Families).Assembly.GetType("DaymanDesk.ReceiptLab.HiddenTemplates")?.GetField("All")?.GetValue(null) ?? Array.Empty<Family>();

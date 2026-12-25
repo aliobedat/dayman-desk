@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace DaymanDesk.ReceiptLab;
 
@@ -67,7 +68,7 @@ public sealed class Till : Shop
         if (No.Form == NoForm.Prefix) No.Prefix = R.Of("INV-", "INV", "S-", "A", "SI-", "R", "TKT-", "#", "POS-");
         if (No.Form == NoForm.TillPrefix) No.Prefix = R.Of("01-", "2-", "03", "1/", "001-01-");
         if (No.Form == NoForm.DateCode) { No.Prefix = R.Of("yyMMdd", "yyMMdd-", "yyyyMMdd", "yyyyMMdd-", "ddMMyy"); }
-        if (_noAt is NoAt.OrderOnly) { No.Form = NoForm.Plain; No.Daily = R.P(0.6); if (No.Daily) No.Next = 1; }
+        if (_noAt is NoAt.OrderOnly) { S.Say("order", R.Word(Words.Of(S.Lang, "orderno"))); No.Form = NoForm.Plain; No.Daily = R.P(0.6); if (No.Daily) No.Next = 1; }
         if (_noAt is NoAt.Alone or NoAt.BesideDate or NoAt.TitleMiddle && No.Form is NoForm.Random or NoForm.YearSlash) No.Form = NoForm.Plain;
 
         // ---- words
@@ -126,9 +127,9 @@ public sealed class Till : Shop
 
         // ---- foot
         _program = P.TaxIncluded
-            ? R.Of("count sub off svc deliv stamp round TOTAL incl fx pay table", "sub off svc deliv stamp round TOTAL pay count incl", "TOTAL pay count net tax", "count off TOTAL pay", "net tax off svc deliv stamp round TOTAL pay count",
+            ? R.Of("count sub off svc deliv stamp round TOTAL incl fx pay table", "sub off svc deliv stamp round TOTAL pay count incl", "TOTAL pay count net tax", "count off TOTAL pay", "off svc net tax deliv stamp round TOTAL pay count",
                    "sub off TOTAL incl count pay table", "off TOTAL", "sub off svc deliv round TOTAL incl pay fx", "count sub off svc deliv TOTAL pay table")
-            : R.Of("count sub off svc deliv tax stamp round TOTAL fx pay table", "sub off net svc deliv tax stamp round TOTAL pay count", "sub off svc tax deliv round TOTAL count pay", "net tax off svc deliv round TOTAL pay", "sub off tax TOTAL pay fx count");
+            : R.Of("count sub off svc deliv tax stamp round TOTAL fx pay table", "sub off svc net tax deliv stamp round TOTAL pay count", "sub off svc tax deliv round TOTAL count pay", "off svc net tax deliv round TOTAL pay", "sub off tax TOTAL pay fx count");
         _alwaysSub = R.P(0.6);
         _zeroRows = R.P(0.2);
         _amounts = R.Of(0, 0, 0, 0, 1, 2, 3, 4);
@@ -139,7 +140,7 @@ public sealed class Till : Shop
         _totalFramed = R.P(0.2);
         _payLay = R.Of(0, 0, 0, 1, 1, 2, 3);
         _offPercentInLabel = R.P(0.6);
-        _countPieces = R.P(0.6);
+        _countPieces = R.P(0.6) || Regex.IsMatch(S.W("count"), "Qty|QTY|كمي|Kuantiti|Adet|Qt|unidad|Pezzi|Pieces|PIECES|قطع|تعداد کل|मात्रा", RegexOptions.IgnoreCase);
         _taxTable = _program.Contains("table") && P.Rates.Length > 0;
         if (c.Iso == "LB" || R.P(0.03) && S.M.Dec == 2) { _fxCur = c.Cur == "USD" ? "EUR" : "USD"; _fx = c.Iso == "LB" ? 89500 : (decimal)Math.Round(c.PerDollar * R.Real(0.97, 1.03), 4); if (_fx <= 1.2m) _fxCur = ""; }
 
@@ -150,8 +151,9 @@ public sealed class Till : Shop
         _markTop = R.P(0.6);
         _reprintTime = R.P(0.3);
         _custCopy = S.Lang is not "ur" && R.P(0.05);
-        _barcode = _noAt == NoAt.UnderBarcode || R.P(0.2);
-        _barcodeIsNo = _noAt == NoAt.UnderBarcode || NumberPrinted && R.P(0.7);
+        // Where the number has no label, no second number may stand beside it: a human could not tell them apart.
+        _barcode = _noAt == NoAt.UnderBarcode || NumberPrinted && R.P(0.2);
+        _barcodeIsNo = sole || R.P(0.7);
         _zatca = c.Iso is "SA" && R.P(0.8) || c.Iso is "JO" or "AE" or "BH" && P.Rates.Length > 0 && R.P(0.25);
         if (R.P(0.8)) _tail.Add(S.Both("thanks"));
         if (R.P(0.35)) _tail.Add(S.W("policy"));
@@ -196,7 +198,7 @@ public sealed class Till : Shop
             bool loose = R.P(0.35);
             string sub = R.Word(Words.Of(lang, loose ? "sub?" : "sub")), total;
             do total = R.Word(Words.Of(lang, loose ? "total!" : "total")); while (total.Equals(sub, StringComparison.OrdinalIgnoreCase));
-            if (S.Caps && lang == S.Lang) (sub, total) = (sub.ToUpperInvariant(), total.ToUpperInvariant());
+            if (S.Caps && lang == S.Lang) (sub, total) = (S.Upper(sub), S.Upper(total));
             if (lang == S.Lang && R.P(0.06)) total = lang is "ar" or "fa" ? Stretch(total) : lang is "en" or "fr" && total.Length < 7 ? string.Join(" ", total.ToUpperInvariant().ToCharArray()) : total;
             if (lang == S.Lang) { S.Say("sub", sub); S.Say("total", total); }
             else { S.Say2("sub", sub); S.Say2("total", total); }
@@ -231,8 +233,6 @@ public sealed class Till : Shop
 
     void Rule(Sheet s) { if (_ruleText) s.Rule(_rule); else s.Blank(); }
     string Lab(string key, bool both = true) => (both && _bi is 1 or 4 ? S.Both(key) : S.W(key)) + _colon;
-
-    bool Numbered(Mark mark) => mark is Mark.None or Mark.Copy or Mark.Refund;
 
     void Title(Sheet s, Sale x, Mark mark)
     {
@@ -519,11 +519,11 @@ public sealed class Till : Shop
             if (_noAt == NoAt.UnderBarcode || _zeroRows) s.Line(_barcodeIsNo ? code : "* " + code + " *", Al.Center);
         }
         if (_zatca && Numbered(mark)) s.Codes.Add(TaxQr(_head[0], x));
-        else if (_tail.Count > 3) s.Codes.Add("https://bluefern.example/r?b=" + x.Trans);
+        else if (_tail.Count > 3 && NumberPrinted) s.Codes.Add("https://bluefern.example/r?b=" + x.Trans);
     }
 
     /// <summary>The Saudi tax QR: tag, length, value for the seller, his tax number, the time, the total and the tax, in base64.</summary>
-    static string TaxQr(string seller, Sale x)
+    public static string TaxQr(string seller, Sale x)
     {
         var o = new List<byte>();
         void Tag(byte tag, string v) { var b = Encoding.UTF8.GetBytes(v); o.Add(tag); o.Add((byte)b.Length); o.AddRange(b); }

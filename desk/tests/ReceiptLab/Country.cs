@@ -36,7 +36,7 @@ public sealed record Country(string Iso, string Cur, int Dec, double PerDollar, 
         new("ES", "EUR", 2, 1, new[] { 0.1, 0.05, 0.01 }, 1, "es", "EUR|€", ",.|,_|._", "10|21|4+10+21|10+21", "", 0.95, "91 555 0# ##|900 000 ###", "B0000####", "Valencia|Sevilla|Bilbao", Dmy),
         new("IT", "EUR", 2, 1, new[] { 0.1, 0.5, 0.01 }, 1, "it", "EUR|€|EURO", ",.|,_", "10|22|4+22|10+22", "", 1, "02 555 0###|06 0000 ###", "0000#######", "Torino|Bari|Verona", Dmy),
         new("GB", "GBP", 2, 0.8, new[] { 0.05, 0.01, 0.1 }, 1, "en", "£|£|GBP", ".,|._", "20|20|0+20|0", "", 0.95, "020 7946 0###|01632 960###", "GB 000 #### ##", "Leeds|Bristol|London", Dmy),
-        new("US", "USD", 2, 1, new[] { 0.01, 0.05, 0.25 }, 1, "en", "$|$|USD", ".,|._", "8.25|7|6.35|9.5|0", "", 0, "(212) 555-01##|800-555-01##", "00-000####", "Austin, TX 78701|Dayton, OH 45402", "MM/dd/yyyy|MM/dd/yy|M/d/yyyy|MM-dd-yyyy|MMM dd, yyyy"),
+        new("US", "USD", 2, 1, new[] { 0.01, 0.05, 0.25 }, 1, "en", "$|$|USD", ".,|._", "8.25|7|6.35|9.5|0", "Tax|Sales Tax|TAX|TAX 1|State Tax", 0, "(212) 555-01##|800-555-01##", "00-000####", "Austin, TX 78701|Dayton, OH 45402", "MM/dd/yyyy|MM/dd/yy|M/d/yyyy|MM-dd-yyyy|MMM dd, yyyy"),
         new("IN", "INR", 2, 45, new[] { 1.0, 5, 0.5 }, 10, "en|en|en|hi|hi+en", "Rs.|₹|INR|Rs", ".,|._", "2.5&2.5|9&9|6&6|2.5&2.5|0", "GST", 0.35, "080 5550 0###|98000 00###", "29AAAAA####A1Z5", "Bengaluru|Pune|Jaipur", Dmy, 0.4, 0.2),
         new("PK", "PKR", 2, 150, new[] { 5.0, 10, 1 }, 50, "en|en|en|ur|ur+en", "Rs.|PKR|Rs", ".,|._", "16|5|17|0", "GST|PST", 0.4, "042 3555 0###|0300 0000###", "000####-#", "Lahore|Karachi|لاہور", Dmy, 0, 0.35),
         new("MY", "MYR", 2, 3, new[] { 0.1, 0.05, 0.5 }, 1, "en|en|ms|en+ms", "RM|RM|MYR", ".,|._", "6|8|0|6", "SST|Service Tax", 0.4, "03-5550 0###|07-000 0###", "W10-0000-########", "Kuala Lumpur|Ipoh|Johor Bahru", Dmy),
@@ -60,7 +60,7 @@ public sealed class Style
     {
         C = c;
         _r = r;
-        var l = (langs ?? r.Word(c.Langs)).Split('+');
+        var l = r.Word(langs ?? c.Langs).Split('+');
         Lang = l[0];
         Lang2 = l.Length > 1 ? l[1] : "";
         Rtl = Lang is "ar" or "fa" or "ur" or "he";
@@ -132,9 +132,11 @@ public sealed class Style
         string k = lang + ":" + key;
         if (_said.TryGetValue(k, out var v)) return v;
         v = _r.Word(Words.Of(lang, key));
-        if (Caps && lang == Lang) v = v.ToUpperInvariant();
+        if (Caps && lang == Lang) v = Upper(v);
         return _said[k] = v;
     }
+
+    public string Upper(string v) => (Lang == "tr" ? v.Replace('i', 'İ').Replace('ı', 'I') : v).ToUpperInvariant();
 
     /// <summary>Numbers that are not money, in the shop's digits.</summary>
     public string D(string s) => AllDigits ? MoneyStyle.Script(s, M.Digits) : s;
