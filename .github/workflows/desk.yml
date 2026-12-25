@@ -328,16 +328,25 @@ jobs:
           $src = (Resolve-Path desk/publish/DaymanDeskSetup.exe).Path
           $dir = Join-Path $env:RUNNER_TEMP "names"; New-Item -ItemType Directory -Force $dir | Out-Null
           $copyAr = -join [char[]](0x0646, 0x0633, 0x062E, 0x0629)
-          $names = [ordered]@{
-            'DaymanDeskSetup-K7Q2M9.exe' = 'K7Q2M9'; 'DaymanDeskSetup-K7Q2M9XP2T.exe' = 'K7Q2M9XP2T'
-            'DaymanDeskSetup-K7Q2M9XP2T (1).exe' = 'K7Q2M9XP2T'; 'DaymanDeskSetup-K7Q2M9XP2T(12).exe' = 'K7Q2M9XP2T'
-            'DaymanDeskSetup-K7Q2M9XP2T_1.exe' = 'K7Q2M9XP2T'; 'DaymanDeskSetup-K7Q2M9XP2T - Copy.exe' = 'K7Q2M9XP2T'
-            'DaymanDeskSetup-K7Q2M9XP2T - Copy (2).exe' = 'K7Q2M9XP2T'; "DaymanDeskSetup-K7Q2M9XP2T - $copyAr.exe" = 'K7Q2M9XP2T'
-            'daymandesksetup-k7q2m9xp2t.exe' = 'K7Q2M9XP2T'; 'DaymanDeskSetup-K7Q2M9XP2T.exe.exe' = 'K7Q2M9XP2T'
-            'DaymanDeskSetup_K7Q2M9XP2T.exe' = 'K7Q2M9XP2T'; 'Copy of DaymanDeskSetup-K7Q2M9XP2T.exe' = 'K7Q2M9XP2T'
-            'DaymanDeskSetup (1).exe' = 'none'; 'DaymanDeskSetup - Copy.exe' = 'none'; 'DaymanDeskSetup-K7Q2M9X.exe' = 'none'
-            'DaymanDeskSetup-K7Q2M0.exe' = 'none'; 'setup.exe' = 'none'
-          }
+          $names = @(
+            @('DaymanDeskSetup-K7Q2M9.exe', 'K7Q2M9'),
+            @('DaymanDeskSetup-K7Q2M9XP2T.exe', 'K7Q2M9XP2T'),
+            @('DaymanDeskSetup-K7Q2M9XP2T (1).exe', 'K7Q2M9XP2T'),
+            @('DaymanDeskSetup-K7Q2M9XP2T(12).exe', 'K7Q2M9XP2T'),
+            @('DaymanDeskSetup-K7Q2M9XP2T_1.exe', 'K7Q2M9XP2T'),
+            @('DaymanDeskSetup-K7Q2M9XP2T - Copy.exe', 'K7Q2M9XP2T'),
+            @('DaymanDeskSetup-K7Q2M9XP2T - Copy (2).exe', 'K7Q2M9XP2T'),
+            @("DaymanDeskSetup-K7Q2M9XP2T - $copyAr.exe", 'K7Q2M9XP2T'),
+            @('daymandesksetup-k7q2m9xp2t.exe', 'K7Q2M9XP2T'),
+            @('DaymanDeskSetup-K7Q2M9XP2T.exe.exe', 'K7Q2M9XP2T'),
+            @('DaymanDeskSetup_K7Q2M9XP2T.exe', 'K7Q2M9XP2T'),
+            @('Copy of DaymanDeskSetup-K7Q2M9XP2T.exe', 'K7Q2M9XP2T'),
+            @('DaymanDeskSetup (1).exe', 'none'),
+            @('DaymanDeskSetup - Copy.exe', 'none'),
+            @('DaymanDeskSetup-K7Q2M9X.exe', 'none'),
+            @('DaymanDeskSetup-K7Q2M0.exe', 'none'),
+            @('setup.exe', 'none')
+          )
           function Check($file, $arg) {
             $psi = New-Object Diagnostics.ProcessStartInfo $file, $arg
             $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true
@@ -347,11 +356,12 @@ jobs:
             if ($o -notmatch "(?m)^start: DaymanDesk.exe $start\s*$") { throw "wrong start line for ${file}: $o" }
             return $code
           }
-          foreach ($n in $names.Keys) {
+          foreach ($pair in $names) {
+            $n, $want = $pair
             $f = Join-Path $dir $n; Copy-Item -LiteralPath $src $f
             $c = Check $f '--check'; Write-Host "$n -> $c"
             Remove-Item -LiteralPath $f
-            if ($c -ne $names[$n]) { throw "$n gave $c, not $($names[$n])" }
+            if ($c -ne $want) { throw "$n gave $c, not $want" }
           }
           # After a reboot the code comes as an argument (RunOnce).
           if ((Check $src '--check --code K7Q2M9XP2T') -ne 'K7Q2M9XP2T') { throw "--code not read" }

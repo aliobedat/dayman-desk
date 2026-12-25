@@ -75,7 +75,7 @@ sealed class PosWatch : IDisposable
             if (pid == Self || exe.ToLowerInvariant() is "spoolsv" or "svchost" or "system" or "splwow64" or "printisolationhost" or "services" or "lsass") return null;
             string? title = null;
             try { title = p.MainModule?.FileVersionInfo.ProductName?.Trim(); } catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }
-            return string.IsNullOrEmpty(title) || title!.Length > 40 ? exe : title;
+            return string.IsNullOrEmpty(title) || title!.Length > 40 || title.Contains("Windows") ? exe : title;
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return null; }
     }
