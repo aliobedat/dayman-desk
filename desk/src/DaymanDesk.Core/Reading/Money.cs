@@ -110,6 +110,7 @@ internal static class Money
         {
             char m = open.OrderByDescending(x => x.Value).First().Key;
             bool Speaks(string l) => langs.TryGetValue(l, out int n) && n > 0;
+            bool round = rows.All(row => row.Tokens.All(t => t.Kind != TokenKind.Number || t.Unit || t.Text.LastIndexOfAny(Seps) != t.Text.Length - 4 || t.Text.Length < 5 || t.Text.EndsWith("000", StringComparison.Ordinal)));
             bool ar = Speaks("ar"), other = langs.Any(l => l.Value > 0 && l.Key != "ar" && l.Key != "en");
             if (thousands.ContainsKey(m)) { }
             else if (currency == 3) { mark = m; h.Shown = true; }
@@ -117,7 +118,8 @@ internal static class Money
             else if (shop != null) { if (shop == 3) mark = m; }
             // No currency anywhere: the languages. Three decimals are printed in the Arab world and Tunisia, the others
             // part thousands. A page in English only may be from Amman or Jakarta: a guess, never sure.
-            else if (m == '.' && ar) mark = m;
+            // Only «5.000» and «145.000», and nothing tells whose money: both read well.
+            else if (m == '.' && ar) { mark = m; h.Unsure = round; h.Shown = !round; }
             // «2,690» in English is 2690. French prints it in Tunis (three decimals), Arabic in Baghdad and in Tunis.
             else if (m == ',' && !ar && !Speaks("fr") || other && !ar && m != ',') { }
             else { h.Unsure = true; if (m != '٬') mark = m; }
@@ -263,7 +265,7 @@ internal static class Money
                     // An integer is money with a currency or parted thousands; on a page that prints integer amounts also as
                     // the last number of a row, unless its label says it is another number (an invoice, a table, a count).
                     bool named = Labelled(hits[row.Index], i);
-                    money = separated && (h.Decimals == 0 || h.Short || named) || t.Currency && t.Text.Length <= 9;
+                    money = separated && (h.Decimals == 0 || h.Short || named) || t.Currency && t.Text.Length <= 9 && !NumberLabel(hits[row.Index], i);
                     // Above the first sure amount stands the shop's head, with its street numbers.
                     if (!money && (h.Decimals == 0 || h.Short) && row.Index >= sure && !dated && !(parted && t.Text.Length > 3 && !named))
                         money = t.Text.Length <= (h.Decimals == 0 ? 9 : 7) && (i == lastNumber || named) && !NumberLabel(hits[row.Index], i) && !(t.Text.Length == 4 && hits[row.Index].LastOrDefault(x => x.To < i).Role == Role.Card && h.Decimals > 0);

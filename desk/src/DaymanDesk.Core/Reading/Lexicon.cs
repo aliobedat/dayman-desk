@@ -12,6 +12,8 @@ internal enum Role
     InvoiceNo, ReceiptNo, SerialNo, InvoiceWord, ReceiptWord, No, Order, Other, Date, PrintTime,
     // The kind of paper.
     Copy, CustomerCopy, Refund, Policy, Report, Kitchen, PreBill, Check, Slip, Voucher,
+    // «Original invoice 5028»: the number of another paper, the one that is given back.
+    Origin,
 }
 
 /// <summary>One phrase of the lexicon found on a row: tokens From to To (inclusive).</summary>
@@ -36,12 +38,14 @@ internal static class Lexicon
     /// <summary>Every word of the lexicon with 5 letters or more, by length: what an OCR may have misread by one letter.</summary>
     static readonly Dictionary<int, List<string>> Words = new();
     static readonly HashSet<string> AllWords = new(StringComparer.Ordinal);
+    /// <summary>The words that tell a paper is no sale: an OCR page may have lost one letter of a five-letter one too.</summary>
+    static readonly HashSet<string> Alarms = new(StringComparer.Ordinal);
     const int MaxWords = 7;
 
     // Currencies by how many decimals they print (0: 12.500 is twelve thousand; 3: 12.500 is twelve and a half).
-    static readonly HashSet<string> Money0 = Set("idr|rp|iqd|دع|لل|krw|jpy|vnd|clp|cop|pyg|irr|toman|تومان|lbp|syp|ugx|tzs|rwf|xof|xaf|fcfa|cfa|gnf|mga|uzs|won|yen|khr|lak|mmk|dong|gs|crc|mnt|تومن");
+    static readonly HashSet<string> Money0 = Set("idr|rp|iqd|دع|لل|krw|jpy|vnd|clp|cop|pyg|irr|toman|تومان|lbp|syp|ugx|tzs|rwf|xof|xaf|fcfa|cfa|gnf|mga|uzs|won|yen|khr|lak|mmk|dong|gs|crc|mnt|تومن|vnđ|sum|soum|сум|сўм|amd|֏|đồng|đong|ريال ايراني");
     static readonly HashSet<string> Money3 = Set("jod|jd|jds|kwd|kd|bhd|bd|omr|ro|tnd|dt|lyd|دينار|دا|دك|دب|رع|دت|دل|فلس|fils");
-    static readonly HashSet<string> Money2 = Set("usd|eur|euro|euros|gbp|sar|sr|aed|dhs|dh|qar|qr|egp|le|mad|dzd|da|try|tl|inr|rs|pkr|npr|lkr|bdt|tk|myr|rm|sgd|php|thb|cny|rmb|hkd|twd|nt|aud|cad|nzd|zar|r|ngn|kes|ksh|ghs|mxn|brl|ars|pen|uyu|chf|sek|nok|dkk|pln|czk|huf|ron|bgn|rub|руб|р|uah|kzt|azn|gel|amd|ريال|درهم|جنيه|ليره|روپيه|روپے|रु|रुपये|us|jm|bs|etb|ils|nis|شيكل|يورو|دولار|جم|رس|رق|دج|دم|لس|ls|bam|rsd|mkd|mdl|byn|birr|soles|pesos");
+    static readonly HashSet<string> Money2 = Set("usd|eur|euro|euros|gbp|sar|sr|aed|dhs|dh|qar|qr|egp|le|mad|dzd|da|try|tl|inr|rs|pkr|npr|lkr|bdt|tk|myr|rm|sgd|som|сом|php|thb|cny|rmb|hkd|twd|nt|aud|cad|nzd|zar|r|ngn|kes|ksh|ghs|mxn|brl|ars|pen|uyu|chf|sek|nok|dkk|pln|czk|huf|ron|bgn|rub|руб|р|uah|kzt|azn|gel|amd|ريال|درهم|جنيه|ليره|روپيه|روپے|रु|रुपये|us|jm|bs|etb|ils|nis|شيكل|يورو|دولار|جم|رس|رق|دج|دم|لس|ls|bam|rsd|mkd|mdl|byn|birr|soles|pesos");
 
     static HashSet<string> Set(string s) => new(s.Split('|'), StringComparer.Ordinal);
 
@@ -66,6 +70,7 @@ internal static class Lexicon
                 // The first role listed in a language stands («subtotal», «sub total»: one phrase, of two words).
                 if (list.FirstOrDefault(p => p.Lang == head[0]) is { } same) { same.Words = Math.Max(same.Words, words.Count); continue; }
                 list.Add(new Phrase { Role = role, Lang = head[0], Words = words.Count, Shy = shy.Contains(head[0] + key) });
+                if (role is Role.Refund or Role.Copy or Role.Report or Role.PreBill) foreach (var w in words) if (w.Length == 5) Alarms.Add(w);
                 foreach (var w in words)
                     if (w.Length >= 5 && AllWords.Add(w)) { if (!Words.TryGetValue(w.Length, out var l)) Words[w.Length] = l = new(); l.Add(w); }
             }
@@ -165,6 +170,7 @@ internal static class Lexicon
     /// <summary>OCR: the lexicon word one letter away from this one, or the word itself.</summary>
     static string Nearest(string w)
     {
+        if (w.Length == 4 && w[0] >= 0x80) foreach (var x in Alarms) if (OneOff(w, x)) return x;
         if (w.Length < 5 || w.Length > 20 || AllWords.Contains(w)) return w;
         for (int d = 0; d < 3; d++)
         {

@@ -214,9 +214,9 @@ internal static class PageText
     {
         s = TextNormalizer.Normalize(s, lower: false);
         var sb = new StringBuilder(s.Length);
-        foreach (char ch in s)
+        for (int i = 0; i < s.Length; i++)
         {
-            char c = ch;
+            char c = s[i];
             if (c < 0x80) { sb.Append(c < ' ' ? ' ' : c); continue; }
             if (char.IsDigit(c)) { int d = CharUnicodeInfo.GetDecimalDigitValue(c); if (d >= 0) { sb.Append((char)('0' + d)); continue; } }
             switch (c)
@@ -232,12 +232,17 @@ internal static class PageText
                 case 'ø': sb.Append('o'); continue;
                 case 'Ø': sb.Append('O'); continue;
                 case 'ł': sb.Append('l'); continue;
+                // Vietnam's dong stands alone after its number.
+                case 'đ': case 'Đ': sb.Append(i > 0 && char.IsLetter(s[i - 1]) || i + 1 < s.Length && char.IsLetter(s[i + 1]) ? c == 'đ' ? "d" : "D" : " vnd"); continue;
+                case '円': sb.Append(" jpy "); continue;
+                case '원': sb.Append(i > 0 && char.IsLetter(s[i - 1]) || i + 1 < s.Length && char.IsLetter(s[i + 1]) ? "원" : " krw "); continue;
+                case '元': sb.Append(i > 0 && char.IsLetter(s[i - 1]) || i + 1 < s.Length && char.IsLetter(s[i + 1]) ? "元" : " cny "); continue;
                 case 'æ': sb.Append("ae"); continue;
                 case 'œ': sb.Append("oe"); continue;
                 case 'ё': sb.Append('е'); continue;
                 case 'Ё': sb.Append('Е'); continue;
                 case '−': case '–': case '—': case '‐': case '‑': sb.Append('-'); continue;
-                case '’': case '‘': case 'ʼ': case '´': sb.Append('\''); continue;
+                case '’': case '‘': case 'ʼ': case 'ʻ': case '´': case '`': sb.Append('\''); continue;
                 case '×': case '✕': case '✖': sb.Append('x'); continue;
                 case '。': sb.Append('.'); continue;
                 case '°': case 'º': case 'ª': sb.Append('o'); continue;
@@ -321,6 +326,9 @@ internal static class PageText
             }
             if (c < 0x80 && char.IsLetterOrDigit(c) && (i == 0 || !IsWordChar(s[i - 1]) && !char.IsDigit(s[i - 1]) && s[i - 1] != '.' && s[i - 1] != ',') && Code(s, i) is var n0 && n0 > 0)
             { Add(TokenKind.Code, i, i + n0); i += n0; continue; }
+            // «so'm»: Uzbekistan's money.
+            if (c is 's' or 'S' && i + 3 < s.Length && s[i + 2] == '\'' && s[i + 1] is 'o' or 'O' && s[i + 3] is 'm' or 'M' && (i + 4 >= s.Length || !IsWordChar(s[i + 4])) && (i == 0 || !IsWordChar(s[i - 1])))
+            { Add(TokenKind.Word, i, i + 4, "uzs"); i += 4; continue; }
             if (IsWordChar(c))
             {
                 int b = i;

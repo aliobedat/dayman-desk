@@ -46,6 +46,9 @@ public sealed class LearnedPlace
     /// </summary>
     public int Guesses { get; set; }
     public decimal Last { get; set; }
+    /// <summary>Of the rows with this very text, which one from the last; and how many rows with money stand under it.</summary>
+    public int Turn { get; set; }
+    public int? Tail { get; set; }
     /// <summary>The static rows of the paper it was last right on, as short marks: it speaks only for papers of that layout.</summary>
     public string Layout { get; set; } = "";
     /// <summary>Papers in a row without this place.</summary>
@@ -91,8 +94,8 @@ public sealed class ReaderMemory
     public List<LearnedNumber> Numbers { get; set; } = new();
     /// <summary>The last sale papers, newest last.</summary>
     public List<SeenPaper> Seen { get; set; } = new();
-    /// <summary>The static rows of a sale paper, and on how many of the last papers each was.</summary>
-    public Dictionary<string, int> Rows { get; set; } = new();
+    /// <summary>Headings that look like «no sale» on the papers the owner showed as his sales («DELIVERY ORDER»).</summary>
+    public List<string> Headings { get; set; } = new();
     /// <summary>Sale papers learned (counted up to 100).</summary>
     public int Sales { get; set; }
     /// <summary>Sales in a row that printed a number, and that did not.</summary>
@@ -110,7 +113,7 @@ public static class SmartReader
 {
     /// <summary>How many papers a till remembers, to know a reprint of one.</summary>
     const int SeenPapers = 60;
-    const int NumberPlaces = 40, StaticRows = 60;
+    const int NumberPlaces = 40;
 
     /// <summary>Everything one paper says.</summary>
     sealed class Reading
@@ -167,7 +170,7 @@ public static class SmartReader
         var r = new Reading { Total = best!, Codes = codes };
         r.Day = PaperReader.Day(r.Sheet, now, memory.AwaySeen >= 3 ? memory.Away : 0);
         r.Content = PaperReader.Content(r.Sheet, r.Total, r.Day);
-        r.Kind = PaperReader.Kind(r.Sheet, r.Total, codes);
+        r.Kind = PaperReader.Kind(r.Sheet, r.Total, codes, memory.Headings);
         if (r.Kind == PaperKind.Sale && Places.Negative(r.Sheet, memory)) r.Kind = PaperKind.Refund;
         r.Number = NumberReader.Read(r.Sheet, memory, codes, r.Content, r.Total, r.Day);
         return r;
@@ -185,7 +188,8 @@ public static class SmartReader
         var r = Reason(page, memory, now);
         if (r == null || r.Kind is not (PaperKind.Sale or PaperKind.Unknown)) return;
         var s = r.Sheet;
-        if (s.Habit.Shown && !s.Habit.Unsure && s.Exact) memory.Decimals = s.Habit.Decimals;
+        // (What the owner confirmed stays.)
+        if (s.Habit.Shown && !s.Habit.Unsure && s.Exact && !(memory.Decimals != null && memory.Totals.Any(p => p.Taught))) memory.Decimals = s.Habit.Decimals;
         // What the paper's own arithmetic proves, without the learned places.
         var bare = TotalReader.Read(s, null, r.Codes.Total);
         bool again = memory.Seen.Any(p => p.Paper == r.Content);
@@ -280,6 +284,8 @@ public static class SmartReader
         memory.Decimals ??= s.Habit.Decimals;
         Places.Learn(s, memory, amount.Units, at, taught: true);
         memory.TaughtNoNumber = invoiceRow < 0;
+        foreach (var h in PaperReader.Headings(s).Where(h => !memory.Headings.Contains(h)).Take(6).ToList()) memory.Headings.Add(h);
+        while (memory.Headings.Count > 12) memory.Headings.RemoveAt(0);
         foreach (var n in memory.Numbers) n.Taught = false;
         if (number != null)
         {
