@@ -30,12 +30,23 @@ static partial class Program
         Ps("Remove-NetFirewallRule -DisplayName 'e2e block'");
 
         // The router answers, the names do not: Windows asks for 12 seconds before it gives up.
-        Ps("Get-NetAdapter | Where-Object Status -eq 'Up' | Set-DnsClientServerAddress -ServerAddresses 192.0.2.1; Clear-DnsClientCache");
+        const string cards = "Get-NetIPInterface -AddressFamily IPv4 -ConnectionState Connected | Where-Object InterfaceAlias -notlike '*Loopback*' | ForEach-Object { try { Set-DnsClientServerAddress -InterfaceIndex $_.InterfaceIndex ";
+        Ps(cards + "-ServerAddresses 192.0.2.1 } catch { } }; Clear-DnsClientCache");
         Sick("no DNS", "dns", "internet answers by address only");
-        Ps("Get-NetAdapter | Where-Object Status -eq 'Up' | Set-DnsClientServerAddress -ResetServerAddresses; Clear-DnsClientCache");
+        Ps(cards + "-ResetServerAddresses } catch { } }; Clear-DnsClientCache");
+        Check("the names are back", Until(30, () => Dns.GetHostAddresses("daymanjo.com").Length > 0));
 
-        using (var page = Web(80, "HTTP/1.1 302 Found\r\nLocation: http://login.example/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
+        Ps("Stop-Service W3SVC -Force -ErrorAction SilentlyContinue");
+        using (var page = new HttpListener())
         {
+            page.Prefixes.Add("http://daymanjo.com:80/");
+            page.Prefixes.Add("http://www.msftconnecttest.com:80/");
+            page.Start();
+            new Thread(() =>
+            {
+                try { while (true) { var c = page.GetContext(); c.Response.Redirect("http://login.example/"); c.Response.Close(); } }
+                catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException or InvalidOperationException) { }
+            }) { IsBackground = true }.Start();
             Point(hosts, "daymanjo.com", "www.msftconnecttest.com");
             Sick("a login page of the network", "captive_portal");
         }
@@ -63,6 +74,12 @@ static partial class Program
         Run("reg.exe", @"add HKLM\SOFTWARE\OLEforRetail\ServiceOPOS\POSPrinter\TILL /f /reg:32");
         Sick("a POS that prints with OPOS", "pos_bypasses_windows", "opos printers: 1", args: "--no-paper");
         Run("reg.exe", @"delete HKLM\SOFTWARE\OLEforRetail /f /reg:32");
+        // No runner has a serial port: the NUL device stands in for one, held open by this program.
+        Environment.SetEnvironmentVariable("DAYMAN_TEST_COM", "NUL");
+        var port = CreateFile("NUL", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        Sick("a POS that holds a serial port", "pos_bypasses_windows", "NUL|SpoolE2E", args: "--no-paper");
+        CloseHandle(port);
+        Environment.SetEnvironmentVariable("DAYMAN_TEST_COM", null);
         Run("sc.exe", "create DFServ binPath= C:\\Windows\\System32\\cmd.exe start= demand DisplayName= DFServ");
         Sick("a PC that forgets everything", "reset_on_restart", "Deep Freeze");
         Run("sc.exe", "delete DFServ");
@@ -115,6 +132,10 @@ static partial class Program
         return JsonDocument.Parse(File.ReadAllText(file)).RootElement.Clone();
     }
 
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern IntPtr CreateFile(string name, uint access, uint share, IntPtr security, uint create, uint flags, IntPtr template);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+
     static bool Fixed(JsonElement r, string id) => r.GetProperty("findings").EnumerateArray().Any(f => f.GetProperty("id").GetString() == id && f.GetProperty("state").GetString() == "fixed");
 
     static string Ids(JsonElement r) => string.Join(", ", r.GetProperty("findings").EnumerateArray().Where(f => f.GetProperty("state").GetString() != "ok")
@@ -124,29 +145,6 @@ static partial class Program
     {
         File.WriteAllText(Hosts, hosts + "\r\n" + string.Join("\r\n", names.Select(n => "127.0.0.1 " + n)) + "\r\n");
         Ps("Clear-DnsClientCache");
-    }
-
-    /// <summary>A web server that says one thing to everybody.</summary>
-    static TcpListener Web(int port, string answer)
-    {
-        var l = new TcpListener(IPAddress.Loopback, port);
-        l.Start();
-        _ = System.Threading.Tasks.Task.Run(async () =>
-        {
-            while (true)
-            {
-                try
-                {
-                    using var c = await l.AcceptTcpClientAsync();
-                    var s = c.GetStream();
-                    _ = await s.ReadAsync(new byte[4096]);
-                    await s.WriteAsync(Encoding.ASCII.GetBytes(answer));
-                }
-                catch (IOException) { }
-                catch (Exception ex) when (ex is SocketException or ObjectDisposedException) { return; }
-            }
-        });
-        return l;
     }
 
     /// <summary>Port 443 with a certificate of its own for our name, as an antivirus or a company does it.</summary>

@@ -193,7 +193,7 @@ sealed class AutoSetup : IDisposable
         if (Examining || !_rt.Cfg.Current.Listen) return;
         var now = DateTimeOffset.UtcNow;
         bool waiting = _waitingSince != DateTimeOffset.MaxValue, waited = waiting && now - _waitingSince >= Patience;
-        if (Now == Step.Papers && waited && now - _lastExam >= (now - _waitingSince < TimeSpan.FromMinutes(15) ? LookAgain : LookRarely))
+        if (Now == Step.Papers && waited && (!_hints.NoPaper || now - _lastExam >= (now - _waitingSince < TimeSpan.FromMinutes(15) ? LookAgain : LookRarely)))
         {
             _hints.NoPaper = true;
             _ = ExamineAsync();

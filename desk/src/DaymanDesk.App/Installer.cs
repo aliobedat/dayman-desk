@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using DaymanDesk.Core;
 
 namespace DaymanDesk.App;
@@ -33,9 +34,32 @@ static class Installer
                 throw new SetupException("تعذّر نسخ البرنامج إلى Program Files. إن كانت نسخة قديمة تعمل فأغلقها من الأيقونة بجانب الساعة ثم أعد المحاولة.", ex.Message);
             }
         }
-        ScheduledTasks.Register(sh, InstalledExe, $"{Environment.UserDomainName}\\{Environment.UserName}");
+        ScheduledTasks.Register(sh, InstalledExe, TillUser);
         AddShortcut(sh, log);
     }
+
+    /// <summary>
+    /// The account the till is signed in with: the logon task is its own, also when somebody typed an administrator's name and
+    /// password for the setup (the doctor then says that this account must become an administrator).
+    /// </summary>
+    public static string TillUser => SessionUser() is { } s && !s.Name.Equals(Environment.UserName, StringComparison.OrdinalIgnoreCase)
+        ? $"{s.Domain}\\{s.Name}" : $"{Environment.UserDomainName}\\{Environment.UserName}";
+
+    /// <summary>Who is signed in at this screen; null when Windows does not say (a service).</summary>
+    public static (string Domain, string Name)? SessionUser()
+    {
+        string name = Ask(5 /* WTSUserName */), domain = Ask(7 /* WTSDomainName */);
+        return name.Length == 0 ? null : (domain.Length == 0 ? Environment.MachineName : domain, name);
+
+        static string Ask(int what)
+        {
+            if (!WTSQuerySessionInformation(IntPtr.Zero, -1, what, out var p, out _)) return "";
+            try { return Marshal.PtrToStringUni(p) ?? ""; } finally { WTSFreeMemory(p); }
+        }
+    }
+
+    [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode)] static extern bool WTSQuerySessionInformation(IntPtr server, int session, int what, out IntPtr text, out int bytes);
+    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr p);
 
     const string UninstallKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\DaymanDesk";
 

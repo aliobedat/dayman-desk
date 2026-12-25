@@ -339,7 +339,7 @@ public static class Doctor
         var other = all.FirstOrDefault(p => p.OtherPc != null);
         // A printer of another PC: its jobs wait in the queue there, so Desk belongs there.
         if (other != null && (real.Count == 0 || (f.NoPaper && other.Default)))
-            return P(PrinterShared, $"الطابعة موصولة بجهاز آخر اسمه «{other.OtherPc}»", $"شغّل ملف التثبيت على الجهاز «{other.OtherPc}» بدل هذا الجهاز.", "printer shared by another pc");
+            return P(PrinterShared, $"الطابعة موصولة بجهاز آخر اسمه «{other.OtherPc}»", $"نزّل ملف تثبيت جديداً من لوحة التحكم وشغّله على الجهاز «{other.OtherPc}»، ثم أزل دايماً ديسك من هذا الجهاز.", "printer shared by another pc");
         if (real.Count == 0)
             return all.Any(p => p.Virtual)
                 ? P(NoPrinter, "لا توجد طابعة فواتير على هذا الجهاز", "الموجود يحفظ ملفات فقط (مثل PDF). ثبّت طابعة الفواتير في Windows وجرّب ورقة منها، ثم أعد الفحص.", $"{all.Count} virtual printers only")
@@ -400,7 +400,7 @@ public static class Doctor
                 "أعدنا تشغيل دايماً ديسك التلقائي مع الجهاز");
         if (f.Freezers.Count > 0 && !f.SurvivedRestart)
             return P(ResetOnRestart, $"البرنامج «{f.Freezers[0]}» يمسح كل جديد عند إعادة تشغيل الجهاز",
-                $"أوقف الحماية في «{f.Freezers[0]}»، شغّل ملف التثبيت، ثم أعد الحماية. إن لم تعرف كلمة مروره فاسأل من جهّز الجهاز.", "freezer: " + string.Join(", ", f.Freezers));
+                $"أوقف الحماية في «{f.Freezers[0]}»، ثم نزّل ملف تثبيت جديداً من لوحة التحكم وشغّله، ثم أعد الحماية. إن لم تعرف كلمة مروره فاسأل من جهّز الجهاز.", "freezer: " + string.Join(", ", f.Freezers));
         return null;
     }
 

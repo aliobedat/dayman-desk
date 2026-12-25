@@ -118,8 +118,6 @@ sealed class DoctorPc : IDoctorPc
     }
 
     [DllImport("kernel32.dll")] static extern ulong GetTickCount64();
-    [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode)] static extern bool WTSQuerySessionInformation(IntPtr server, int session, int what, out IntPtr text, out int bytes);
-    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr p);
 
     /// <summary>
     /// The Windows account the till is signed in with, when it is not the one this program runs as: somebody typed an
@@ -127,10 +125,8 @@ sealed class DoctorPc : IDoctorPc
     /// </summary>
     static string? OtherAccount()
     {
-        if (!WTSQuerySessionInformation(IntPtr.Zero, -1, 5 /* WTSUserName */, out var p, out _)) return null;
-        string? name;
-        try { name = Marshal.PtrToStringUni(p); } finally { WTSFreeMemory(p); }
-        return string.IsNullOrEmpty(name) || name!.Equals(Environment.UserName, StringComparison.OrdinalIgnoreCase) || Environment.UserName.Equals("SYSTEM", StringComparison.OrdinalIgnoreCase) ? null : name;
+        var name = Installer.SessionUser()?.Name;
+        return name == null || name.Equals(Environment.UserName, StringComparison.OrdinalIgnoreCase) || Environment.UserName.Equals("SYSTEM", StringComparison.OrdinalIgnoreCase) ? null : name;
     }
 
     public static DateTime StartedUtc => DateTime.UtcNow - TimeSpan.FromMilliseconds(GetTickCount64());
@@ -260,7 +256,7 @@ sealed class DoctorPc : IDoctorPc
                 return true;
             case Doctor.TasksMissing:
                 if (!File.Exists(Installer.InstalledExe)) return false;
-                ScheduledTasks.Register(_shell, Installer.InstalledExe, $"{Environment.UserDomainName}\\{Environment.UserName}");
+                ScheduledTasks.Register(_shell, Installer.InstalledExe, Installer.TillUser);
                 return true;
             case Doctor.Tls:
                 return Roots.Add();

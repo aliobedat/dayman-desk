@@ -115,6 +115,10 @@ static partial class Program
         Check("after the restart it pairs with the same code", Until(60, () => _server.Of("/pair").Count > 0) && _server.Of("/pair")[0].GetProperty("code").GetString() == code);
         Check("and listens", Until(40, () => Stages().Contains("listening")), string.Join(" ", Stages()));
         Check("the window is there for the owner", Until(20, () => Button("اطبع فاتورتين من برنامج الكاشير") != IntPtr.Zero));
+        var clock = Stopwatch.StartNew();
+        Check("a minute without a receipt: it says what to do", Until(90, () => Button("لم تصل أي فاتورة إلى Windows") != IntPtr.Zero));
+        Say($"   after {clock.Elapsed.TotalSeconds:0} s");
+        Shot("e2e-no-paper");
         Process.Start(new ProcessStartInfo(Path.Combine(Installed, "DaymanDesk.exe"), "--uninstall") { UseShellExecute = false });
         if (Until(30, () => Button("نعم") != IntPtr.Zero)) Press("نعم");
         if (Until(60, () => Button("حسناً") != IntPtr.Zero)) Press("حسناً");

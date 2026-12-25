@@ -125,7 +125,9 @@ sealed class PosWatch : IDisposable
     public static void SerialHolders(ConcurrentBag<string> found)
     {
         var ports = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); // \Device\Serial0 -> COM1
-        foreach (var com in System.IO.Ports.SerialPort.GetPortNames())
+        // CI has no serial port: there another device stands in for one.
+        var stand = Environment.GetEnvironmentVariable("CI") == "true" ? Environment.GetEnvironmentVariable("DAYMAN_TEST_COM") : null;
+        foreach (var com in stand != null ? new[] { stand } : System.IO.Ports.SerialPort.GetPortNames())
         {
             var sb = new StringBuilder(512);
             if (QueryDosDevice(com, sb, sb.Capacity) > 0) ports[sb.ToString()] = com;
