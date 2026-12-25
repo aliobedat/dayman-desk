@@ -34,8 +34,12 @@ public static class Shops
         ("Water", "ماء", 0.350m), ("Shawarma", "شاورما عربي", 1.750m), ("Salad", "سلطة", 1.100m), ("Orange juice", "عصير برتقال", 0.900m),
     };
 
+    /// <summary>Every customer buys the same.</summary>
+    public static volatile bool Same;
+
     static List<(int Item, int Count)> Basket(int no)
     {
+        if (Same) no = 7;
         var o = new List<(int, int)>();
         for (int i = 0; i < 2 + no % 4; i++) o.Add(((no * 3 + i * (1 + no % 3 * 2)) % Goods.Length, 1 + (no + i * 2) % 3));
         return o.GroupBy(x => x.Item1).Select(g => (g.Key, g.Sum(x => x.Item2))).ToList();

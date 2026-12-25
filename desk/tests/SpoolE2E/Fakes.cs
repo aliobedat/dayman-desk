@@ -168,11 +168,13 @@ sealed class FakePrinter
     /// <summary>How the paper begins, when nothing on it is known.</summary>
     public string Head() => "begins " + BitConverter.ToString(Bytes.Take(300).ToArray()).Replace("-", "");
 
-    /// <summary>The invoice number inside a signed QR (docs/desk-api.md: 13 bytes, then the number).</summary>
+    /// <summary>The invoice number inside a signed QR (docs/desk-api.md: 13 bytes, then the number), marked when its amount is not what that receipt cost.</summary>
     internal static string InvoiceOf(string payload)
     {
         string s = payload.Replace('-', '+').Replace('_', '/');
         var b = Convert.FromBase64String(s.PadRight((s.Length + 3) / 4 * 4, '='));
-        return Encoding.UTF8.GetString(b, 13, b.Length - 13);
+        string no = Encoding.UTF8.GetString(b, 13, b.Length - 13);
+        long fils = (long)b[7] << 24 | (long)b[8] << 16 | (long)b[9] << 8 | b[10];
+        return int.TryParse(no, out int n) && Program.Due(n) is { } total && fils != (long)(total * 1000) ? $"{no}!{fils}" : no;
     }
 }

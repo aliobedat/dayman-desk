@@ -31,7 +31,9 @@ static partial class Program
     static int _failed, _passed, _skipped;
     static FakeServer _server = null!;
     /// <summary>Every sale printed: its number and what the server must get.</summary>
-    static readonly Dictionary<int, decimal> Printed = new();
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<int, decimal> Printed = new();
+    /// <summary>What the receipt with this number cost.</summary>
+    internal static decimal? Due(int no) => Printed.TryGetValue(no, out var total) ? total : null;
     static readonly Dictionary<string, int> Next = new();
 
     static int Main(string[] args)

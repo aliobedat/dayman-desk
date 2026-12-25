@@ -34,31 +34,61 @@ static partial class Program
         Check("the printers are read", Until(60, () => tills.All(t => (Attributes()[t.Name] & 0x100) != 0) && _server.Of("/codes").Count > 0));
         foreach (var t in tills) { _raw = t.Raw; Learn(t.Name, t.Paper); Order(t.Name, t.Paper); t.Paper.Tear(); }
 
-        int wrong = 0, normal = 0, normalSlips = 0;
-        foreach (var t in tills)
-            foreach (var (gap, count) in new[] { (0, 24), (50, 24), (250, 40), (1000, t.Raw ? 100 : 60) })
+        int wrong = 0, normal = 0, normalSlips = 0, busy = 0, busySlips = 0;
+        void Measure(List<(string Name, FakePrinter Paper, bool Raw, string Speed)> on, string what, int gap, int count, bool usual)
+        {
+            string log = DeskLog();
+            int calls = _server.Sold.Count;
+            var sent = on.ToDictionary(t => t.Name, _ => new List<int>());
+            for (int i = 0; i < count; i++)
+            {
+                foreach (var t in on) { _raw = t.Raw; sent[t.Name].Add(Print(t.Name)); }
+                Thread.Sleep(gap);
+            }
+            Until(240, () => on.All(t => Jobs(t.Name).Count == 0));
+            foreach (var t in on)
             {
                 _raw = t.Raw;
-                string log = DeskLog();
-                int calls = _server.Sold.Count;
-                var sent = new List<int>();
-                for (int i = 0; i < count; i++) { sent.Add(Print(t.Name)); Thread.Sleep(gap); }
-                Until(240, () => Jobs(t.Name).Count == 0);
                 Settle(t.Paper, 2500);
                 var order = t.Raw ? Order(t.Name, t.Paper) : Logged(2 * count, () => Order(t.Name, t.Paper));
                 t.Paper.Tear();
-                int slips = order.Count(x => x[0] == 'Q'), under = Enumerable.Range(0, order.Count).Count(i => order[i][0] == 'Q' && (i == 0 || order[i - 1] != "R" + order[i][1..]));
-                int registered = _server.Sold.Skip(calls).Select(s => s.Invoice).Distinct().Count(no => sent.Contains(int.Parse(no)));
-                bool all = sent.All(no => order.Contains("R" + no));
+                // A receipt has its slip when the QR right behind it carries its own number and amount; the same slip twice counts once.
+                var mine = Enumerable.Range(1, Math.Max(0, order.Count - 1)).Where(i => order[i][0] == 'Q' && order[i - 1] == "R" + order[i][1..]).Select(i => order[i]).ToList();
+                int all = order.Count(x => x[0] == 'Q'), slips = mine.Distinct().Count(), twice = order.Where(x => x[0] == 'Q').GroupBy(x => x).Sum(g => g.Count() - 1), under = all - slips - twice;
+                Until(60, () => sent[t.Name].All(no => _server.Sold.Skip(calls).Any(s => s.Invoice == no.ToString())));
+                int registered = _server.Sold.Skip(calls).Select(s => s.Invoice).Distinct().Count(no => sent[t.Name].Contains(int.Parse(no)));
+                bool came = sent[t.Name].All(no => order.Count(x => x == "R" + no) == 1);
                 var why = Regex.Matches(DeskLog()[Math.Min(log.Length, DeskLog().Length)..], @"slip: (?:\d+ )?for job \d+ not printed: ([^\r\n]*)")
                     .Select(m => m.Groups[1].Value).GroupBy(x => x).Select(g => $"{g.Key} x{g.Count()}");
-                Say($"COVERAGE | {t.Speed} | {gap} ms apart | {count} receipts | registered {registered} | slips {slips} ({100.0 * slips / count:0.0}%) | under another receipt {under} | {string.Join("; ", why)}");
-                Check($"{t.Speed}, {gap} ms: every receipt came out, no slip under another one", under == 0 && all, string.Join(" ", order.Take(80)));
+                string name = $"{t.Speed}{(what.Length > 0 ? ", " + what : "")}";
+                Say($"COVERAGE | {name} | {gap} ms apart | {count} receipts | registered {registered} | right slips {slips} ({100.0 * slips / count:0.0}%) | missing {count - slips} | wrong {under} | twice {twice} | {string.Join("; ", why)}");
+                Check($"{name}, {gap} ms: every receipt came out once, no slip under another one or twice", under == 0 && twice == 0 && came, string.Join(" ", order.Take(80)));
                 wrong += under;
-                if (gap >= 1000) { normal += count; normalSlips += slips; }
+                if (usual) { normal += count; normalSlips += slips; } else { busy += count; busySlips += slips; }
             }
+        }
+
+        foreach (var t in tills)
+            foreach (var (gap, count) in new[] { (0, 24), (50, 24), (250, 40), (1000, t.Raw ? 100 : 60) }) Measure(new() { t }, "", gap, count, usual: gap >= 1000);
+        Measure(tills, "all printers at once", 1000, 20, usual: true);
+        var two = tills.Where(t => t.Speed.EndsWith("1 s a receipt") || t.Speed == "text, 0.1 s").ToList();
+        Shops.Same = true;
+        Measure(two, "all the same amount", 1000, 20, usual: true);
+        Measure(two, "all the same amount", 50, 12, usual: false);
+        Shops.Same = false;
+        _server.NoReceipts = true;
+        var back = Task.Run(() => { Thread.Sleep(45_000); _server.NoReceipts = false; });
+        Measure(two, "our server down", 1000, 20, usual: true);
+        back.Wait();
+        // Twice as many threads that only burn time as there are processors.
+        bool burn = true;
+        for (int i = 0; i < Environment.ProcessorCount * 2; i++) new Thread(() => { while (Volatile.Read(ref burn)) { } }) { IsBackground = true }.Start();
+        Measure(two, "every processor busy", 1000, 20, usual: false);
+        Measure(two, "every processor busy", 50, 12, usual: false);
+        Volatile.Write(ref burn, false);
         KillDesk();
         Say($"COVERAGE normal use (a second or more between receipts): {normalSlips} of {normal} ({100.0 * normalSlips / normal:0.00}%), wrong {wrong}");
+        Say($"COVERAGE under pressure: {busySlips} of {busy} ({100.0 * busySlips / busy:0.00}%)");
         Check("normal use: at least 99.5% of the receipts have their slip", normalSlips >= 0.995 * normal);
         Say($"===== {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
