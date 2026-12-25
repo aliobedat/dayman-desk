@@ -32,13 +32,23 @@ internal static class Places
         return Math.Abs(x - y) > 0.05 ? x.CompareTo(y) : b.Wins.CompareTo(a.Wins);
     }
 
-    /// <summary>Half of the static rows of the paper it was learned on are here too.</summary>
+    /// <summary>Half of the static rows of the paper it was learned on are here too; of those common to several papers, two thirds.</summary>
     static bool SameLayout(Sheet s, LearnedPlace p)
     {
         if (p.Layout.Length == 0) return true;
         var here = new HashSet<string>(Marks(s));
         var there = p.Layout.Split(' ');
-        return there.Count(here.Contains) * 2 >= there.Length || !s.Exact;
+        int both = there.Count(here.Contains);
+        return !s.Exact || (p.Wins + p.Guesses >= 2 ? both * 3 >= there.Length * 2 : both * 2 >= there.Length);
+    }
+
+    /// <summary>The largest part of a known sale's rows that this paper has too, 1 when no sale is known yet.</summary>
+    public static double Alike(Sheet s, ReaderMemory memory)
+    {
+        var known = memory.Totals.Where(p => p.Layout.Length > 0 && (p.Taught || p.Wins >= 2)).ToList();
+        if (known.Count == 0) return 1;
+        var here = new HashSet<string>(Marks(s));
+        return known.Max(p => p.Layout.Split(' ') is var l ? (double)l.Count(here.Contains) / l.Length : 0);
     }
 
     /// <summary>The rows whose text is the same on every paper (letters without a price), each as four letters and digits.</summary>
@@ -117,7 +127,16 @@ internal static class Places
         return Pick(s, rows.OrderBy(r => Math.Abs(all.Count - 1 - all.IndexOf(r) - p.Turn)).ThenBy(r => Math.Abs(FromEnd(r) - p.FromEnd)).First(), p.Taught, p.Nth);
     }
 
-    static List<Amount> Of(Sheet s, int r) => s.ByRow[r].Where(a => a.Units > 0 && !a.Negative).ToList();
+    /// <summary>The amounts a row may give. One in brackets, or with more of the label after it, is a remark when another stands alone.</summary>
+    static List<Amount> Of(Sheet s, int r)
+    {
+        var l = s.ByRow[r].Where(a => a.Units > 0 && !a.Negative).ToList();
+        if (l.Count < 2) return l;
+        var t = s.Rows[r].Tokens;
+        var alone = l.Where(a => !a.Token.Remark && !(t.Take(a.At).Any(Label) && t.Skip(a.At + 1).Any(Label))).ToList();
+        return alone.Count > 0 ? alone : l;
+        static bool Label(Token x) => x.Kind == TokenKind.Word && x.Canon.Length > 1 && !Lexicon.IsCurrency(x.Text);
+    }
 
     /// <summary>How many amounts of the row stand after this value.</summary>
     static int NthOf(Sheet s, int r, long value)
@@ -134,7 +153,7 @@ internal static class Places
         if (s.Costs(r) is { } costs) return costs;
         if (nth > 0 && nth < l.Count) return l[l.Count - 1 - nth];
         if (nth == 0 && l.Count > 0) return l[l.Count - 1];
-        if (l.Count == 0 && any) l = s.Amounts.Where(a => a.Row == r && a.Units > 0 && !a.Token.Unit).ToList();
+        if (l.Count == 0 && any) l = s.Numbers[r].Where(a => a.Units > 0 && !a.Token.Unit).ToList();
         return l.Count == 0 ? null : l.FirstOrDefault(a => a.Role is Role.Grand) ?? l.FirstOrDefault(a => a.Role is Role.Total && !a.Borrowed) ?? l[l.Count - 1];
     }
 

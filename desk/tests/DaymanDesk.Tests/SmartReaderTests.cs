@@ -494,6 +494,41 @@ public static class SmartReaderTests
         Assert.True(last.TotalCertain && last.Total == 11.40m, "the shown row gives its amount " + last.Total);
     }
 
+    // ---- Money in two columns ----
+
+    public static void TestDinarsAndFilsInTwoColumns()
+    {
+        string[] Form(string head, params string[] rows) => new[] { "محلات البركة", "فاتورة رقم 5512", "25/12/2026 18:00", head }.Concat(rows).ToArray();
+        Sure(3.600m, "5512", Page(Form("البيان        الكمية    دينار    فلس", "شاي              1         1       200", "سكر              2         2       400", "المجموع                    3       600")), "dinar then fils");
+        Sure(3.600m, "5512", Page(Form("Item          Qty      Fils     JD", "Tea            1        200      1", "Sugar          2        400      2", "Total                   600      3")), "fils then dinar");
+        Sure(12.050m, "5512", Page(Form("البيان       دينار   فلس     دينار   فلس", "قهوة  2       2      500      5      000", "كعك   3       2      350      7      050", "المجموع                     12      050")), "a price and an amount, each in two");
+        Sure(14.75m, "5512", Page(Form("الصنف        ريال    هللة", "عصير          4      25", "فطيرة        10      50", "الاجمالي     14      75")), "two digits");
+        Sure(5.200m, "5512", Page("محلات البركة", "فاتورة رقم 5512", "25/12/2026 18:00", "المبلغ المطلوب  5 دينار و 200 فلس", "نقدا  5 دينار و 200 فلس"), "in words");
+    }
+
+    public static void TestTwoColumnsWithoutAHeader()
+    {
+        // The header is lost: 600 adds up as well as 3.600, so neither is sure.
+        string[] Form(int no, int a, int b) => new[]
+        {
+            "محلات البركة", "فاتورة رقم " + no, $"25/12/2026 18:{no % 60:00}", $"شاي        {a / 1000}    {a % 1000:000}", $"سكر        {b / 1000}    {b % 1000:000}", $"المجموع    {(a + b) / 1000}    {(a + b) % 1000:000}",
+        };
+        var m = new ReaderMemory();
+        for (int i = 0; i < 9; i++) { var r = Print(m, Form(5510 + i, 1200 + 10 * i, 2400 + 25 * i)); Assert.True(!r.TotalCertain || r.Total == (3600 + 35 * i) / 1000m, "paper " + (i + 1) + " " + r.Total + " " + r.TotalWhy); }
+        // Printed again in one piece.
+        Sure(3.600m, "5512", Page(Form(5512, 1200, 2400).Append("نقدا   3.600").ToArray()), "whole on another row");
+        // The owner shows the row: its two cells are one amount, there and on later papers.
+        var shown = new ReaderMemory();
+        Assert.True(SmartReader.Teach(Page(Form(5520, 1200, 2400)), 1, 5, shown, Now), "shown");
+        shown = JsonSerializer.Deserialize<ReaderMemory>(JsonSerializer.Serialize(shown))!;
+        Sure(8.050m, "5521", Page(Form(5521, 3750, 4300)), "the next paper", shown);
+        // A shop of whole numbers whose total's row counts its things is no such form.
+        var dinars = new ReaderMemory();
+        string[] Whole(int no, int q) => new[] { "كشك النهر", "فاتورة رقم " + no, $"25/12/2026 18:{no % 60:00}", $"{q * 250}    250    {q}    شاي", $"{q * 250}    {q}    المجموع" };
+        Assert.True(SmartReader.Teach(Page(Whole(70, 2)), 1, 4, dinars, Now), "shown a whole number");
+        Sure(750m, "71", Page(Whole(71, 3)), "three things of 250", dinars);
+    }
+
     // ---- After the total ----
 
     public static void TestWhatIsTakenOffAfterTheTotal()
@@ -547,9 +582,10 @@ public static class SmartReaderTests
         lines.Add($"TOTAL   {sum:0.00}");
         var page = Page(lines.ToArray());
         Read(page);
-        var w = Stopwatch.StartNew();
-        for (int i = 0; i < 5; i++) Read(page);
-        Assert.True(w.ElapsedMilliseconds / 5 < 150, "300 rows in " + w.ElapsedMilliseconds / 5 + " ms");
+        // The best of some: other programs of the build machine cost time too.
+        double best = double.MaxValue;
+        for (int i = 0; i < 20; i++) { var w = Stopwatch.StartNew(); Read(page); best = Math.Min(best, w.Elapsed.TotalMilliseconds); }
+        Assert.True(best < 100, $"300 rows in {best:0} ms");
         Sure(sum, "77", page, "300 rows");
     }
 

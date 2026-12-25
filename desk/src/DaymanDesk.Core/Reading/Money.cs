@@ -126,6 +126,8 @@ internal static class Money
             if (mark != '\0') Add(digits, 3, open[m]);
         }
         else if (mark != '\0' && open.TryGetValue(mark, out int o)) Add(digits, 3, o);
+        // «3 600» in Arabic with no currency: 3600, or a dinar's column beside the fils.
+        else if (mark == '\0' && currency < 0 && shop == null && langs.TryGetValue("ar", out int arabic) && arabic > 0 && !(langs.TryGetValue("fr", out int french) && french > 0) && rows.Any(row => row.Tokens.Any(t => t.Spaced))) h.Unsure = true;
         h.Mark = mark;
         if (mark != '\0' && digits.Count > 0)
         {
@@ -248,7 +250,8 @@ internal static class Money
         for (int i = 0; i < sure; i++) if (hits[i].Any(x => x.Role is Role.Date or Role.InvoiceNo or Role.ReceiptNo or Role.InvoiceWord or Role.Order or Role.Other or Role.Item)) head = i + 1;
         sure = Math.Min(sure, head);
         // «7,000» and «12,500» on the page: a bare 824840 is another number.
-        bool parted = h.Decimals == 0 && rows.Sum(row => row.Tokens.Count(t => t.Kind == TokenKind.Number && t.Text.IndexOfAny(Seps) > 0)) >= 2;
+        var ends = rows.Select(row => row.Tokens.LastOrDefault(t => t.Kind == TokenKind.Number && !t.Unit)).Where(t => t is { Text.Length: > 3 }).ToList();
+        bool parted = h.Decimals == 0 && ends.Count(t => t!.Text.IndexOfAny(Seps) > 0) is var with && with >= 2 && with * 2 > ends.Count;
         foreach (var row in rows)
         {
             bool dated = row.Tokens.Any(t => t.Kind is TokenKind.Date or TokenKind.Time);
@@ -264,7 +267,8 @@ internal static class Money
                 {
                     // An integer is money with a currency or parted thousands; on a page that prints integer amounts also as
                     // the last number of a row, unless its label says it is another number (an invoice, a table, a count).
-                    bool named = Labelled(hits[row.Index], i);
+                    // («TOTAL  2  500»: the first one is a count.)
+                    bool named = Labelled(hits[row.Index], i) && !(i + 1 < row.Tokens.Count && row.Tokens[i + 1].Kind == TokenKind.Number && t.Text.Length <= 3);
                     money = separated && (h.Decimals == 0 || h.Short || named) || t.Currency && t.Text.Length <= 9 && !NumberLabel(hits[row.Index], i);
                     // Above the first sure amount stands the shop's head, with its street numbers.
                     if (!money && (h.Decimals == 0 || h.Short) && row.Index >= sure && !dated && !(parted && t.Text.Length > 3 && !named))
