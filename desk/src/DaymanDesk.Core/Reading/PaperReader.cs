@@ -250,7 +250,8 @@ internal static class PaperReader
                 if (hits.Any(h => h.Role is Role.Copy or Role.CustomerCopy or Role.Points or Role.Balance or Role.Debt) || dated && hits.Any(h => h.Role == Role.PrintTime)) continue;
                 // The time of the reprint under its mark.
                 if (row.Index > 0 && s.Hits[row.Index - 1].Any(h => h.Role == Role.Copy) && row.Tokens.All(t => t.Kind is TokenKind.Date or TokenKind.Time || t.Kind == TokenKind.Word && t.Canon.Length <= 2)) continue;
-                foreach (char c in row.Text) if (char.IsLetterOrDigit(c)) sb.Append(char.ToLowerInvariant(c));
+                // (In any order: two prints may lay the words of an Arabic and English row differently.)
+                foreach (var word in row.Tokens.Select(t => t.Text.ToLowerInvariant()).OrderBy(w => w, StringComparer.Ordinal)) foreach (char c in word) if (char.IsLetterOrDigit(c)) sb.Append(c);
                 sb.Append('\n');
             }
         else sb.Append(total.Value).Append('|').Append(day.Time?.ToString("yyyyMMddHHmm", CultureInfo.InvariantCulture));

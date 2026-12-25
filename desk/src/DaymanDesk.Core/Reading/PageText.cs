@@ -552,7 +552,7 @@ internal static class PageText
         }
     }
 
-    static double Gap(Token a, Token b) => Math.Max(b.X - a.Right, a.X - b.Right);
+    public static double Gap(Token a, Token b) => Math.Max(b.X - a.Right, a.X - b.Right);
 
     static readonly Regex Digits = new(@"[A-Za-z]*\d[\w.,:/\-٬']*", RegexOptions.Compiled);
 

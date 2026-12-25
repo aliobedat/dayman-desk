@@ -242,6 +242,9 @@ internal sealed class Sheet
             return (Resolve(mine, a, count), shared);
         }
         bool wordsBefore = row.Tokens.Take(k).Any(t => t.Kind == TokenKind.Word && !Lexicon.IsCurrency(t.Text));
+        // «يلامجالا 26,400 DT Total TTC»: before it the same label in letters that cannot be read.
+        if (wordsBefore && ByRow[a.Row].Count == 1 && row.Tokens.Take(k).All(t => t.Kind != TokenKind.Word || Lexicon.IsCurrency(t.Text) || t.Text[0] >= 0x590)
+            && hits.Any(h => h.From > k) && hits.Where(h => h.From > k).All(h => row.Tokens[h.From].Text[0] < 0x250)) wordsBefore = false;
         if (!wordsBefore && ByRow[a.Row].Count > 0 && ByRow[a.Row][0] == a)
         {
             int next = row.Tokens.FindIndex(k + 1, t => t.Kind == TokenKind.Number);

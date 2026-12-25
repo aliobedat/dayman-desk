@@ -401,7 +401,7 @@ internal sealed class Arithmetic
                     bool step = sums.Contains(col[i].Units);
                     // «INVOICE 5.000, OLD 20.000, NEW 25.000»: the items' total and something that is no charge.
                     if (step && !col.Skip(i + 1).Take(k - i - 1).All(a => ModRole(a.Role) || a.Negative || RateOf(a.Units, col[i].Units) > 0)) { Add(ProofKind.Foot, sum, luck, "more than the total"); continue; }
-                    Add(step ? ProofKind.Foot : ProofKind.Items, sum, luck, (k - i) + " rows above");
+                    Add(step ? ProofKind.Foot : ProofKind.Items, sum, luck, (k - i) + " rows above", !step && i == 0 && variant == 1);
                     if (step) Step(col[i].Units, sum, luck); else sums.Add(sum);
                 }
             }

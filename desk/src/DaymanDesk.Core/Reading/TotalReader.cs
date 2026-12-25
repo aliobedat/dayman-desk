@@ -93,7 +93,8 @@ internal static class TotalReader
         found.Best = best;
         found.Value = best.Value;
         // Without a word the last row of the value: the first one may be an item.
-        var shown = best.Word > 0 ? best.At.OrderByDescending(Word).ThenBy(a => a.Row).First() : best.At.OrderByDescending(a => a.Row).First();
+        // Nor is it a payment's row when it stands elsewhere: another sale is paid in two ways.
+        var shown = best.Word > 0 ? best.At.OrderBy(a => a.Role is Role.Paid or Role.Cash or Role.Card).ThenByDescending(Word).ThenBy(a => a.Row).First() : best.At.OrderByDescending(a => a.Row).First();
         found.Row = shown.Token.PageRow;
         found.SheetRow = shown.Row;
         found.Why = string.Join("; ", best.Proofs.Values.OrderByDescending(p => p.Strength).Select(p => p.Why).Concat(best.Word >= 1.5 ? new[] { "word" } : Array.Empty<string>()));
@@ -134,7 +135,7 @@ internal static class TotalReader
             // OCR: the amount must also stand on another row, or in an equation.
             || !s.Exact && there.Solid == 0 && there.At.Select(a => a.Row).Distinct().Count() < 2
             || !sure && order.Any(c => c != there && !c.Step && (c.Solid >= 2 || c.Solid >= 1 && c.Word >= 2.4 && (trust < 3 || there.Solid == 0)));
-        if (trust < 3) doubt |= math.Loose(there.Value) && there.Solid == 0;
+        if (trust < 3) doubt |= Word(known.amount) < 0 || there.Solid == 0 && (math.Loose(there.Value) || known.amount.Role is Role.Paid or Role.Cash or Role.Card);
         // Never against the exact sum of the items, printed under them.
         doubt |= there.Solid == 0 && order.Any(c => c != there && !c.Step && c.Proofs.TryGetValue(ProofKind.Items, out var q) && q.Plain && c.At.Any(a => a.Row > math.ItemsEnd || math.Foot < 0));
         // A row without words is told only by its place: nothing else on the paper may look like the total.

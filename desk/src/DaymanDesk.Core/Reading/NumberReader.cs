@@ -167,6 +167,8 @@ internal static class NumberReader
                 (c.Rank, fromAbove) = Rank(s, i, k);
                 if (c.Rank >= 2 && !fromAbove && t.Kind == TokenKind.Number)
                     for (; k + 1 < row.Tokens.Count && Continues(row.Tokens, k + 1); k++) c.Token = Joined(c.Token, row.Tokens[k + 1]);
+                // «No 7» under an item is its remark.
+                if (c.Rank < 2.5 && c.Text.Length < 3 && s.FirstItem >= 0 && i > s.FirstItem) c.Rank = Math.Min(c.Rank, 1);
                 c.Order = s.Hits[i].LastOrDefault(h => h.To < first).Role == Role.Order;
                 if (codes.Seller != null && Plain(c.Text) == codes.Seller || c.Rank == 3 && fromAbove && c.Text.Length >= 13 && c.Text.All(char.IsDigit)) c.Rank = -1;
                 string at = fromAbove ? "^" + s.Rows[i - 1].Static + "|" + ColumnOf(s, i, first) : own.Count(char.IsLetter) >= 2 ? own + "|" + nth : own + "^" + above + "|" + nth;
@@ -280,6 +282,8 @@ internal static class NumberReader
             case Role.ReceiptWord: return hash ? 3 : 2.2;
             case Role.SerialNo: return 1.6;
             case Role.No:
+                // «Loyalty No 50829»: a word that is not known names another number.
+                if (l.From > 0 && s.Rows[r].Tokens[l.From - 1] is { Kind: TokenKind.Word } name && name.Canon.Length > 2 && !hits.Any(h => h.From <= l.From - 1 && l.From - 1 <= h.To)) return 1;
                 // «Invoice ... No»: the word before it tells which number.
                 for (int i = hits.Count - 1; i >= 0; i--)
                     if (hits[i].To < l.From) return hits[i].Role is Role.InvoiceNo or Role.InvoiceWord or Role.Check ? 4 : hits[i].Role is Role.ReceiptWord or Role.ReceiptNo ? 3 : hits[i].Role is Role.Other or Role.Date ? -1 : 1;
