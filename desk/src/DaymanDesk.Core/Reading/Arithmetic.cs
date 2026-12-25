@@ -480,7 +480,7 @@ internal sealed class Arithmetic
 
     void Payments()
     {
-        var paid = _s.Amounts.Where(a => a.Money && PayRole(a.Role) && a.Units > 0).GroupBy(a => a.Units).Select(g => g.First()).Take(8).ToList();
+        var paid = _s.Amounts.Where(a => a.Money && PayRole(a.Role) && a.Units > 0 && (Foot < 0 || a.Row > ItemsEnd)).GroupBy(a => a.Units).Select(g => g.First()).Take(8).ToList();
         var change = _s.Amounts.Where(a => a.Money && a.Role == Role.Change).GroupBy(a => a.Units).Select(g => g.First()).Take(4).ToList();
         bool Is(long v) => v > 0 && _targets.TryGetValue(v, out var l) && l.Any(a => !PayRole(a.Role));
         double tries = Math.Max(1, paid.Count * Math.Max(1, change.Count));
@@ -520,11 +520,12 @@ internal sealed class Arithmetic
     /// </summary>
     public bool PaidOther(long v)
     {
-        var paid = _s.Amounts.Where(a => a.Money && PayRole(a.Role) && a.Units > 0 && !(a.Role == Role.Card && a.Decimals == 0 && a.Token.Text.Length == 4)).GroupBy(a => a.Units).Select(g => g.First()).Take(6).ToList();
+        var paid = _s.Amounts.Where(a => a.Money && PayRole(a.Role) && a.Units > 0 && (Foot < 0 || a.Row > ItemsEnd) && !(a.Role == Role.Card && a.Decimals == 0 && a.Token.Text.Length == 4)).GroupBy(a => a.Units).Select(g => g.First()).Take(6).ToList();
         if (paid.Count == 0 || paid.Any(p => Math.Abs(p.Units - v) <= _s.Grid)) return false;
         var change = _s.Amounts.Where(a => a.Money && a.Role == Role.Change).Select(a => a.Units).Concat(new long[] { 0 }).Distinct().ToList();
         long sum = paid.Sum(p => p.Units);
-        if (change.Any(c => Math.Abs(sum - c - v) <= _s.Grid || paid.Any(p => Math.Abs(p.Units - c - v) <= _s.Grid))) return false;
+        // Also a part paid now: «PAID 966.00, REMAINING 966.30».
+        if (change.Any(c => Math.Abs(sum - c - v) <= _s.Grid || Math.Abs(sum + c - v) <= _s.Grid || paid.Any(p => Math.Abs(p.Units - c - v) <= _s.Grid))) return false;
         // Cash above the total with no change printed is usual; a card pays exactly.
         return !(change.All(c => c == 0) && paid.Any(p => p.Role != Role.Card && p.Units > v));
     }

@@ -208,7 +208,10 @@ internal static class Money
     public static List<Amount> Read(List<TextRow> rows, List<Hit>[] hits, Habit h)
     {
         var r = new List<Amount>();
-        int sure = FirstSure(rows, h);
+        // Above the first sure amount and the paper's own data (date, number, cashier) stands the shop's head.
+        int sure = FirstSure(rows, h), head = 0;
+        for (int i = 0; i < sure; i++) if (hits[i].Any(x => x.Role is Role.Date or Role.InvoiceNo or Role.ReceiptNo or Role.InvoiceWord or Role.Order or Role.Other or Role.Item)) head = i + 1;
+        sure = Math.Min(sure, head);
         foreach (var row in rows)
         {
             int lastNumber = row.Tokens.FindLastIndex(t => t.Kind == TokenKind.Number && !t.Unit);
