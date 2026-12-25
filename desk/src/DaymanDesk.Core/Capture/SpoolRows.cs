@@ -140,7 +140,6 @@ internal static class SpoolRows
     public static List<TextRun> Runs(List<Letter> letters)
     {
         var spaces = Spaces(letters);
-        // Two rules draw no letter but touch some: the marks above and below Arabic letters, and the underline character.
         var seen = letters.Where(l => l.Text.Trim().Length > 0 && !IsMark(l.Text)).OrderBy(l => l.Middle).ThenBy(l => l.X).ToList();
         var rows = new List<List<Letter>>();
         double sum = 0, foot = 0, tall = 0;

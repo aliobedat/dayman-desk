@@ -34,7 +34,7 @@ public static class SpoolReaderTests
 
     static SpoolContent Read(string job) => SpoolReader.Read(Jobs[job + ".spl"], Maps[job.StartsWith("2025") ? "2025" : "2022"]);
 
-    /// <summary>SHOW=1 prints every job as it is read.</summary>
+    /// <summary>The rows exactly; SHOW=1 in the environment prints every job as it is read.</summary>
     static void Same(string[] rows, SpoolContent c, string what)
     {
         if (Environment.GetEnvironmentVariable("SHOW") == "1") Console.WriteLine($"== {what} {c.Kind} {c.Why}\n   {string.Join("\n   ", c.Page?.Lines ?? Array.Empty<string>())}");
