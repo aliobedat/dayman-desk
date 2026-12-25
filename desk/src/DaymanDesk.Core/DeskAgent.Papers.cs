@@ -174,7 +174,7 @@ public sealed partial class DeskAgent
                 if (a.Kind == ReceiptKind.Text)
                 {
                     (r.CodePage, r.CodeTable) = (a.CodePage, a.CodeTable);
-                    r.Page = ReceiptPage.FromLines(a.Lines, "escpos");
+                    r.Page = EscPosText.ToPage(a.Lines);
                 }
                 else if (a.Kind == ReceiptKind.Image)
                 {
@@ -266,7 +266,7 @@ public sealed partial class DeskAgent
         if (r.Page == null) return new ReadResult();
         lock (_reader)
         {
-            var memory = _cfg.Read(c => c.Memories.TryGetValue(printer, out var m) ? m : null) ?? new ReaderMemory();
+            var memory = _cfg.Read(c => c.Memories.TryGetValue(printer, out var m) ? m : null) ?? NewMemory();
             var now = _now().DateTime;
             var first = ReadPage(r.Page, memory, now);
             if (!first.Certain || r.Page.Exact) return first;
@@ -280,6 +280,9 @@ public sealed partial class DeskAgent
         }
     }
 
+    /// <summary>The server counts in dinars (contract v1): money that a paper leaves open («1,500») has three decimals, until a paper shows another habit.</summary>
+    static ReaderMemory NewMemory() => new() { Decimals = 3 };
+
     /// <summary>Changes what the reader knows of this printer; saved with the config.</summary>
     void Learn(string printer, Action<ReaderMemory> change)
     {
@@ -288,7 +291,7 @@ public sealed partial class DeskAgent
             lock (_reader)
                 _cfg.UpdateSoon(c =>
                 {
-                    if (!c.Memories.TryGetValue(printer, out var m)) c.Memories[printer] = m = new ReaderMemory();
+                    if (!c.Memories.TryGetValue(printer, out var m)) c.Memories[printer] = m = NewMemory();
                     change(m);
                 });
         }
@@ -471,7 +474,9 @@ public sealed partial class DeskAgent
     {
         if (totalRow < 0 || totalRow >= p.Page!.Rows.Count || !p.Lines[totalRow].Any(char.IsDigit)) return "اختر السطر الذي فيه مجموع الفاتورة.";
         if (invoiceRow >= p.Page.Rows.Count || (invoiceRow >= 0 && !p.Lines[invoiceRow].Any(char.IsDigit))) return "اختر السطر الذي فيه رقم الفاتورة.";
-        Learn(p.Printer ?? "", m => SmartReader.Teach(p.Page, invoiceRow, totalRow, m, _now().DateTime));
+        bool taught = false;
+        Learn(p.Printer ?? "", m => taught = SmartReader.Teach(p.Page, invoiceRow, totalRow, m, _now().DateTime));
+        if (!taught) return "لم يجد البرنامج رقماً في أحد السطرين. اختر سطر المجموع وسطر رقم الفاتورة كما طُبعا.";
         lock (_lock)
         {
             if (_remote != null) _appliedSampleId = _remote.SampleId;
@@ -496,12 +501,12 @@ public sealed partial class DeskAgent
         string? report = null;
         try
         {
-            var page = ReceiptPage.FromLines(lines, ocr ? "ocr" : "escpos", exact: !ocr);
+            var page = ocr ? ReceiptPage.FromLines(lines, "ocr", exact: false) : EscPosText.ToPage(lines);
             string key = printer ?? "", day = _now().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             lock (_reader)
             {
                 var now = _now().DateTime;
-                var memory = _cfg.Read(c => c.Memories.TryGetValue(key, out var m) ? m : null) ?? new ReaderMemory();
+                var memory = _cfg.Read(c => c.Memories.TryGetValue(key, out var m) ? m : null) ?? NewMemory();
                 var r = ReadPage(page, memory, now);
                 Learn(key, m => SmartReader.Remember(page, r, m, now));
                 _cfg.Update(c =>
