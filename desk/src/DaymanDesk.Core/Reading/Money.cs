@@ -118,7 +118,8 @@ internal static class Money
             // No currency anywhere: the languages. Three decimals are printed in the Arab world and Tunisia, the others
             // part thousands. A page in English only may be from Amman or Jakarta: a guess, never sure.
             else if (m == '.' && ar) mark = m;
-            else if (other && !ar && !(Speaks("fr") && m == ',')) { }
+            // «2,690» in English is 2690. French prints it in Tunis (three decimals), Arabic in Baghdad and in Tunis.
+            else if (m == ',' && !ar && !Speaks("fr") || other && !ar && m != ',') { }
             else { h.Unsure = true; if (m != '٬') mark = m; }
             if (mark != '\0') Add(digits, 3, open[m]);
         }
@@ -166,6 +167,38 @@ internal static class Money
             if (frac.Length > 3 && frac[3] >= '5') f++;
         }
         return (w * 1000 + f, decimals);
+    }
+
+    /// <summary>
+    /// «x 1 110,00  110,00»: an item's row where only the cut makes quantity x price = amount. The other rows of the page may
+    /// well part their thousands with a space («NET A PAYER 1 532,42»).
+    /// </summary>
+    public static void SplitItems(List<TextRow> rows)
+    {
+        foreach (var row in rows)
+        {
+            if (!row.Tokens.Any(t => t.Spaced)) continue;
+            var whole = Values(row.Tokens);
+            var cut = Values(row.Tokens.SelectMany(t => t.Spaced ? t.Text.Split(new[] { ' ' }, 2).Select(x => new Token { Kind = TokenKind.Number, Text = x }) : new[] { t }));
+            if (Multiplies(cut) && !Multiplies(whole)) SplitSpaced(new List<TextRow> { row });
+        }
+    }
+
+    static List<double> Values(IEnumerable<Token> tokens) =>
+        tokens.Where(t => t.Kind == TokenKind.Number && !t.Unit).Select(t => t.Text.Replace(" ", "").Replace("'", "")).Select(t =>
+        {
+            int last = t.LastIndexOfAny(Seps);
+            string d = last < 0 ? t : new string(t.Substring(0, last).Where(char.IsDigit).ToArray()) + "." + t.Substring(last + 1);
+            return double.TryParse(d, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double v) ? v : 0;
+        }).Where(v => v > 0).ToList();
+
+    static bool Multiplies(List<double> v)
+    {
+        for (int c = 0; c < v.Count; c++)
+            for (int a = 0; a < v.Count; a++)
+                for (int b = a + 1; b < v.Count; b++)
+                    if (a != c && b != c && Math.Abs(v[a] * v[b] - v[c]) < 0.006) return true;
+        return false;
     }
 
     /// <summary>A piece like «2 500,00» cut into its two numbers, on a page that does not part thousands with a space.</summary>

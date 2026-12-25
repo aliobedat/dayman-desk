@@ -276,6 +276,9 @@ internal static class PageText
         return k == UnicodeCategory.NonSpacingMark || k == UnicodeCategory.SpacingCombiningMark;
     }
 
+    const string Signs = "$€£¥₩₹₺₽₫₦₱₪฿৳₴₸₾₵₡₲₭₮₼";
+    static readonly string[] SignNames = "usd|eur|gbp|jpy|krw|inr|try|rub|vnd|ngn|php|ils|thb|bdt|uah|kzt|gel|ghs|crc|pyg|lak|mnt|azn".Split('|');
+
     static readonly Regex DateRx = new(@"^(\d{1,4})([-/.])(\d{1,2}|[A-Za-z]{3,9})\2(\d{1,4})", RegexOptions.Compiled);
     static readonly Regex TimeRx = new(@"^\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?", RegexOptions.Compiled);
     /// <summary>A number with its separators. A space or an apostrophe separates only groups of exactly 3 digits.</summary>
@@ -305,6 +308,17 @@ internal static class PageText
         {
             char c = s[i];
             if (c == '#' || c == '№') { Add(TokenKind.Mark, i, i + 1, "#"); i++; continue; }
+            if (c >= 0x80 || c == '$')
+            {
+                int sign = Signs.IndexOf(c);
+                if (sign >= 0)
+                {
+                    Add(TokenKind.Word, i, i + 1, SignNames[sign]).Canon = SignNames[sign];
+                    if (i + 1 < s.Length && char.IsDigit(s[i + 1])) row.Tokens[row.Tokens.Count - 1].Currency = true;
+                    i++;
+                    continue;
+                }
+            }
             if (c < 0x80 && char.IsLetterOrDigit(c) && (i == 0 || !IsWordChar(s[i - 1]) && !char.IsDigit(s[i - 1]) && s[i - 1] != '.' && s[i - 1] != ',') && Code(s, i) is var n0 && n0 > 0)
             { Add(TokenKind.Code, i, i + n0); i += n0; continue; }
             if (IsWordChar(c))

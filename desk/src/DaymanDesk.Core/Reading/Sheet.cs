@@ -39,6 +39,7 @@ internal sealed class Sheet
                 if (n <= words + 1) continue;
                 (rows, words, repair) = (fixedRows, n, fix);
             }
+        Money.SplitItems(rows);
         var r = new List<Sheet> { Make(page, rows, shopDecimals) };
         if (rows.Any(x => x.Tokens.Any(t => t.Spaced)))
         {
@@ -203,7 +204,9 @@ internal sealed class Sheet
             if (after.Count > 0) return (Resolve(after, a, false), false);
         }
         if (row.Tokens.Any(t => t.Kind == TokenKind.Word && !Lexicon.IsCurrency(t.Text)) || a.Row == 0) return (Role.None, false);
-        return (Above(a), true);
+        var above = Above(a);
+        // A label alone on the row above its amount is the amount's own; a column's header is borrowed.
+        return (above, !(ByRow[a.Row].Count == 1 && Hits[a.Row - 1].Count == 1));
     }
 
     /// <summary>A row of numbers only: its label is above it, alone or in the same column (never an item table's header).</summary>
@@ -242,7 +245,8 @@ internal sealed class Sheet
         int At(Func<Role, bool> f) => hits.FindIndex(h => f(h.Role));
         bool Has(Role r) => hits.Any(h => h.Role == r);
         if (Has(Role.Tip)) return Role.Tip;
-        if (Has(Role.Balance)) return Role.Balance;
+        if (Has(Role.Debt)) return Role.Debt;
+        if (Has(Role.Balance) && !hits.Any(h => Sum(h.Role) || h.Role is Role.Paid or Role.Cash or Role.Card or Role.Change)) return Role.Balance;
         int sum = At(Sum), incl = At(r => r == Role.Incl), excl = At(r => r == Role.Excl), tax = At(r => r == Role.Tax);
         int disc = At(r => r == Role.Discount), serv = At(r => r == Role.Service), round = At(r => r == Role.Round);
         int pay = At(r => r is Role.Paid or Role.Cash or Role.Card);
