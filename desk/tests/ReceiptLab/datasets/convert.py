@@ -14,6 +14,10 @@ import re
 import sys
 
 
+# Papers whose label contradicts the paper itself (the total before a coupon, a total without its tax): seen by eye.
+WRONG_LABELS = {"sroie": {"173", "187", "296", "297"}, "wildreceipt": set(), "cord": set()}
+
+
 def amount(text, whole=False):
     """A printed amount as a plain number, or None. whole: a currency without decimals (45.500 is 45500)."""
     t = re.sub(r"[^\d.,-]", "", text.replace("O", "0") if re.search(r"\d", text) else text).strip(".,-")
@@ -115,7 +119,7 @@ def main():
     kept = dropped = absent = 0
     with open(out, "w", encoding="utf-8") as o:
         for name, runs, total, date in source:
-            if total is None or not runs:
+            if total is None or not runs or name in WRONG_LABELS[kind]:
                 dropped += 1
                 continue
             if not printed(total, runs):

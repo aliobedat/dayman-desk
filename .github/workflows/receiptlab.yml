@@ -20,6 +20,9 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      - name: The newest reader
+        if: github.ref_name == 'desk3-lab'
+        run: git fetch -q --depth 1 origin desk3-reader && git checkout -q FETCH_HEAD -- desk/src/DaymanDesk.Core && git log --oneline -1 FETCH_HEAD || echo "::warning::no desk3-reader, the reader of this branch is used"
       - name: Build
         run: dotnet build desk/tests/ReceiptLab -c Release -p:CoreTfm=net8.0 -v q -nologo
       - name: The bench on trial
@@ -35,6 +38,9 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      - name: The newest reader
+        if: github.ref_name == 'desk3-lab'
+        run: git fetch -q --depth 1 origin desk3-reader && git checkout -q FETCH_HEAD -- desk/src/DaymanDesk.Core && git log --oneline -1 FETCH_HEAD || echo "::warning::no desk3-reader, the reader of this branch is used"
       - name: Build
         run: dotnet build desk/tests/ReceiptLab -c Release -p:CoreTfm=net8.0 -v q -nologo
       - name: Fetch SROIE

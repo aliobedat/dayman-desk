@@ -16,7 +16,7 @@ public static class Datasets
     {
         string name = System.IO.Path.GetFileNameWithoutExtension(file) + (exact ? "" : " as OCR");
         var all = File.ReadLines(file).Where(l => l.Length > 0).Select(l => Parse(l, exact)).ToList();
-        int right = 0, wrong = 0, guessed = 0, missed = 0, none = 0, number = 0, notSale = 0, threw = 0;
+        int right = 0, rounded = 0, wrong = 0, guessed = 0, missed = 0, none = 0, number = 0, notSale = 0, threw = 0;
         var bad = new List<(Real, ReadResult)>();
         var close = new List<(Real, ReadResult)>();
         long ticks = 0, worst = 0;
@@ -30,10 +30,12 @@ public static class Datasets
             long t = Stopwatch.GetTimestamp() - t0;
             ticks += t;
             worst = Math.Max(worst, t);
-            bool same = r.Total == x.Total;
+            // The sets give the total before cash rounding; the payable amount is the one after it.
+            bool round = r.Total != x.Total && r.Total is decimal d && Math.Abs(d - x.Total) is > 0 and <= 0.05m && Prints(x.Page, Math.Abs(d - x.Total));
+            bool same = r.Total == x.Total || round;
             if (r.InvoiceCertain) number++;
             if (r.Kind is not (PaperKind.Sale or PaperKind.Unknown)) notSale++;
-            if (r.TotalCertain && r.Kind == PaperKind.Sale) { if (same) right++; else { wrong++; bad.Add((x, r)); } }
+            if (r.TotalCertain && r.Kind == PaperKind.Sale) { if (same) { right++; if (round) rounded++; } else { wrong++; bad.Add((x, r)); } }
             else if (r.Total == null) none++;
             else if (same) guessed++;
             else { missed++; close.Add((x, r)); }
@@ -43,10 +45,12 @@ public static class Datasets
         foreach (var (x, r) in close.Take(show / 3)) Print(x, r, "unsure, guessed wrong");
         double ms = 1000.0 / Stopwatch.Frequency;
         Console.WriteLine();
-        Console.WriteLine($"DATASET {name}: receipts={all.Count} certain-right={right} ({Pc(right)}) certain-wrong={wrong} ({Pc(wrong)}) unsure-guess-right={guessed} ({Pc(guessed)}) unsure-guess-wrong={missed} ({Pc(missed)}) no-total={none} ({Pc(none)}) " +
+        Console.WriteLine($"DATASET {name}: receipts={all.Count} certain-right={right} ({Pc(right)}, {rounded} of them after rounding) certain-wrong={wrong} ({Pc(wrong)}) unsure-guess-right={guessed} ({Pc(guessed)}) unsure-guess-wrong={missed} ({Pc(missed)}) no-total={none} ({Pc(none)}) " +
             $"number-certain={number} taken-for-no-sale={notSale} threw={threw} ms-per-read={(ticks * ms / Math.Max(1, all.Count)).ToString("0.00", CultureInfo.InvariantCulture)} ms-worst={(worst * ms).ToString("0", CultureInfo.InvariantCulture)}");
         return 100.0 * (wrong + threw) / Math.Max(1, right + wrong + threw) > limit ? 1 : 0;
     }
+
+    static bool Prints(ReceiptPage p, decimal v) => p.Runs.Any(q => MoneyStyle.ToLatin(q.Text).Contains(v.ToString("0.00", CultureInfo.InvariantCulture)));
 
     static Real Parse(string line, bool exact)
     {
