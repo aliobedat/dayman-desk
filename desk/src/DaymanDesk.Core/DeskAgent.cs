@@ -939,6 +939,8 @@ public sealed partial class DeskAgent
         public Func<string, byte[], bool> Print { get; init; } = (_, _) => false;
         /// <summary>The caption's code page is this paper's own (a null one draws the caption), not the shop's learned one.</summary>
         public bool OwnPage { get; init; }
+        /// <summary>The slip races the next paper: no disk write before it (see DeskConfig.SeqReserved).</summary>
+        public bool Quick { get; init; }
         public int? CodePage { get; init; }
         public int? CodeTable { get; init; }
 
@@ -972,7 +974,7 @@ public sealed partial class DeskAgent
         }
         // WO-95: a device whose key the server holds signs the QR itself (contract v1.3); only without one (no key yet,
         // an older server) does it take a pool code as in 1.2.
-        string? signedToken = cfg.QrEnabled && inRange ? TakeSigned(invoiceKey, sale.InvoiceNo, sale.Total) : null;
+        string? signedToken = cfg.QrEnabled && inRange ? TakeSigned(invoiceKey, sale.InvoiceNo, sale.Total, sale.Quick) : null;
         string? poolCode = signedToken == null && cfg.QrEnabled && inRange ? TakeCode(invoiceKey) : null;
         var req = new ReceiptRequest(
             Guid.NewGuid().ToString(), sale.InvoiceNo, sale.Total.ToString("0.000", CultureInfo.InvariantCulture),
@@ -1104,14 +1106,18 @@ public sealed partial class DeskAgent
     /// WO-95: the signed QR token for this invoice today: the one already printed for it, else a new one with the next
     /// seq (recorded for a reprint). Null: no registered key, no claim base, refused before, or a pool code was printed.
     /// </summary>
-    string? TakeSigned(string key, string invoiceNo, decimal total)
+    string? TakeSigned(string key, string invoiceNo, decimal total, bool quick = false)
     {
         string? token = null;
         var signer = Signer();
         string inv = DeskSigner.NormalizeInvoice(invoiceNo);
         long fils = (long)Math.Round(total * 1000m, MidpointRounding.AwayFromZero);
         string cutoff = _now().AddDays(-8).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        _cfg.Update(c =>
+        if (quick && _cfg.Read(c => c.NextSeq < c.SeqReserved)) _cfg.UpdateSoon(Take);
+        else _cfg.Update(Take);
+        return token;
+
+        void Take(DeskConfig c)
         {
             foreach (var old in c.PrintedCodes.Keys.Where(k => string.CompareOrdinal(k, cutoff) < 0).ToList()) c.PrintedCodes.Remove(old);
             if (c.PrintedCodes.TryGetValue(key, out var had))
@@ -1125,8 +1131,17 @@ public sealed partial class DeskAgent
             c.NextSeq++;
             token = DeskSigner.Token(DeskSigner.Payload(num, s, fils, DeskSigner.Day(_now()), inv), signer);
             c.PrintedCodes[key] = "r:" + token;
-        });
-        return token;
+        }
+    }
+
+    /// <summary>Numbers for the next slips, saved as used before they are (DeskConfig.SeqReserved).</summary>
+    void ReserveSeqs()
+    {
+        try
+        {
+            if (_cfg.Read(c => c.KeyRegistered && c.SeqReserved - c.NextSeq < 10)) _cfg.Update(c => c.SeqReserved = c.NextSeq + 20);
+        }
+        catch (Exception ex) { _log.Warn("signed numbers not reserved: " + ex.GetType().Name); }
     }
 
     System.Security.Cryptography.ECDsa? _signKey;
