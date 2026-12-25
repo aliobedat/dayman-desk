@@ -75,18 +75,18 @@ static partial class Program
         if (!generic) Ps($"Add-PrinterDriver -Name '{V4}'");
         AddPrinter(Till, generic ? TextDriver : V4, 9161);
         Sick("a printer, and no receipt yet", "no_paper", args: "--no-paper", sent: false);
-        Run("reg.exe", @"add HKLM\SOFTWARE\OLEforRetail\ServiceOPOS\POSPrinter\TILL /f /reg:32");
+        Start("reg.exe", @"add HKLM\SOFTWARE\OLEforRetail\ServiceOPOS\POSPrinter\TILL /f /reg:32");
         Sick("a POS that prints with OPOS", "pos_bypasses_windows", "opos printers: 1", args: "--no-paper");
-        Run("reg.exe", @"delete HKLM\SOFTWARE\OLEforRetail /f /reg:32");
+        Start("reg.exe", @"delete HKLM\SOFTWARE\OLEforRetail /f /reg:32");
         // No runner has a serial port: the NUL device stands in for one, held open by this program.
         Environment.SetEnvironmentVariable("DAYMAN_TEST_COM", "NUL");
         var port = CreateFile("NUL", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
         Sick("a POS that holds a serial port", "pos_bypasses_windows", "NUL|SpoolE2E", args: "--no-paper");
         CloseHandle(port);
         Environment.SetEnvironmentVariable("DAYMAN_TEST_COM", null);
-        Run("sc.exe", "create DFServ binPath= C:\\Windows\\System32\\cmd.exe start= demand DisplayName= DFServ");
+        Start("sc.exe", "create DFServ binPath= C:\\Windows\\System32\\cmd.exe start= demand DisplayName= DFServ");
         Sick("a PC that forgets everything", "reset_on_restart", "Deep Freeze");
-        Run("sc.exe", "delete DFServ");
+        Start("sc.exe", "delete DFServ");
 
         // Installed and listening, its tasks deleted by some cleaner; then the program's own file. (ownerExited: the watchdog
         // task that comes back here does not start the program.)
@@ -97,12 +97,12 @@ static partial class Program
         Sick("the tasks are gone", "tasks_missing", "Tray, Watchdog");
         r = Ask("--repair");
         Check("the tasks are back", Fixed(r, "tasks_missing") && HasTask("Tray") && HasTask("Watchdog"), Ids(r));
-        Run("schtasks.exe", @"/Change /TN \DaymanDesk\Watchdog /DISABLE");
+        Start("schtasks.exe", @"/Change /TN \DaymanDesk\Watchdog /DISABLE");
         Sick("one task is switched off", "tasks_missing", "tasks: Watchdog");
         r = Ask("--repair");
         Check("and on again", Fixed(r, "tasks_missing"), Ids(r));
-        Run("schtasks.exe", @"/Delete /F /TN \DaymanDesk\Watchdog");
-        Run("schtasks.exe", @"/Delete /F /TN \DaymanDesk\Tray");
+        Start("schtasks.exe", @"/Delete /F /TN \DaymanDesk\Watchdog");
+        Start("schtasks.exe", @"/Delete /F /TN \DaymanDesk\Tray");
         KillDesk();
         Directory.Delete(Installed, true);
         Sick("the program's file is gone", "antivirus", "installed exe is gone");

@@ -246,9 +246,11 @@ public static class DoctorTests
         bills.Paper(Sale("8", 5m, qr: true));
         Assert.Equal(0, bills.NotSales, "a sale came");
         var lost = new SetupSteps();
-        var blank = new ReceiptRecord { Page = ReceiptPage.FromLines(new[] { "BARBER", "Haircut" }), Result = new ReadResult { Kind = PaperKind.Other }, NonReceipt = true };
+        var blank = new ReceiptRecord { Page = ReceiptPage.FromLines(new[] { "BARBER", "Haircut", "Thank you" }), Result = new ReadResult { Kind = PaperKind.Other }, NonReceipt = true };
         lost.Paper(blank);
         Assert.True(lost.Unread == blank && lost.ToCorrect == blank && lost.NotSales == 0, "no total and no word of what it is: the owner shows the lines");
+        lost.Paper(new ReceiptRecord { Page = ReceiptPage.FromLines(new[] { " " }), Result = new ReadResult(), NonReceipt = true });
+        Assert.True(lost.Unread == null, "a sheet with nothing on it is no receipt to show");
         Assert.Equal(SetupSteps.FirstSale, s.Paper(Sale("101", 5m)), "first sale");
         s.Paper(Sale("101", 5m));
         Assert.True(s.Repeated && s.Sales.Count == 1, "the same receipt again is not the second");

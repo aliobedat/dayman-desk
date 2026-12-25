@@ -23,7 +23,8 @@ public sealed class SetupSteps
 
     public static bool Done(DeskConfig c) => c.SetupStage == QrPrinted;
 
-    readonly List<ReceiptRecord> _sales = new();
+    /// <summary>Replaced, never changed: the window reads it from its own thread.</summary>
+    List<ReceiptRecord> _sales = new();
     bool _slip, _accepted, _answered;
     int _refused, _slips;
 
@@ -40,7 +41,7 @@ public sealed class SetupSteps
 
     public bool SalesDone => _sales.Count >= SalesWanted;
     /// <summary>The last paper has rows but no total was found on it, and nothing says that it is another document: the owner shows the rows.</summary>
-    public ReceiptRecord? Unread => LastPaper is { Page: not null, Total: not > 0, Result.Kind: PaperKind.Unknown or PaperKind.Sale or PaperKind.Other } p ? p : null;
+    public ReceiptRecord? Unread => !SalesDone && LastPaper is { Page.Lines.Count: >= 3, Total: not > 0, Result.Kind: PaperKind.Unknown or PaperKind.Sale or PaperKind.Other } p ? p : null;
     /// <summary>Two sales read, no slip came out because the reader is not sure of one: the owner says whether the numbers are right.</summary>
     public bool AskNumbers => SalesDone && !_slip && !_accepted && !_answered && _refused == 0 && _sales.Any(Unsure);
     /// <summary>The numbers are settled, but no slip could go behind a receipt yet: the next one brings it.</summary>
@@ -71,13 +72,14 @@ public sealed class SetupSteps
         if (same >= 0)
         {
             Repeated = !SalesDone;
-            _sales[same] = r; // the second read of a paper may know more
+            Put(same, r); // the second read of a paper may know more
             return FirstSale;
         }
-        _sales.Add(r);
-        if (_sales.Count > SalesWanted) _sales.RemoveAt(0);
+        _sales = _sales.Skip(_sales.Count + 1 - SalesWanted).Append(r).ToList();
         return FirstSale;
     }
+
+    void Put(int at, ReceiptRecord r) => _sales = _sales.Select((s, i) => i == at ? r : s).ToList();
 
     /// <summary>The paper a correction starts from: the one nobody could read, else a sale the reader was not sure of, else the newest one.</summary>
     public ReceiptRecord? ToCorrect => Unread ?? _sales.LastOrDefault(s => s.Page != null && Unsure(s)) ?? _sales.LastOrDefault(s => s.Page != null);
@@ -95,8 +97,7 @@ public sealed class SetupSteps
         _slip = false;
         BadSlip |= paper.QrPrinted;
         bool among = _sales.Contains(paper);
-        for (int i = 0; i < _sales.Count; i++) _sales[i] = readAgain(_sales[i]);
-        _sales.RemoveAll(s => s.Total is not > 0);
+        _sales = _sales.Select(readAgain).Where(s => s.Total is > 0).ToList();
         if (among) LastPaper = _sales.LastOrDefault();
         else if (readAgain(paper) is { NonReceipt: false, Total: > 0 } now) { bool slip = _slip; Paper(now); _slip = slip; }
     }
@@ -105,7 +106,7 @@ public sealed class SetupSteps
     public void Settled(ReceiptRecord was, ReceiptRecord now)
     {
         int i = _sales.IndexOf(was);
-        if (i >= 0) _sales[i] = now;
+        if (i >= 0) Put(i, now);
         if (LastPaper == was) LastPaper = now;
         if (now.QrPrinted) { _slip = true; _slips++; }
     }
@@ -125,7 +126,7 @@ public sealed class SetupSteps
     /// <summary>A new pairing begins from nothing.</summary>
     public void Restart()
     {
-        _sales.Clear();
+        _sales = new List<ReceiptRecord>();
         LastPaper = null;
         Repeated = BadSlip = _slip = _accepted = _answered = Finished = false;
         _slips = _refused = NotSales = 0;

@@ -305,8 +305,8 @@ sealed class SetupForm : Form
     /// <summary>The receipt's own lines: he taps the total and the invoice number, and every paper is read with that.</summary>
     void ShowLines(ReceiptRecord? paper)
     {
-        if (_linesOpen || IsDisposed) return;
-        if (paper?.Page == null)
+        if (_linesOpen || IsDisposed || paper == null) return;
+        if (paper.Page == null)
         {
             Ui.Msg(this, "اطبع فاتورة أخرى، ثم اضغط مرة ثانية: لم تعد أسطر الفاتورة السابقة في ذاكرة البرنامج.", Text, MessageBoxIcon.Information);
             return;

@@ -53,7 +53,7 @@ static partial class Program
         Shot("e2e-ask");
         Press("لا، لم تخرج");
         Settle(paper);
-        Expect("the doctor started the paused printer again: receipts and slips came out", paper, $"R{one} Q{one} R{two} Q{two}");
+        Expect("the doctor started the paused printer again: receipts and slips came out", Till, paper, $"R{one} Q{one} R{two} Q{two}");
         Check("it asks again", Until(30, () => Button("لا، لم تخرج") != IntPtr.Zero));
         Press("لا، لم تخرج");
         Check("the slip came again another way", Until(60, () => paper.Bytes.Length > 0), "no paper");
@@ -88,7 +88,7 @@ static partial class Program
             $"tasks {HasTask("Tray")} {HasTask("Watchdog")}, program {Directory.Exists(Installed)}, data {Directory.Exists(Data)}");
         int last = Print(Till);
         Settle(paper);
-        Expect("printing goes on without Desk", paper, "R" + last);
+        Expect("printing goes on without Desk", Till, paper, "R" + last);
         Interrupted(setup, code, paper);
         if (_failed > 0 && File.Exists(Path.Combine(Data, "logs", "desk.log"))) foreach (var l in File.ReadLines(Path.Combine(Data, "logs", "desk.log"))) Say(l);
         Ps($"Remove-Printer -Name '{Till}'");
@@ -137,12 +137,12 @@ static partial class Program
         Press("حفظ");
         Check("the server gets the numbers he showed", Until(40, () => _server.Of("/receipt").Any(r => r.GetProperty("invoiceNo").GetString() == "5002" && r.GetProperty("amount").GetString() == "20.000")));
         Settle(paper);
-        Expect("no slip on a guess, and the newest receipt's slip once he has shown it", paper, "R5001 R5002 Q5002");
+        Expect("no slip on a guess, and the newest receipt's slip once he has shown it", Till, paper, "R5001 R5002 Q5002");
         Check("then it asks about the slip", Until(20, () => Button("نعم، خرجت") != IntPtr.Zero));
         Press("نعم، خرجت");
         Raw(Till, "POS", Lines(Odd(5003, "15.500")));
         Settle(paper);
-        Expect("the next receipt by itself", paper, "R5003 Q5003");
+        Expect("the next receipt by itself", Till, paper, "R5003 Q5003");
         Check("with its own numbers", _server.Of("/receipt").Any(r => r.GetProperty("invoiceNo").GetString() == "5003" && r.GetProperty("amount").GetString() == "15.500"));
         Process.Start(new ProcessStartInfo(Path.Combine(Installed, "DaymanDesk.exe"), "--uninstall") { UseShellExecute = false });
         if (Until(30, () => Button("نعم") != IntPtr.Zero)) Press("نعم");
