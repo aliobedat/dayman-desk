@@ -105,6 +105,8 @@ internal static class TotalReader
         int plain = best.Proofs.Values.Count(p => p.Plain && p.Kind != ProofKind.Repeat);
         // What makes it certain: an equation and a word, two equations that do not depend on each other, or an equation
         // and the learned place. Round amounts make every equation weak («20.000 + 20.000»): then two plain ones.
+        // A vague word («net», «amount») counts when no other row of the paper claims to be a total.
+        if (!word && best.Word >= 1.4 && plain >= 1 && !order.Any(c => c != best && !c.Step && c.At.Any(a => a.Row > math.ItemsEnd && a.Role is Role.Grand or Role.Total or Role.Net or Role.Amount or Role.Sub))) word = true;
         if (!(best.Solid >= 1 && (word || best.Learned) || word && plain >= 2 || best.Solid >= 2 && best.Proven >= 2.2)) return false;
         bool paid = best.Proofs.TryGetValue(ProofKind.Pay, out var pay) && (pay.Strength >= Enough || pay.Plain);
         if (!paid && (math.Bare.Contains(best.Value) || math.Loose(best.Value))) return false;

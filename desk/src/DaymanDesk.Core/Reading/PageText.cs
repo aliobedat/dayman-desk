@@ -57,13 +57,14 @@ internal static class PageText
         for (int i = 0; i < page.Rows.Count; i++) foreach (var r in page.Rows[i]) from[r] = i;
         var groups = Group(page.Runs);
         var rows = new List<TextRow>(groups.Count);
+        int[] lean = groups.Select(Lean).ToArray();
+        // A row of numbers only runs the way the page does: in an Arabic table the line's total is its leftmost number.
+        bool rtlPage = lean.Count(l => l > 0) > lean.Count(l => l < 0);
         for (int i = 0; i < groups.Count; i++)
         {
             var runs = groups[i];
             var row = new TextRow { Index = i, Top = runs.Min(r => r.Y), Height = runs.Max(r => r.Height) };
-            int ar = 0, la = 0;
-            foreach (var r in runs) foreach (char c in r.Text) { if (IsRtl(c)) ar++; else if (char.IsLetter(c)) la++; }
-            row.Rtl = ar > la;
+            row.Rtl = lean[i] > 0 || lean[i] == 0 && rtlPage;
             var texts = new List<string>();
             foreach (var r in row.Rtl ? Enumerable.Reverse(runs) : runs)
             {
@@ -115,6 +116,19 @@ internal static class PageText
         }
         foreach (var row in rows) row.Sort((a, b) => a.X.CompareTo(b.X));
         return rows.OrderBy(r => r.Average(x => x.Middle)).ToList();
+    }
+
+    /// <summary>1 when a row's letters run right to left, -1 left to right, 0 when it has none but a currency or an «x».</summary>
+    static int Lean(List<TextRun> runs)
+    {
+        int rtl = 0, ltr = 0;
+        foreach (var r in runs)
+        {
+            int a = r.Text.Count(IsRtl), b = r.Text.Count(c => char.IsLetter(c) && !IsRtl(c));
+            rtl += a;
+            if (b > 3 || b > 0 && !Lexicon.IsCurrency(new string(r.Text.Where(char.IsLetter).ToArray())) && b > 1) ltr += b;
+        }
+        return rtl > ltr ? 1 : ltr > 0 ? -1 : 0;
     }
 
     static bool IsRtl(char c) => (c >= '\u0590' && c <= '\u08FF') || (c >= '\uFB1D' && c <= '\uFEFC');

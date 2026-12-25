@@ -56,11 +56,13 @@ internal static class Money
         var thousands = new Dictionary<char, int>();
         var digits = new Dictionary<int, int>();
         var open = new Dictionary<char, int>();
-        int currency = -1, footDecimals = 0, footIntegers = 0;
+        int currency = -1, footIntegers = 0;
         void Add<T>(Dictionary<T, int> d, T k, int n = 1) where T : notnull => d[k] = d.TryGetValue(k, out int c) ? c + n : n;
         foreach (var row in rows)
         {
             bool foot = hits[row.Index].Any(h => h.Role is >= Role.Grand and <= Role.Change && h.Role != Role.Amount);
+            // Rows whose integer would be an amount: a total, a payment, a change. Not a card's last digits, not a count.
+            bool sum = hits[row.Index].Any(h => h.Role is >= Role.Grand and <= Role.Sub or Role.Paid or Role.Cash or Role.Change) && !hits[row.Index].Any(h => h.Role is Role.Qty or Role.Card or Role.Other or Role.Policy or Role.InvoiceWord or Role.Date);
             for (int i = 0; i < row.Tokens.Count; i++)
             {
                 var t = row.Tokens[i];
@@ -79,8 +81,7 @@ internal static class Money
                 if (inside || hits[row.Index].LastOrDefault(h => h.To < i) is { Role: Role.Qty, To: var q } && !row.Tokens.Skip(q + 1).Take(i - q - 1).Any(x => x.Kind == TokenKind.Number)) continue;
                 string s = t.Text.Replace(" ", "").Replace("'", "");
                 int last = s.LastIndexOfAny(Seps);
-                if (last < 0) { if (foot && t.Text.Length < 8 && !row.Tokens.Any(x => x.Kind == TokenKind.Number && x.Text.IndexOfAny(Seps) > 0)) footIntegers++; continue; }
-                if (foot) footDecimals++;
+                if (last < 0) { if (sum && t.Text.Length < 8 && t.Text[0] != '0' && !row.Tokens.Any(x => x.Kind == TokenKind.Number && x.Text.IndexOfAny(Seps) > 0)) footIntegers++; continue; }
                 char m = s[last];
                 int d = s.Length - last - 1, first = s.IndexOfAny(Seps);
                 if (first == last)
@@ -128,8 +129,8 @@ internal static class Money
             if (digits.TryGetValue(1, out int one) && (h.Decimals == 1 || one * 5 >= all)) { h.Short = true; h.Decimals = Math.Max(2, h.Decimals); }
             else if (h.Decimals == 3 && digits.TryGetValue(2, out int two) && two * 5 >= all) h.Short = true;
         }
-        // Totals and payments printed as integers beside a few decimals elsewhere.
-        if (h.Decimals > 0 && footIntegers > 0 && footIntegers >= footDecimals) h.Short = true;
+        // A total or a payment printed as an integer beside decimals elsewhere: the zeros are dropped («253», «30.36»).
+        if (h.Decimals > 0 && footIntegers > 0) h.Short = true;
         return h;
     }
 
@@ -193,7 +194,6 @@ internal static class Money
         foreach (var row in rows)
         {
             int lastNumber = row.Tokens.FindLastIndex(t => t.Kind == TokenKind.Number && !t.Unit);
-            bool anyDecimal = row.Tokens.Any(t => t.Kind == TokenKind.Number && !t.Unit && t.Text.IndexOfAny(Seps) > 0);
             for (int i = 0; i < row.Tokens.Count; i++)
             {
                 var t = row.Tokens[i];
@@ -207,7 +207,7 @@ internal static class Money
                     // the last number of a row, unless its label says it is another number (an invoice, a table, a count).
                     money = separated || t.Currency && t.Text.Length <= 9;
                     if (!money && (h.Decimals == 0 || h.Short))
-                        money = t.Text.Length <= (h.Decimals == 0 ? 9 : 7) && (i == lastNumber || Labelled(hits[row.Index], i)) && !(anyDecimal && h.Decimals > 0) && !NumberLabel(hits[row.Index], i);
+                        money = t.Text.Length <= (h.Decimals == 0 ? 9 : 7) && (i == lastNumber || Labelled(hits[row.Index], i)) && !NumberLabel(hits[row.Index], i) && !(t.Text.Length == 4 && hits[row.Index].LastOrDefault(x => x.To < i).Role == Role.Card && h.Decimals > 0);
                 }
                 if (t.Unit || t.Text.Length > 1 && t.Text[0] == '0' && char.IsDigit(t.Text[1])) money = false;
                 r.Add(new Amount { Token = t, Row = row.Index, At = i, Units = p.units, Decimals = p.decimals, Negative = t.Negative && p.units != 0, Money = money });

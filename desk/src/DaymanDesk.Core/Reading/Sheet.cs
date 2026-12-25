@@ -72,6 +72,7 @@ internal sealed class Sheet
             a.Role = role;
             a.Borrowed = borrowed;
         }
+        Products();
         // «ROUNDING 45.35»: no difference is that large, it is the total after rounding. A tiny amount without a label
         // between two totals is the difference.
         long top = Amounts.Where(a => a.Money && Sum(a.Role)).Select(a => a.Units).DefaultIfEmpty(0).Max();
@@ -80,6 +81,23 @@ internal sealed class Sheet
         {
             if (a.Role == Role.Round && a.Units > RoundLimit(top)) a.Role = a.Units * 2 >= top ? Role.Grand : Role.None;
             else if (a.Role == Role.None && a.Money && a.Row > first && ByRow[a.Row].Count == 1 && a.Units > 0 && a.Units < Grid && !Rows[a.Row].HasWords) a.Role = Role.Round;
+        }
+    }
+
+    /// <summary>
+    /// Above the first total, a row where quantity x price = amount is an item whatever its name says («Delivery 1 45.00 45.00»,
+    /// «رسوم تغليف 2 18.00 36.00»): its label is dropped.
+    /// </summary>
+    void Products()
+    {
+        for (int r = 0; r < Rows.Count; r++)
+        {
+            var row = Amounts.Where(a => a.Row == r).ToList();
+            if (row.Any(a => a.Money && a.Units > 0 && Sum(a.Role)) && r > 0 && ByRow.Take(r).Any(b => b.Count > 0)) break;
+            if (row.Count < 3 || row.Count > 8 || row.All(a => a.Role == Role.None)) continue;
+            for (int i = row.Count - 1; i >= 0; i--)
+                if (row[i].Money && row[i].Units > 0 && row.Any(q => q != row[i] && q.Units > 0 && row.Any(p => p != q && p != row[i] && p.Units > 0 && p.Money && Math.Abs((double)q.Units * p.Units / 1000 - row[i].Units) <= 5)))
+                { foreach (var a in row) if (a.Role != Role.Discount || !a.Negative) a.Role = Role.None; break; }
         }
     }
 

@@ -83,8 +83,15 @@ internal sealed class Arithmetic
         if (!Steps.TryGetValue(from, out var old) || old.strength < strength) Steps[from] = (to, strength);
     }
 
-    /// <summary>log10 of how unlikely it is that sums of multiples of g hit v by chance, over so many tries.</summary>
-    static double Luck(long v, long g, double tries) => Math.Log10(Math.Max(1.0, (double)v / Math.Max(1, g))) - Math.Log10(Math.Max(1, tries));
+    /// <summary>
+    /// log10 of how unlikely it is that sums of multiples of g hit v by chance, over so many tries. A few amounts may share a
+    /// larger step than prices have («20.000 + 20.000»): the step counts at most as a usual price step.
+    /// </summary>
+    double Luck(long v, long g, double tries)
+    {
+        long usual = _s.Habit.Decimals switch { 2 => 1000, 3 => 250, _ => v >= 10_000_000 ? 500_000 : 50_000 };
+        return Math.Log10(Math.Max(1.0, (double)v / Math.Max(1, Math.Min(g, usual)))) - Math.Log10(Math.Max(1, tries));
+    }
 
     // ---- Where the items end ----
 
