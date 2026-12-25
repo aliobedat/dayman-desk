@@ -420,7 +420,7 @@ sealed class SpoolWatcher : IDisposable
                         continue;
                     }
                     var (go, why) = Decide(q, jobs, s);
-                    if (why == null && go && !Sure(q, s, asked.ElapsedMilliseconds)) { go = false; q.Soon = true; }
+                    if (why == null && go && !s.Free && !Sure(q, s, asked.ElapsedMilliseconds)) { go = false; q.Soon = true; }
                     if (why == null && go && !InPlace(q, jobs, s, mine, out uint to))
                     {
                         if (++s.Moves > 5) why = "Windows did not put it behind its receipt";
@@ -460,14 +460,15 @@ sealed class SpoolWatcher : IDisposable
     /// <summary>
     /// Whether this PC is quick enough for this printer to be sure that no other paper went since the look. While papers come close
     /// together and Windows has just answered late, a slip is not let go: better none than one under another receipt. When no other
-    /// paper came for a second, there is nothing to be mixed up with.
+    /// paper is about, there is nothing to be mixed up with.
     /// </summary>
     static bool Sure(PrinterQueue q, QueuedSlip s, long age)
     {
         int now = Environment.TickCount;
         if (age > Fresh(q)) q.SlowAt = now | 1;
         bool alone = q.Jobs.Values.All(k => k == s.Of || k.Ours || k.Nothing || k.Ended) && q.Newest.All(k => k == s.Of || k.Nothing || now - k.SeenAt > 1000);
-        return alone ? age < 250 : q.SlowAt == 0 || now - q.SlowAt > 10_000;
+        // (Alone for a moment first: papers that belong together come within some tens of milliseconds.)
+        return q.SlowAt == 0 || now - q.SlowAt > 10_000 || (alone && now - s.Of.SeenAt > 300);
     }
 
     /// <summary>
@@ -487,8 +488,9 @@ sealed class SpoolWatcher : IDisposable
         var receipt = jobs.FirstOrDefault(j => q.Jobs.TryGetValue(j.Id, out var k) && k == of);
         bool printed = of.Went > 0 && (receipt == null || receipt.Has(SpoolNative.Printed | SpoolNative.Complete));
         var others = jobs.Where(j => Paper(q, j)).ToList();
-        // Its receipt has printed: a paper that waits complete goes in this moment, one that is still empty does not.
-        if (printed) return (others.All(j => j.Has(SpoolNative.Spooling | SpoolNative.Paused)), null);
+        // Its receipt has printed: a slip let go before that is the next one and stays free. For another it is too late when a paper
+        // waits complete (that one goes in this moment), not when it is still empty.
+        if (printed) return (s.Free || others.All(j => j.Has(SpoolNative.Spooling | SpoolNative.Paused)), null);
         // It prints, or waits: only a drawn document that is still open can come between.
         return (others.All(j => !j.Has(SpoolNative.Spooling) || Bytes(j)) && (of.Went > 0 || Bytes(receipt)), null);
     }

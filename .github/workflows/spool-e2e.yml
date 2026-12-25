@@ -28,13 +28,19 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      # The reading data never changes: kept between runs, so GitHub's 503s stop nothing.
+      - uses: actions/cache@v4
+        with:
+          path: desk/src/DaymanDesk.App/tessdata
+          key: tessdata-fast-4.1.0-ara-eng
+          enableCrossOsArchive: true
 
       - name: OCR data
         shell: pwsh
         run: |
           $d = "desk/src/DaymanDesk.App/tessdata"
           New-Item -ItemType Directory -Force $d | Out-Null
-          foreach ($l in "ara", "eng") { Invoke-WebRequest "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/$l.traineddata" -OutFile "$d/$l.traineddata" -MaximumRetryCount 8 -RetryIntervalSec 10 }
+          foreach ($l in "ara", "eng") { if (Test-Path "$d/$l.traineddata") { continue }; Invoke-WebRequest "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/$l.traineddata" -OutFile "$d/$l.traineddata" -MaximumRetryCount 8 -RetryIntervalSec 10 }
 
       - name: Build
         shell: pwsh

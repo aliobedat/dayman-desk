@@ -41,6 +41,8 @@ static class SpoolNative
     /// <summary>The till draws its receipts (else it sends bytes): how long until the page is there, and how long it stays open after.</summary>
     public static bool Drawn;
     public static int DrawMs, OpenMs, PrintMs;
+    /// <summary>Windows takes this long from one job to the next.</summary>
+    const int BetweenMs = 15;
     /// <summary>Milliseconds the program loses at this call.</summary>
     public static Func<int>? Freeze;
     /// <summary>Documents that went before older ones, and slips that were paused on the printer.</summary>
@@ -147,6 +149,7 @@ static class SpoolNative
                 if ((j.Status & Deleting) != 0) Queue.Remove(j);
             }
             Tell();
+            Thread.Sleep(BetweenMs);
         }
     }
 }

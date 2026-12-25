@@ -4,7 +4,7 @@ name: bursts
 on:
   push:
     branches: ['desk3']
-    paths: ['desk/src/DaymanDesk.App/Spool*', 'desk/src/DaymanDesk.App/DriverSlip.cs', 'desk/tests/SpoolE2E/Bursts.cs', 'desk/tests/SpoolE2E/Stress.cs', 'desk/tests/SpoolE2E/Eyes.cs']
+    paths: ['desk/src/DaymanDesk.App/Spool*', 'desk/src/DaymanDesk.App/DriverSlip.cs', 'desk/tests/SpoolE2E/Bursts.cs', 'desk/tests/SpoolE2E/Stress.cs', 'desk/tests/SpoolE2E/Eyes.cs', 'desk/tests/QueueSim/**', '.github/workflows/bursts.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,6 +12,17 @@ concurrency:
   group: bursts-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # The same watcher over an invented spooler: freezes, documents that jump, restarts, printers of every speed.
+  queue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: dotnet run --project desk/tests/QueueSim -c Release
+
   bursts:
     runs-on: ${{ matrix.os }}
     strategy:
@@ -24,13 +35,19 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      # The reading data never changes: kept between runs, so GitHub's 503s stop nothing.
+      - uses: actions/cache@v4
+        with:
+          path: desk/src/DaymanDesk.App/tessdata
+          key: tessdata-fast-4.1.0-ara-eng
+          enableCrossOsArchive: true
       - name: Build
         id: build
         shell: pwsh
         run: |
           $d = "desk/src/DaymanDesk.App/tessdata"
           New-Item -ItemType Directory -Force $d | Out-Null
-          foreach ($l in "ara", "eng") { Invoke-WebRequest "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/$l.traineddata" -OutFile "$d/$l.traineddata" -MaximumRetryCount 8 -RetryIntervalSec 10 }
+          foreach ($l in "ara", "eng") { if (Test-Path "$d/$l.traineddata") { continue }; Invoke-WebRequest "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/$l.traineddata" -OutFile "$d/$l.traineddata" -MaximumRetryCount 8 -RetryIntervalSec 10 }
           dotnet build desk/src/DaymanDesk.App -c Release
           if ($LASTEXITCODE) { exit 1 }
           dotnet build desk/tests/SpoolE2E -c Release -o desk/e2e
