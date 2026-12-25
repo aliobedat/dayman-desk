@@ -167,8 +167,9 @@ sealed class SpoolWatcher : IDisposable
             if (QueueFilter.Skip(p.Name, p.Port, p.Driver) is { } why) { Once($"queue: «{p.Name}» not read: {why}"); continue; }
             _queues.TryGetValue(p.Name, out var q);
             const uint need = SpoolNative.AttrKeepPrinted;
-            bool ready = (p.Attributes & (need | SpoolNative.AttrDirect)) == need;
-            if (q != null) q.RawOnly = (p.Attributes & SpoolNative.AttrRawOnly) != 0;
+            bool rawOnly = (p.Attributes & SpoolNative.AttrRawOnly) != 0;
+            bool ready = (p.Attributes & (need | SpoolNative.AttrDirect)) == need && !(rawOnly && KeepsText(p.Name) == true);
+            if (q != null) q.RawOnly = rawOnly;
             if (q != null && q.Handle != IntPtr.Zero && ready) continue;
             IntPtr h = IntPtr.Zero;
             try
@@ -178,12 +179,12 @@ sealed class SpoolWatcher : IDisposable
                 if (q == null)
                 {
                     bool kept = _cfg.Read(c => c.Listened.FirstOrDefault(x => x.Name == p.Name)?.KeptJobs ?? true);
-                    q = new PrinterQueue { Name = p.Name, KeptJobs = kept, RawOnly = (p.Attributes & SpoolNative.AttrRawOnly) != 0 };
+                    q = new PrinterQueue { Name = p.Name, KeptJobs = kept, RawOnly = rawOnly };
                     _log.Info($"queue: reading «{p.Name}» ({p.Driver}, {p.Port})" + (armed ? "" : ", its settings were ready"));
                 }
                 else if (q.Handle != IntPtr.Zero) continue;
                 q.Driver = p.Driver;
-                if (_cfg.Read(c => c.Listened.Any(x => x.Name == p.Name && x.RawOnly && !x.TextProven))) q.SwitchedAt = 0; // stopped in between
+                if (KeepsText(p.Name) == null && _cfg.Read(c => c.Listened.Any(x => x.Name == p.Name && x.RawOnly))) q.SwitchedAt = 0; // stopped in between
                 q.Change = SpoolNative.Notify(h); // before the first look
                 q.Handle = h;
                 h = IntPtr.Zero;
@@ -224,9 +225,17 @@ sealed class SpoolWatcher : IDisposable
             }));
         }
         if (ready) return true;
-        SpoolNative.SetAttributes(h, (SpoolNative.Attributes(h) & ~SpoolNative.AttrDirect) | SpoolNative.AttrKeepPrinted);
+        uint a = (SpoolNative.Attributes(h) & ~SpoolNative.AttrDirect) | SpoolNative.AttrKeepPrinted;
+        if ((a & SpoolNative.AttrRawOnly) != 0 && KeepsText(p.Name) == true)
+        {
+            _cfg.Update(c => { foreach (var l in c.Listened.Where(x => x.Name == p.Name)) l.RawOnly = true; });
+            a &= ~SpoolNative.AttrRawOnly;
+        }
+        SpoolNative.SetAttributes(h, a);
         return true;
     }
+
+    bool? KeepsText(string printer) => _cfg.Read(c => c.KeepsText.TryGetValue(printer, out var yes) ? yes : (bool?)null);
 
     /// <summary>One look at a queue: new jobs are read and handed on, printed ones removed. False: the spooler does not answer.</summary>
     bool Look(PrinterQueue q)
@@ -332,13 +341,12 @@ sealed class SpoolWatcher : IDisposable
             lock (q.Lock) if (q.Jobs.TryGetValue(job.Id, out var k) && k.Order == job.Order) k.Nothing = true;
             return;
         }
-        var l = _cfg.Read(c => c.Listened.FirstOrDefault(x => x.Name == q.Name));
-        if (l?.LeaveRaw == true || l?.TextProven == true) return;
+        if (KeepsText(q.Name) != null) return;
         lock (_rawOnly)
         {
-            if (l?.RawOnly != true)
+            if (!Switched(q))
             {
-                if (q.RawOnly && form == PaperForm.RawText) Remember(q, x => x.LeaveRaw = true);
+                if (q.RawOnly && form == PaperForm.RawText) _cfg.Update(c => c.KeepsText[q.Name] = false);
                 else if (q.RawOnly && form == PaperForm.RawDrawn) SwitchRawOnly(q, keepsText: true, "drawn jobs come without their text");
                 return;
             }
@@ -350,6 +358,9 @@ sealed class SpoolWatcher : IDisposable
 
     readonly object _rawOnly = new();
 
+    /// <summary>The features were off and the program switched them on.</summary>
+    bool Switched(PrinterQueue q) => _cfg.Read(c => c.Listened.Any(x => x.Name == q.Name && x.RawOnly));
+
     void SwitchRawOnly(PrinterQueue q, bool keepsText, string why)
     {
         IntPtr h = IntPtr.Zero;
@@ -358,21 +369,22 @@ sealed class SpoolWatcher : IDisposable
             h = SpoolNative.Open(q.Name);
             uint a = SpoolNative.Attributes(h);
             lock (q.Lock) q.SwitchedAt = q.Next;
-            if (keepsText) Remember(q, x => x.RawOnly = true);
+            if (keepsText) Record(q, true);
+            else _cfg.Update(c => c.KeepsText[q.Name] = false); // first: whatever happens, not tried again
             SpoolNative.SetAttributes(h, keepsText ? a & ~SpoolNative.AttrRawOnly : a | SpoolNative.AttrRawOnly);
-            if (!keepsText) Remember(q, x => { x.RawOnly = false; x.LeaveRaw = true; });
+            if (!keepsText) Record(q, false);
             _log.Info($"queue: «{q.Name}»: advanced printing features {(keepsText ? "on" : "off again")}: {why}");
         }
         catch (Win32Exception ex) { _log.Warn($"queue: «{q.Name}»: advanced printing features not changed: {ex.Message}"); }
         finally { SpoolNative.Close(h); }
     }
 
-    /// <summary>Saves something about a printer; one that needed no change until now gets its record here.</summary>
-    void Remember(PrinterQueue q, Action<ListenedPrinter> change) => _cfg.Update(c =>
+    /// <summary>Whether the features go off again when the printer is put back; one that needed no change until now gets its record here.</summary>
+    void Record(PrinterQueue q, bool rawOnly) => _cfg.Update(c =>
     {
         var l = c.Listened.FirstOrDefault(x => x.Name == q.Name);
         if (l == null) c.Listened.Add(l = new ListenedPrinter { Name = q.Name, KeptJobs = true });
-        change(l);
+        l.RawOnly = rawOnly;
     });
 
     /// <summary>After the switch: the first drawn job printed (it stays), or the printer stopped on one (put back).</summary>
@@ -382,9 +394,9 @@ sealed class SpoolWatcher : IDisposable
         if (j.Has(SpoolNative.Error | SpoolNative.Blocked))
         {
             q.SwitchedAt = -1;
-            lock (_rawOnly) if (_cfg.Read(c => c.Listened.Any(x => x.Name == q.Name && x.RawOnly && !x.TextProven))) SwitchRawOnly(q, keepsText: false, "a job failed");
+            lock (_rawOnly) if (KeepsText(q.Name) == null && Switched(q)) SwitchRawOnly(q, keepsText: false, "a job failed");
         }
-        else if (j.Finished && q.Drawn == j.Id) { q.SwitchedAt = -1; Remember(q, x => x.TextProven = true); }
+        else if (j.Finished && q.Drawn == j.Id) { q.SwitchedAt = -1; _cfg.Update(c => c.KeepsText[q.Name] = true); }
     }
 
     // ---------- the slip ----------

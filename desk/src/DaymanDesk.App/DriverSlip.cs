@@ -113,7 +113,7 @@ sealed class DriverSlip
 
         public override uint Begin()
         {
-            var info = new DOCINFO { cbSize = Marshal.SizeOf<DOCINFO>(), lpszDocName = SpoolNative.SlipName, lpszOutput = _file };
+            var info = new DOCINFO { cbSize = Marshal.SizeOf<DOCINFO>(), lpszDocName = _slip == null ? SpoolNative.LanguageName : SpoolNative.SlipName, lpszOutput = _file };
             int id = StartDoc(_dc, ref info);
             _begun = id > 0;
             return id > 0 ? (uint)id : 0;

@@ -12,6 +12,8 @@ static class SpoolNative
     const uint AllAccess = 0x000F000C, ChangeJob = 0x0000FF00, ControlDelete = 5, EnumLocal = 2, EnumConnections = 4;
     /// <summary>A bigger job is no receipt: it is left alone.</summary>
     public const int MaxJob = 32 << 20;
+    /// <summary>Of a shop that keeps its printed documents, this many are looked through for new ones.</summary>
+    const uint MostJobs = 10_000;
 
     public sealed class Printer
     {
@@ -31,8 +33,8 @@ static class SpoolNative
         public bool Ours => Document.StartsWith(SlipName, StringComparison.Ordinal);
     }
 
-    /// <summary>The name of every document of ours in a queue.</summary>
-    public const string SlipName = "Dayman QR";
+    /// <summary>The name of every document of ours in a queue (LanguageName: the page a driver draws into a file, see DriverSlip).</summary>
+    public const string SlipName = "Dayman QR", LanguageName = SlipName + " (test, no paper)";
 
     // ---------- printers ----------
 
@@ -123,11 +125,11 @@ static class SpoolNative
     {
         for (int attempt = 0; ; attempt++)
         {
-            EnumJobs(h, 0, 1000, 1, IntPtr.Zero, 0, out uint need, out _);
+            EnumJobs(h, 0, MostJobs, 1, IntPtr.Zero, 0, out uint need, out _);
             var mem = Marshal.AllocHGlobal((int)need + 4096);
             try
             {
-                if (EnumJobs(h, 0, 1000, 1, mem, need + 4096, out _, out uint n))
+                if (EnumJobs(h, 0, MostJobs, 1, mem, need + 4096, out _, out uint n))
                 {
                     var list = new List<Job>((int)n);
                     int size = Marshal.SizeOf<JOB_INFO_1>();

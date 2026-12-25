@@ -60,14 +60,8 @@ public sealed class ListenedPrinter
     public bool KeptJobs { get; set; }
     /// <summary>«Print directly to the printer» was on.</summary>
     public bool Direct { get; set; }
-    /// <summary>
-    /// «Enable advanced printing features» was off, so the driver made the printer's bytes before the queue and the text was
-    /// lost; the program switched it on. LeaveRaw: tried and put back, or not wanted (the POS sends text itself): never again.
-    /// </summary>
+    /// <summary>«Enable advanced printing features» was off, and the program switched it on (see DeskConfig.KeepsText).</summary>
     public bool RawOnly { get; set; }
-    public bool LeaveRaw { get; set; }
-    /// <summary>A job drawn after the switch was read and printed: it stays on.</summary>
-    public bool TextProven { get; set; }
 }
 
 public sealed class DeskConfig
@@ -92,6 +86,12 @@ public sealed class DeskConfig
     public bool Listen { get; set; }
     /// <summary>The printers whose settings were changed for Listen; put back exactly, then removed from here.</summary>
     public List<ListenedPrinter> Listened { get; set; } = new();
+    /// <summary>
+    /// For a printer that came with «advanced printing features» off: its driver makes the printer's bytes before the queue, and
+    /// the text is lost. True: switched on, a drawn job kept its text and printed, so it is switched on at every start. False: it
+    /// did not help, or the POS sends its text itself: never touched again. Kept when the printers are put back.
+    /// </summary>
+    public Dictionary<string, bool> KeepsText { get; set; } = new();
     /// <summary>"printer|driver" -> true when the printer speaks ESC/POS, false when its slip is drawn through the driver.</summary>
     public Dictionary<string, bool> SpeaksEscPos { get; set; } = new();
     /// <summary>What SmartReader learned, per printer (by route in a shop on ports, where it only watches).</summary>
@@ -235,6 +235,7 @@ public sealed class DeskConfig
         RecentInvoices ??= new();
         RecentInvoicesByPrinter ??= new();
         Listened ??= new();
+        KeepsText ??= new();
         SpeaksEscPos ??= new();
         Memories ??= new();
         Shapes ??= new();

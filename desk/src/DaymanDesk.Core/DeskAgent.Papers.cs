@@ -112,7 +112,7 @@ public sealed partial class DeskAgent
                 if (p.Read.Pictures is { } content && !result.Certain && !SaleLike(result))
                 {
                     var picture = new PaperRead { Why = p.Read.Why, Kind = ReceiptKind.Image };
-                    await ReadPictureAsync(picture, _ocr == null ? null : RenderAll(content.Metafiles), printer).ConfigureAwait(false);
+                    await ReadPictureAsync(picture, _ocr == null ? null : Render(content), printer).ConfigureAwait(false);
                     var seen = Judge(picture, printer);
                     if (SaleLike(seen)) (p.Read, result) = (picture, seen);
                 }
@@ -213,7 +213,7 @@ public sealed partial class DeskAgent
                     break;
                 }
                 r.Kind = ReceiptKind.Image;
-                await ReadPictureAsync(r, _ocr == null ? null : RenderAll(c.Metafiles), printer).ConfigureAwait(false);
+                await ReadPictureAsync(r, _ocr == null ? null : Render(c), printer).ConfigureAwait(false);
                 break;
         }
         if (c.Kind != SpoolKind.Picture && !drawn)
@@ -223,8 +223,9 @@ public sealed partial class DeskAgent
     }
 
     /// <summary>
-    /// The page of a browser: its letters are drawn, each compared with the fonts of this PC. With every number beyond doubt it is
-    /// text; with one in doubt it is a reading like an OCR's.
+    /// The page of a browser: its letters are drawn, each compared with the fonts of this PC. With every number to the dot as in
+    /// a font (or as this shop's proven shapes) it is text; with one in doubt, or read only by what all fonts have in common, it
+    /// is a reading like an OCR's, which another one must confirm.
     /// </summary>
     void ReadOutlines(SpoolContent c, string printer, PaperRead r)
     {
@@ -236,17 +237,20 @@ public sealed partial class DeskAgent
         if (shapes == null) _cfg.UpdateSoon(x => x.Shapes[printer] = shapes = new OutlineMemory());
         var read = OutlineReader.Read(c.Outlines, fonts, shapes);
         r.Why += ", " + read.Why;
-        _log.Info($"outlines: {(read.Exact ? "exact" : "in doubt")}, {read.Why}, {watch.ElapsedMilliseconds} ms");
+        bool text = read.Exact && !read.Letters.Any(l => l.Font == OutlineReader.ByAgreement && (char.IsDigit(l.Char) || ".,:-".Contains(l.Char)));
+        _log.Info($"outlines: {(text ? "text" : read.Exact ? "to confirm" : "in doubt")}, {read.Why}, {watch.ElapsedMilliseconds} ms");
         r.Outlines = read;
         // With the few letters the job holds as text (a browser's own header).
         var page = read.Page(c.Page?.Width ?? 0);
-        if (c.Page != null) page = new ReceiptPage(page.Runs.Concat(c.Page.Runs), page.Source, page.Exact && c.Page.Exact, page.Width);
+        page = new ReceiptPage(c.Page == null ? page.Runs : page.Runs.Concat(c.Page.Runs), page.Source, text && c.Page?.Exact != false, page.Width);
         if (page.Runs.Count > 0) r.Readings.Add(page);
     }
 
-    /// <summary>The job's pages drawn one under the other.</summary>
-    MonoBitmap? RenderAll(IReadOnlyList<byte[]> pages)
+    /// <summary>The job's pages drawn one under the other; of a job without metafiles, its drawn letters.</summary>
+    MonoBitmap? Render(SpoolContent c)
     {
+        var pages = c.Metafiles;
+        if (pages.Count == 0) return OutlineRaster.Draw(c.Outlines);
         var parts = new List<MonoBitmap>();
         long pixels = 0;
         foreach (var emf in pages)
