@@ -24,12 +24,14 @@ sealed class PickRowsForm : Form
     Field _active;
     int _totalRow, _numberRow;
     bool _noNumber;
+    readonly bool _arabic;
 
     public PickRowsForm(ReceiptRecord paper, DeskAgent agent)
     {
         _paper = paper;
         _agent = agent;
         _lines = paper.Page!.Lines;
+        _arabic = _lines.Count(l => l.Any(TextNormalizer.IsArabicLetter)) * 2 >= _lines.Count(l => l.Any(char.IsLetter));
         var r = paper.Result ?? new ReadResult();
         bool total = r.Total is > 0;
         _totalRow = total ? r.TotalRow : -1;
@@ -59,16 +61,23 @@ sealed class PickRowsForm : Form
             Location = new Point(wa.Left + (wa.Width - Width) / 2, wa.Top + (wa.Height - Height) / 2);
         };
 
-        var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Ui.Canvas, Padding = new Padding(20, 14, 20, 4) };
+        var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Ui.Canvas, Padding = new Padding(20, 14, 20, 0) };
         top.Controls.Add(Ui.Text(total ? "أرِنا الرقمين الصحيحين" : "وصلت فاتورة بشكل جديد علينا", Ui.Title));
         var sub = Ui.Text("مرة واحدة فقط: بعدها يقرأ دايماً ديسك فواتيرك وحده.", Ui.Large, Ui.Muted);
         sub.Margin = new Padding(4, 0, 4, 8);
         top.Controls.Add(sub);
-        var fields = Ui.Row(_total, _number);
-        fields.WrapContents = false;
-        top.Controls.Add(fields);
-        _hint.Margin = new Padding(4, 6, 4, 6);
-        top.Controls.Add(_hint);
+        // The two boxes, together as wide as the receipt under them.
+        var fields = new TableLayoutPanel { Dock = DockStyle.Top, Height = Ui.Px(92), ColumnCount = 2, RowCount = 1, BackColor = Ui.Canvas, Padding = new Padding(14, 0, 14, 0) };
+        foreach (var f in new[] { _total, _number })
+        {
+            fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            f.Dock = DockStyle.Fill;
+            f.Margin = new Padding(6, 2, 6, 2);
+            fields.Controls.Add(f);
+        }
+        var hint = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = false, BackColor = Ui.Canvas, Padding = new Padding(20, 6, 20, 6) };
+        _hint.Margin = new Padding(4, 0, 4, 0);
+        hint.Controls.Add(_hint);
 
         var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(20, 0, 20, 4), BackColor = Ui.Canvas };
         var paperCard = new Card("", 0) { Dock = DockStyle.Fill, AutoSize = false, MinimumSize = Size.Empty, MaximumSize = Size.Empty, Padding = new Padding(12, 10, 12, 12) };
@@ -85,6 +94,8 @@ sealed class PickRowsForm : Form
 
         Controls.Add(host);
         Controls.Add(bottom);
+        Controls.Add(hint);
+        Controls.Add(fields);
         Controls.Add(top);
         CancelButton = _cancel;
         _cancel.DialogResult = DialogResult.Cancel;
@@ -180,11 +191,11 @@ sealed class PickRowsForm : Form
             tagWidth = TextRenderer.MeasureText(tag, Ui.Strong).Width + 16;
             TextRenderer.DrawText(e.Graphics, tag, Ui.Strong, new Rectangle(r.X, r.Y, tagWidth, r.Height), total ? Ui.Success : Ui.Warning, one | TextFormatFlags.RightToLeft | TextFormatFlags.Left);
         }
-        // As on the paper: an Arabic line from the right, any other from the left.
+        // An Arabic line from the right, a Latin one from the left, one without letters as most of the paper.
         string line = _lines[e.Index];
-        bool rtl = line.Any(TextNormalizer.IsArabicLetter);
-        TextRenderer.DrawText(e.Graphics, Ui.Latin(line), _list.Font, new Rectangle(r.X + tagWidth, r.Y, r.Width - tagWidth, r.Height), Ui.Ink,
-            one | TextFormatFlags.EndEllipsis | (rtl ? TextFormatFlags.RightToLeft | TextFormatFlags.Right : TextFormatFlags.Left));
+        bool arabic = line.Any(TextNormalizer.IsArabicLetter), right = arabic || _arabic && !line.Any(char.IsLetter);
+        TextRenderer.DrawText(e.Graphics, Ui.Latin(line), arabic ? Ui.Large : _list.Font, new Rectangle(r.X + tagWidth, r.Y, r.Width - tagWidth, r.Height), Ui.Ink,
+            one | TextFormatFlags.EndEllipsis | (arabic ? TextFormatFlags.RightToLeft : 0) | (right ? TextFormatFlags.Right : TextFormatFlags.Left));
         if (_list.Focused && (e.State & DrawItemState.Selected) != 0)
         {
             using var pen = new Pen(Ui.ControlLine) { DashStyle = DashStyle.Dot };
@@ -206,8 +217,6 @@ sealed class PickRowsForm : Form
         {
             _name = name;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
-            Size = new Size(Ui.Px(318), Ui.Px(88));
-            Margin = new Padding(4, 2, 8, 2);
             Cursor = Cursors.Hand;
         }
 

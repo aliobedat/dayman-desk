@@ -60,6 +60,8 @@ static partial class Program
         // ---------- a till years ago (a dead battery) ----------
         var real = DateTime.UtcNow;
         var since = Stopwatch.StartNew();
+        // (A runner's host sets its clock right within seconds: not now. A till has only Windows' own time service.)
+        Ps(@"Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders\VMICTimeProvider Enabled 0 -ErrorAction SilentlyContinue; Stop-Service vmictimesync -Force -ErrorAction SilentlyContinue");
         Ps("Stop-Service W32Time; Set-Date -Date (Get-Date).AddDays(-900) | Out-Null");
         Sick("the clock is years off", "clock_wrong", "clock", repair: false);
         var r = Ask("--repair");
