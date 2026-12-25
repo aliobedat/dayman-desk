@@ -34,6 +34,11 @@ internal sealed class Arithmetic
     public readonly HashSet<(long, long)> Used = new();
     /// <summary>The last row of the items and the first row after them (-1 when the page has no labelled foot).</summary>
     public int ItemsEnd = -1, Foot = -1;
+    /// <summary>
+    /// A total whose rounding is printed but not its result: (total, payable), proved by paid less change («TOTAL 12.37,
+    /// ROUNDING -0.02, CASH 50.00, CHANGE 37.65»: 12.35).
+    /// </summary>
+    public (long total, long payable)? Unprinted;
     /// <summary>The value -> its amounts, for everything that may be the payable total.</summary>
     readonly Dictionary<long, List<Amount>> _targets = new();
 
@@ -57,6 +62,7 @@ internal sealed class Arithmetic
         TaxPairs();
         TaxInside();
         Payments();
+
         Repeats();
         PaidLast();
     }
@@ -114,13 +120,15 @@ internal sealed class Arithmetic
     /// <summary>One way to pick each row's line amount.</summary>
     IEnumerable<List<Amount>> Columns(int to)
     {
-        var rows = new List<List<Amount>>();
+        List<List<Amount>> rows = new(), factors = new();
         for (int r = 0; r < to; r++)
         {
             var l = _s.ByRow[r].Where(a => a.Units != 0 && a.Role is not (Role.Change or Role.Points or Role.Balance or Role.Tip or Role.Qty)).ToList();
             var line = l.Where(a => !a.Token.Factor).ToList();
-            if (line.Count > 0) rows.Add(line); else if (l.Count > 0) rows.Add(l);
+            if (line.Count > 0) rows.Add(line); else if (l.Count > 0) { rows.Add(l); factors.Add(l); }
         }
+        // «2 x 14,99» alone on a row is part of the item above or below, not a line of its own.
+        if (factors.Count > 0 && factors.Count < rows.Count) rows.RemoveAll(factors.Contains);
         if (rows.Count == 0) yield break;
         yield return rows.Select(l => l[l.Count - 1]).ToList();
         if (rows.All(l => l.Count == 1)) yield break;
@@ -210,11 +218,14 @@ internal sealed class Arithmetic
         for (int mask = 1; mask < 1 << n; mask++)
         {
             long sum = b.V, g = b.G;
+            int lowest = -1;
             Amount? round = null;
             for (int i = 0; i < n; i++)
             {
                 if ((mask >> i & 1) == 0) continue;
                 var m = mods[i];
+                // A charge or a discount stands between its base and its result; a tax may stand anywhere (a tax summary).
+                if (m.Role != Role.Tax) { if (m.Row < baseRow) { sum = 0; break; } lowest = Math.Max(lowest, m.Row); }
                 g = Sheet.Gcd(g, m.Units);
                 if (m.Role == Role.Round) { if (round != null) { sum = 0; break; } round = m; }
                 else sum += m.Role == Role.Discount ? -m.Units : m.Signed;
@@ -234,8 +245,7 @@ internal sealed class Arithmetic
                     v = whole;
                     g = Math.Max(g, Math.Abs(whole - sum) * 4);
                 }
-                // Rounding goes down the paper: the base above it, the result below.
-                if (round != null && (baseRow > round.Row || !at.Any(a => a.Row > round.Row))) continue;
+                if (!at.Any(a => a.Row >= lowest)) continue;
                 int left = 0;
                 for (int i = 0; i < n; i++) if ((mask >> i & 1) == 0 && !Inside(mods[i], v)) left++;
                 double luck = Luck(v, g, b.Tries * (1 << left) * (sign + 1));
@@ -250,6 +260,7 @@ internal sealed class Arithmetic
     bool Inside(Amount m, long v)
     {
         if (m.Role != Role.Tax) return false;
+        if (m.Inside) return true;
         foreach (double r in _s.Rates.Count > 0 ? _s.Rates : (IEnumerable<double>)Known) if (Math.Abs(m.Units - v * r / (1 + r)) <= Unit * 1.01) return true;
         return false;
     }
@@ -260,14 +271,32 @@ internal sealed class Arithmetic
     /// </summary>
     public bool Loose(long v)
     {
-        foreach (var m in Mods(ItemsEnd + 1))
+        var mods = Mods(ItemsEnd + 1);
+        if (InsideTogether(mods, v)) mods.RemoveAll(m => m.Role == Role.Tax);
+        foreach (var m in mods)
         {
-            if (m.Role == Role.Discount || Used.Contains((v, m.Units)) || Inside(m, v)) continue;
+            if (m.Role == Role.Discount || m.Units * 2 > v || Used.Contains((v, m.Units)) || Inside(m, v)) continue;
             // The tax split in parts («CGST 0.84, SGST 0.84»), or printed again in the tax summary beside its net.
             if (m.Role == Role.Tax && (Used.Any(u => u.Item1 == v && u.Item2 % m.Units == 0) || _pairs.Any(p => p.t == m.Units && p.n + p.t <= v))) continue;
             return true;
         }
         return false;
+    }
+
+    /// <summary>Two rates on one paper («7% 1.96», «19% 19.31»): each tax tells its part of the total, and the parts add up.</summary>
+    bool InsideTogether(List<Amount> mods, long v)
+    {
+        double sum = 0, slack = Unit;
+        int n = 0;
+        foreach (var m in mods.Where(m => m.Role == Role.Tax))
+        {
+            var p = _s.Rows[m.Row].Tokens.FirstOrDefault(t => t.Kind == TokenKind.Percent);
+            if (p == null || Sheet.Percent(p.Text) is not { } r) return false;
+            sum += m.Units * (1 + r) / r;
+            slack += Unit * 0.5 * (1 + r) / r;
+            n++;
+        }
+        return n >= 2 && Math.Abs(sum - v) <= slack;
     }
 
     /// <summary>One unit of the last printed decimal.</summary>
@@ -463,6 +492,12 @@ internal sealed class Arithmetic
                     if (Is(p.Units + q.Units - c)) Add(ProofKind.Pay, p.Units + q.Units - c, Luck(p.Units + q.Units - c, _s.Step, tries * paid.Count), "two payments");
             }
         }
+        foreach (var r in _s.Amounts.Where(a => a.Money && a.Role == Role.Round && a.Units != 0))
+            foreach (var p in paid)
+                foreach (var c in change)
+                    foreach (long d in r.Negative ? new[] { -r.Units } : new[] { r.Units, -r.Units })
+                        if (Is(p.Units - c.Units - d) && !_targets.ContainsKey(p.Units - c.Units) && _targets[p.Units - c.Units - d].Any(a => a.Role is Role.Grand or Role.Total or Role.Amount or Role.Sub))
+                            Unprinted = (p.Units - c.Units - d, p.Units - c.Units);
         // No labels: total, paid, change on rows that follow each other.
         var last = new List<Amount>();
         for (int r = Foot < 0 ? 0 : ItemsEnd; r < _s.Rows.Count; r++) if (r >= 0 && _s.ByRow[r].Count > 0) last.Add(_s.ByRow[r][_s.ByRow[r].Count - 1]);

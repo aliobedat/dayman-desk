@@ -46,14 +46,17 @@ internal sealed class Sheet
         foreach (var a in s.Amounts) if (a.Money) s.ByRow[a.Row].Add(a);
         foreach (var row in rows)
             foreach (var t in row.Tokens)
-                if (t.Kind == TokenKind.Percent && double.TryParse(t.Text.Replace(',', '.').Replace(" ", ""), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double p) && p > 0 && p < 60)
-                    if (!s.Rates.Contains(p / 100)) s.Rates.Add(p / 100);
+                if (t.Kind == TokenKind.Percent && Percent(t.Text) is { } p && !s.Rates.Contains(p)) s.Rates.Add(p);
         s.Label();
         long g = 0;
         foreach (var a in s.Amounts) if (a.Money && a.Units != 0) g = Gcd(g, a.Units);
         s.Step = g == 0 ? 1 : g;
         return s;
     }
+
+    /// <summary>«16», «8,1» as a rate, or null when it is no tax or discount rate.</summary>
+    public static double? Percent(string text) =>
+        double.TryParse(text.Replace(',', '.').Replace(" ", ""), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double p) && p > 0 && p < 60 ? p / 100 : null;
 
     public static long Gcd(long a, long b)
     {
@@ -173,11 +176,19 @@ internal sealed class Sheet
         if (Has(Role.Points)) return Role.Points;
         if (tax >= 0)
         {
-            if (sum < 0) return excl >= 0 && excl < tax ? Role.Sub : Role.Tax;
-            if (sum > tax) return Role.Tax;                                       // «GST @6% INCLUDED IN TOTAL», «VAT TOTAL»
+            if (sum < 0)
+            {
+                if (excl >= 0 && excl < tax) return Role.Sub;
+                // «TOTAL GST INCL 38.37» may be the tax or the total with it: a vague word, the arithmetic tells.
+                if (incl > tax && hits[tax].To > hits[tax].From) return Role.Amount;
+                a.Inside = incl >= 0;
+                return Role.Tax;
+            }
+            if (sum > tax) { a.Inside = incl >= 0; return Role.Tax; }              // «GST @6% INCLUDED IN TOTAL», «VAT TOTAL»
             if (excl > sum) return Role.Sub;
             if (incl > sum) return hits[sum].Role == Role.Sub ? Role.Sub : Role.Grand;
-            return Role.Tax;
+            // An unknown word between them («TOTAL INCLUSLVE OF GST»): vague too.
+            return hits[tax].From > hits[sum].To + 1 && Rows[a.Row].Tokens.Skip(hits[sum].To + 1).Take(hits[tax].From - hits[sum].To - 1).Any(t => t.Kind == TokenKind.Word) ? Role.Amount : Role.Tax;
         }
         if (disc >= 0)
         {

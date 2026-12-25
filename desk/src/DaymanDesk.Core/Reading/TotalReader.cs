@@ -75,6 +75,13 @@ internal static class TotalReader
         found.Value = best.Value;
         found.Row = best.At.OrderByDescending(Word).ThenBy(a => a.Row).First().Row;
         found.Why = string.Join("; ", best.Proofs.Values.OrderByDescending(p => p.Strength).Select(p => p.Why).Concat(best.Word >= 1.5 ? new[] { "word" } : Array.Empty<string>()));
+        if (math.Unprinted is { } un && un.total == best.Value && !s.Habit.Unsure && best.Proofs.Values.Any(p => p.Kind != ProofKind.Repeat && (p.Plain || p.Strength >= Enough)))
+        {
+            found.Value = un.payable;
+            found.Why = "total with its rounding, paid less change; " + found.Why;
+            found.Certain = true;
+            return found;
+        }
         if (order.Count > 1 && best.Score - order[1].Score < 1) return found;
         found.Certain = Certain(best, order, math, s);
         return found;

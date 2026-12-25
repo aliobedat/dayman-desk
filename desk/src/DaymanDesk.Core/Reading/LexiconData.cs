@@ -96,7 +96,7 @@ tr Service servis ücreti|servis bedeli|servis|kuver|teslimat|gönderim ücreti|
 tr Round yuvarlama|küsurat|yuvarlama farkı
 tr Paid ödenen|ödeme|alınan|alınan para|alınan tutar|verilen|tahsilat|ödenen tutar|yemek kartı|sodexo|multinet|ticket restaurant|setcard|havale
 tr Cash nakit|peşin|nakit ödeme|nakit tl
-tr Card kredi kartı|kredi|banka kartı|k kartı|kart|kredi k|kkartı|banka kredi kartı
+tr Card temassız|kredi kartı|kredi|banka kartı|k kartı|kart|kredi k|kkartı|banka kredi kartı
 tr Change para üstü|paraüstü|üstü|p üstü|kalan|para üstü tl
 tr Balance bakiye|önceki bakiye|devreden|eski bakiye
 tr Points puan|kazanılan puan|toplam puan
@@ -126,7 +126,7 @@ fr Grand total tva comprise|total tva incluse
 fr Total total eur|total euro|total euros|ttl ttc|somme|total du ticket|montant total eur
 fr Amount montant|prix total
 fr Sub sous total|soustotal|s total|total ht|montant ht|ht|total hors taxe|total hors taxes|hors taxe|hors taxes|base ht|net ht|total net ht|s t|base|sous total ht
-fr Tax tva|taxe|taxes|total tva|montant tva|dont tva|total taxes|tps|tvq|dont taxes
+fr Tax tva|taxe|taxes|total tva|montant tva|total taxes|tps|tvq
 fr Discount remise|remises|réduction|réductions|rabais|total remise|escompte|avantage|économie|vous économisez|total remises|bon de réduction
 fr Service service compris|pourboire|livraison|frais de livraison|frais de service|emballage|frais de port|frais
 fr Round arrondi|arrondis|ajustement
@@ -170,7 +170,7 @@ es Service propina|servicio|cargo por servicio|envío|domicilio|costo de envío|
 es Round redondeo|ajuste|ajuste redondeo|ajuste al peso|ajuste sencillo
 es Paid pago|pagado|entregado|recibido|entrega|su pago|total pagado|importe entregado|importe pagado|valor recibido|valor pagado|forma de pago|transferencia|monto pagado|monto recibido|pagó con|paga con|cheque|abono|importe recibido|bizum|nequi|daviplata|yape|plin
 es Cash efectivo|contado|efectivo recibido|efvo|en efectivo|pago efectivo|metálico|pago en efectivo
-es Card tarjeta|tarjeta de crédito|tarjeta crédito|tarjeta débito|tarjeta de débito|t crédito|t débito|tarjeta bancaria|tarj|débito|crédito|tarjeta visa|datafono
+es Card sin contacto|tarjeta|tarjeta de crédito|tarjeta crédito|tarjeta débito|tarjeta de débito|t crédito|t débito|tarjeta bancaria|tarj|débito|crédito|tarjeta visa|datafono
 es Change cambio|vuelto|su cambio|devuelta|vueltas|su vuelto|a devolver|devuelto|vuelta|cambios|cambio efectivo
 es Balance saldo|saldo anterior|saldo pendiente|saldo actual|deuda|nuevo saldo
 es Tip propina sugerida|sugerencia de propina|propinas sugeridas
@@ -235,19 +235,19 @@ de Grand gesamtbetrag|gesamtsumme|zu zahlen|zahlbetrag|endbetrag|rechnungsbetrag
 de Total summe|brutto|total chf|total fr|total eur
 de Amount betrag|preis
 de Sub zwischensumme|netto|nettobetrag|netto gesamt|warenwert|zw summe|zwischentotal|nettosumme|summe netto|gesamt netto|warenwert netto|zws|netto summe|total netto
-de Tax mwst|ust|mehrwertsteuer|umsatzsteuer|steuer|enth mwst|davon mwst|enthaltene mwst|mwst betrag|steuerbetrag|darin enthaltene mwst|summe mwst|gesamt mwst|mwst gesamt|mwst total|zzgl mwst|ust betrag
+de Tax mwst|ust|mehrwertsteuer|umsatzsteuer|steuer|mwst betrag|steuerbetrag|summe mwst|gesamt mwst|mwst gesamt|mwst total|zzgl mwst|ust betrag
 de Discount rabatt|nachlass|ermäßigung|preisvorteil|sie sparen|ersparnis|gespart|coupon rabatt|aktion|skonto|preisnachlass
 de Service trinkgeld|liefergebühr|lieferkosten|versandkosten|versand|bedienungsgeld|servicegebühr|zustellgebühr|verpackung|lieferung
 de Round rundung|gerundet|rundungsdifferenz
 de Paid gegeben|bezahlt|zahlung|erhalten|geg|gezahlt|zahlart|gutschein|betrag erhalten|überweisung|gegeben eur
 de Cash bar|bargeld|barzahlung|gegeben bar|bar eur|bar gegeben|bar chf|bar bezahlt
-de Card karte|ec karte|ec|kartenzahlung|girocard|kreditkarte|ec cash|giro|ec lastschrift|lastschrift|debitkarte|mit karte|twint|postcard
+de Card karte|ec karte|ec|kartenzahlung|girocard|kreditkarte|ec cash|giro|ec lastschrift|lastschrift|debitkarte|mit karte|twint|postcard|kontaktlos
 de Change rückgeld|zurück|wechselgeld|rückgeld bar|retour|rückgabe|rueckgeld|zurueck
 de Balance saldo|guthaben|restguthaben|offener betrag|kontostand
 de Points punkte|treuepunkte|gesammelte punkte
 de Qty menge|anzahl|artikelanzahl|anzahl artikel|posten|stück|stk|anz|artikel|anzahl posten|gesamtanzahl|summe artikel|personen|gäste|positionen
 de Item bezeichnung|einzelpreis|e preis|einzel|artikelbezeichnung|beschreibung|ep|ware
-de Incl inkl|enthalten|inklusive|einschl|einschließlich|darin
+de Incl inkl|enthalten|inklusive|einschl|einschließlich|darin|enth|davon|enthaltene
 de Excl exkl|zzgl|ohne|vor
 de Summary steuersatz|mwst satz|steueraufstellung|mwst übersicht|ust satz|mwst aufstellung
 de InvoiceNo rechnung nr|rechnungsnummer|rechnungs nr|rechnungsnr|rechnung no|re nr|rg nr|rechn nr|rechnung nummer|rechnung|faktura nr
@@ -269,13 +269,13 @@ it Grand totale iva inclusa|totale iva compresa|totale iva incl
 it Total totale|tot|tot euro|tot eur
 it Amount importo
 it Sub subtotale|sub totale|imponibile|totale imponibile|totale senza iva|totale parziale|parziale|tot imponibile
-it Tax iva|di cui iva|totale iva|imposta|importo iva|imposte|iva totale|tot iva
+it Tax iva|totale iva|imposta|importo iva|imposte|iva totale|tot iva
 it Discount sconto|sconti|totale sconti|risparmio|totale sconto|sconto cliente|hai risparmiato|buono sconto|abbuono
 it Service servizio|coperto|coperti|mancia|consegna|spese di consegna|spedizione|spese di spedizione|supplemento
 it Round arrotondamento|arrot
 it Paid pagato|importo pagato|totale pagato|ricevuto|pagamento|buoni pasto|non riscosso|bonifico|importo ricevuto|versato|acconto
 it Cash contanti|contante|pagamento contante|pagamento contanti|in contanti|pagato contanti
-it Card carta|bancomat|carta di credito|carta di debito|pagamento elettronico|elettronico|pagobancomat|carta credito|carta debito|pagato elettronico
+it Card senza contatto|carta|bancomat|carta di credito|carta di debito|pagamento elettronico|elettronico|pagobancomat|carta credito|carta debito|pagato elettronico
 it Change resto|resto euro|resto contanti|resto eur
 it Points punti|totale punti|saldo punti
 it Qty quantità|articoli|pezzi|n pezzi|n articoli|numero articoli|qtà|totale pezzi|pz|totale articoli|colli|numero pezzi
@@ -447,7 +447,7 @@ ru Grand итого к оплате|к оплате|всего к оплате|�
 ru Total итого|итог|всего|сумма итого|итого руб
 ru Amount сумма|стоимость
 ru Sub подытог|промежуточный итог|итого без скидки|сумма без скидки|сумма без ндс|без ндс|итого без ндс|подитог|всего без скидки|сумма товаров|стоимость товаров
-ru Tax ндс|в т ч ндс|сумма ндс|в том числе ндс|налог|налоги|в тч ндс|итого ндс|нсп|сумма ндс чека|сумма ндс по чеку
+ru Tax ндс|сумма ндс|налог|налоги|итого ндс|нсп|сумма ндс чека|сумма ндс по чеку
 ru Discount скидка|скидки|сумма скидки|итого скидка|ваша скидка|экономия|вы сэкономили|скидка по чеку|ваша экономия
 ru Service обслуживание|доставка|чаевые|сервисный сбор|плата за обслуживание|упаковка|сервис
 ru Round округление|округл|округление чека
@@ -459,7 +459,7 @@ ru Balance долг|остаток|баланс
 ru Points баллы|бонусы|начислено баллов|начислено бонусов|списано бонусов|баллов|бонусов
 ru Qty кол во|количество|товаров|позиций|количество товаров|всего позиций|всего товаров|кол|шт|кол во товаров|гостей|кол во гостей|итого позиций|единиц
 ru Item наименование|цена|товар|название|блюдо|ед
-ru Incl с учетом|включая|включено|со скидкой|с ндс|с учетом скидки|с
+ru Incl в т ч|в том числе|в тч|с учетом|включая|включено|со скидкой|с ндс|с учетом скидки|с
 ru Excl без|до скидки|до
 ru InvoiceNo чек no|номер чека|чек номер|кассовый чек no|счет no|номер счета|счет фактура no|накладная no|товарный чек no|чек|no чека|счет номер
 ru ReceiptNo документ no|номер документа|док no|квитанция no|квитанция|фд no|фд|документ|n док|ф д|no фд|номер фд

@@ -34,6 +34,8 @@ internal sealed class Amount
     public Role Role;
     /// <summary>The label belongs to an amount before it in the row, or to the row above.</summary>
     public bool Borrowed;
+    /// <summary>The label says this tax is already inside the prices («INCLUDED», «dont TVA»).</summary>
+    public bool Inside;
     public long Signed => Negative ? -Units : Units;
     public decimal Value => Units / 1000m;
     public override string ToString() => (Negative ? "-" : "") + Value.ToString(CultureInfo.InvariantCulture) + " " + Role + (Borrowed ? "~" : "") + (Money ? "" : "?");
