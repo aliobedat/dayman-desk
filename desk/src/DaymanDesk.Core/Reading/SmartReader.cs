@@ -29,6 +29,11 @@ public sealed class ReadResult
 /// <summary>What the reader learned from one printer's papers. Stored in config.json, so plain properties only.</summary>
 public sealed class ReaderMemory
 {
+    /// <summary>
+    /// How many decimals this shop's money prints (0, 2 or 3): learned from a paper that shows it, or set by the program
+    /// when it knows the shop's currency. It decides only what a page leaves open: «12.500» with no currency.
+    /// </summary>
+    public int? Decimals { get; set; }
 }
 
 /// <summary>Desk 3: reads a receipt it has never seen, by its arithmetic, its layout and what changes between receipts.</summary>
@@ -37,7 +42,7 @@ public static class SmartReader
     /// <summary>Reads one paper. Never changes the memory. now: the corrected local time of the shop.</summary>
     public static ReadResult Read(ReceiptPage page, ReaderMemory memory, DateTime now)
     {
-        var total = Total(page);
+        var total = Total(page, memory);
         return new ReadResult
         {
             Kind = total.Value > 0 ? PaperKind.Sale : PaperKind.Unknown,
@@ -46,10 +51,10 @@ public static class SmartReader
         };
     }
 
-    static TotalFound Total(ReceiptPage page)
+    static TotalFound Total(ReceiptPage page, ReaderMemory memory)
     {
         TotalFound? best = null;
-        foreach (var sheet in Sheet.Read(page, null))
+        foreach (var sheet in Sheet.Read(page, memory.Decimals))
         {
             var t = TotalReader.Read(sheet, null, null);
             if (best == null || (t.Certain && !best.Certain)) best = t;

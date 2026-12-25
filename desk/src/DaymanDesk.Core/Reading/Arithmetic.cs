@@ -53,6 +53,7 @@ internal sealed class Arithmetic
         TaxInside();
         Payments();
         Repeats();
+        PaidLast();
     }
 
     static bool Payable(Role r) => r is not (Role.Tax or Role.Discount or Role.Service or Role.Round or Role.Change or Role.Qty or Role.Points or Role.Tip or Role.Balance);
@@ -437,6 +438,23 @@ internal sealed class Arithmetic
             Amount v = last[k], p = last[k + 1], c = last[k + 2];
             if (!Free(p) && !PayRole(p.Role) || !Free(c) && c.Role != Role.Change || !Free(p) && !Free(c)) continue;
             if (c.Units > 0 && c.Units != v.Units && v.Units + c.Units == p.Units && Payable(v.Role)) Add(ProofKind.Pay, v.Units, Luck(v.Units, _s.Step, last.Count), "paid and change below");
+        }
+    }
+
+    /// <summary>
+    /// The items give one total, and paid less change another one under a total word further down: a charge the lexicon
+    /// does not know stands between them («Fee 3.00»). What was paid is payable, the first is a step to it.
+    /// </summary>
+    void PaidLast()
+    {
+        foreach (var p in Proofs.Where(p => p.Kind == ProofKind.Pay && p.Strength >= 1.5 && p.Why == "paid less change").ToList())
+        {
+            var paid = _targets[p.Value].Where(a => a.Role is Role.Grand or Role.Total or Role.Net).ToList();
+            if (paid.Count == 0) continue;
+            int row = paid.Max(a => a.Row);
+            foreach (var kv in _targets)
+                if (kv.Key != p.Value && kv.Value.All(a => a.Row < row) && kv.Value.Any(a => a.Row > ItemsEnd && a.Role is Role.Sub or Role.Total or Role.Net or Role.Amount))
+                    Step(kv.Key, p.Value, p.Strength);
         }
     }
 

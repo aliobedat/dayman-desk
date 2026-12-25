@@ -195,7 +195,7 @@ internal static class PageText
     static readonly HashSet<string> Units = new(StringComparer.Ordinal)
     {
         "kg", "kgs", "g", "gm", "gr", "gms", "mg", "l", "lt", "ltr", "ml", "cl", "cm", "mm", "m", "oz", "lb", "lbs", "w", "v", "kw", "inch", "ft",
-        "كغ", "كغم", "كجم", "غم", "جم", "مل", "لتر", "سم",
+        "كغ", "كغم", "كجم", "غم", "مل", "لتر", "سم", "مم", "ملم", "كيلو", "غرام", "جرام", "كلغ",
     };
 
     static void Cut(string s, TextRun run, TextRow row)
@@ -220,6 +220,14 @@ internal static class PageText
             {
                 int b = i;
                 while (b < s.Length && IsWordChar(s[b])) b++;
+                if (b == i + 1 && Dotted(s, i) is var (end, joined) && end > b)
+                {
+                    // «د.ا», «L.E.», «T.V.A.» are one word. Its digits may be glued («د.ا5.000»).
+                    Add(TokenKind.Word, i, end, joined).Canon = joined.ToLowerInvariant();
+                    if (end < s.Length && char.IsDigit(s[end])) row.Tokens[row.Tokens.Count - 1].Currency = true;
+                    i = end;
+                    continue;
+                }
                 if (c == 'T' && b == i + 1 && TimeRx.IsMatch(s.Substring(b, Math.Min(10, s.Length - b)))) { i = b; continue; } // «2026-12-25T12:07»
                 bool digitNext = b < s.Length && s[b] >= '0' && s[b] <= '9';
                 bool dashDigit = b + 1 < s.Length && (s[b] == '-' || s[b] == '/') && char.IsDigit(s[b + 1]);
@@ -310,6 +318,16 @@ internal static class PageText
         return GluedMoneyRx.IsMatch(m.Value) && (e >= s.Length || !IsWordChar(s[e]) && s[e] != '-');
     }
 
+    /// <summary>Single letters parted by dots, from a: where they end, and the letters.</summary>
+    static (int end, string joined) Dotted(string s, int a)
+    {
+        var sb = new StringBuilder().Append(s[a]);
+        int i = a + 1;
+        while (i + 1 < s.Length && s[i] == '.' && char.IsLetter(s[i + 1]) && (i + 2 >= s.Length || !IsWordChar(s[i + 2]))) { sb.Append(s[i + 1]); i += 2; }
+        if (sb.Length > 1 && i < s.Length && s[i] == '.') i++;
+        return (i, sb.ToString());
+    }
+
     /// <summary>«GrandTotal» is two words; «TOTAL» and «Total» are one.</summary>
     static IEnumerable<(int, int)> Camel(string s, int a, int b)
     {
@@ -356,7 +374,11 @@ internal static class PageText
             {
                 // «(QTY 4)  RM 41.45»: a currency right before another number is that number's.
                 bool next = i + 2 < t.Count && t[i + 2].Kind == TokenKind.Number && Gap(t[i + 1], t[i + 2]) <= Gap(t[i], t[i + 1]) + 0.01;
-                if (!next && Lexicon.IsCurrency(t[i + 1].Text) && Gap(t[i], t[i + 1]) < 3 * t[i].Height) t[i].Currency = true;
+                if (!next && Lexicon.IsCurrency(t[i + 1].Text) && Gap(t[i], t[i + 1]) < 3 * t[i].Height)
+                {
+                    // «500 جم» is grams in an item's name, «61.00 جم» Egyptian pounds.
+                    if (t[i + 1].Canon == "جم" && t[i].Text.IndexOfAny(Seps) < 0 && i + 2 < t.Count) t[i].Unit = true; else t[i].Currency = true;
+                }
                 if (t[i + 1].Canon == "x") t[i].Factor = true;
                 if (Units.Contains(t[i + 1].Canon) && t[i + 1].Canon.Length > 1 && t[i + 1].X - t[i].Right < 2 * t[i].Height) t[i].Unit = true;
             }

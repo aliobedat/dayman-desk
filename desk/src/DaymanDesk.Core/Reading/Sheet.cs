@@ -22,24 +22,24 @@ internal sealed class Sheet
     /// <summary>
     /// The page read by its habit. Two readings when «2 500,00» may be one number or two: the arithmetic chooses.
     /// </summary>
-    public static List<Sheet> Read(ReceiptPage page, Habit? before)
+    public static List<Sheet> Read(ReceiptPage page, int? shopDecimals)
     {
         var rows = PageText.Read(page);
-        var r = new List<Sheet> { Make(page, rows, true, before) };
+        var r = new List<Sheet> { Make(page, rows, shopDecimals) };
         if (rows.Any(x => x.Tokens.Any(t => t.Spaced)))
         {
             var split = PageText.Read(page);
             Money.SplitSpaced(split);
-            r.Add(Make(page, split, false, before));
+            r.Add(Make(page, split, shopDecimals));
         }
         return r;
     }
 
-    static Sheet Make(ReceiptPage page, List<TextRow> rows, bool spaces, Habit? before)
+    static Sheet Make(ReceiptPage page, List<TextRow> rows, int? shopDecimals)
     {
         var s = new Sheet { Page = page, Rows = rows };
         s.Hits = Lexicon.Find(rows, !page.Exact, out s.Langs);
-        s.Habit = Money.Learn(rows, s.Langs, spaces, before);
+        s.Habit = Money.Learn(rows, s.Hits, s.Langs, shopDecimals);
         s.Amounts = Money.Read(rows, s.Hits, s.Habit);
         s.ByRow = new List<Amount>[rows.Count];
         for (int i = 0; i < rows.Count; i++) s.ByRow[i] = new List<Amount>();
