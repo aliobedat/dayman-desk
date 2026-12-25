@@ -33,8 +33,9 @@ internal static class Places
         for (int r = 0; r < s.Rows.Count; r++) if (Pick(s, r, p.Taught) != null && Same(s, s.Rows[r].Static, p.Key)) rows.Add(r);
         if (rows.Count == 0) return null;
         int FromEnd(int r) => s.Rows.Count - 1 - r;
-        // A row of numbers only is told by the row above it, or by how far from the end it stands.
-        if (!words) rows = rows.Where(r => p.Above.Length > 0 && Same(s, AboveOf(s, r), p.Above) || FromEnd(r) == p.FromEnd).ToList();
+        // A row of numbers only is told by the row above it, or by how far from the end it stands; a row of lost letters
+        // («???????: 5.600») by its shape, when no other row has it.
+        if (!words && !(rows.Count == 1 && p.Key.Count(c => c != ' ' && c != '9') >= 4)) rows = rows.Where(r => p.Above.Length > 0 && Same(s, AboveOf(s, r), p.Above) || FromEnd(r) == p.FromEnd).ToList();
         else if (rows.Count > 1 && rows.Any(r => Same(s, AboveOf(s, r), p.Above))) rows = rows.Where(r => Same(s, AboveOf(s, r), p.Above)).ToList();
         if (rows.Count == 0) return null;
         return Pick(s, rows.OrderBy(r => Math.Abs(FromEnd(r) - p.FromEnd)).First(), p.Taught);

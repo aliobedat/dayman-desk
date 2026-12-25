@@ -196,8 +196,10 @@ internal sealed class Arithmetic
         }
         foreach (var b in bases.Values)
         {
-            if (Target(b.V, Foot)) Add(ProofKind.Items, b.V, Luck(b.V, b.G, b.Tries), b.N + " items", b.Tries <= 1);
+            // OCR: the same digits misread the same way twice prove nothing; only a sum of different ones does.
+            if (Target(b.V, Foot) && (_s.Exact || b.N > 1)) Add(ProofKind.Items, b.V, Luck(b.V, b.G, b.Tries), b.N + " items", b.Tries <= 1);
             if (b.Tries <= 24) Chain(b, mods, ProofKind.Items, b.N + " items", -1);
+            if (b.Tries <= 1) _sums.Add(b.V);
         }
     }
 
@@ -238,15 +240,16 @@ internal sealed class Arithmetic
                 else sum += m.Role == Role.Discount ? -m.Units : m.Signed;
             }
             if (sum <= 0) continue;
+            if (mask == (1 << n) - 1 && b.Tries <= 1) _sums.Add(round == null ? sum : sum + round.Signed);
             for (int sign = 0; sign < (round == null || round.Negative ? 1 : 2); sign++)
             {
                 long v = round == null ? sum : sum + (sign == 0 ? round.Signed : -round.Units);
                 if (v == b.V) continue;
                 if (!_targets.TryGetValue(v, out var at))
                 {
-                    // Rounded without a word: 364999.68 printed as 365000.00.
-                    if (round != null || sign > 0) continue;
-                    long whole = _targets.Where(t => Coarser(sum, t.Key) && t.Value.Any(a => a.Row > baseRow && a.Role is Role.Grand or Role.Total)).Select(t => t.Key).FirstOrDefault();
+                    // Rounded without a word: 364999.68 printed as 365000.00. (OCR: it would hide a misread digit.)
+                    if (round != null || sign > 0 || !_s.Exact) continue;
+                    long whole = _targets.Where(t => Coarser(sum, t.Key, nearest: true) && t.Value.Any(a => a.Row > baseRow && a.Role is Role.Grand or Role.Total)).Select(t => t.Key).FirstOrDefault();
                     if (whole == 0) continue;
                     at = _targets[whole];
                     v = whole;
@@ -289,6 +292,22 @@ internal sealed class Arithmetic
         }
         return false;
     }
+
+    /// <summary>t is what a printed rate makes of v: its tax, inside it or on top of it.</summary>
+    public bool TaxOf(long t, long v) => _s.Rates.Any(r => Math.Abs(t - v * r / (1 + r)) <= Unit * 1.01 || Math.Abs(t - v * r) <= Unit * 1.01);
+
+    /// <summary>
+    /// OCR: the value two equations agree on although it is printed nowhere: the items (with their charges) or the subtotal
+    /// with its charges, and paid less change.
+    /// </summary>
+    public IEnumerable<long> Agreed()
+    {
+        var pay = _s.Amounts.Where(a => a.Money && PayRole(a.Role)).SelectMany(p => _s.Amounts.Where(c => c.Money && c.Role == Role.Change && c.Units > 0).Select(c => p.Units - c.Units)).Where(v => v > 0).ToList();
+        foreach (long v in _sums.Distinct()) if (pay.Contains(v) && !_targets.ContainsKey(v)) yield return v;
+    }
+
+    /// <summary>What the items, a subtotal and all their charges come to, printed or not.</summary>
+    readonly List<long> _sums = new();
 
     /// <summary>Two rates on one paper («7% 1.96», «19% 19.31»): each tax tells its part of the total, and the parts add up.</summary>
     bool InsideTogether(List<Amount> mods, long v)
@@ -362,13 +381,13 @@ internal sealed class Arithmetic
             }
     }
 
-    /// <summary>b is a rounded to the next step of 0.05, 0.10, 0.25, 0.50 or 1 (each on the page's own scale).</summary>
-    bool Coarser(long a, long b)
+    /// <summary>b is a brought to a step of 0.05, 0.10, 0.25, 0.50 or 1 (each on the page's own scale).</summary>
+    bool Coarser(long a, long b, bool nearest = false)
     {
         long d = Math.Abs(a - b);
         if (d == 0 || d > _s.RoundLimit(b)) return false;
         foreach (long g in _s.Habit.Decimals switch { 2 => new long[] { 50, 100, 250, 500, 1000 }, 3 => new long[] { 5, 10, 50, 250, 1000 }, _ => new long[] { 50_000, 100_000, 250_000, 500_000, 1_000_000 } })
-            if (b % g == 0 && a % g != 0 && d < g) return true;
+            if (b % g == 0 && a % g != 0 && (nearest ? d * 2 <= g : d < g)) return true;
         return false;
     }
 
@@ -464,7 +483,7 @@ internal sealed class Arithmetic
     void TaxInside()
     {
         var taxes = _s.Amounts.Where(a => a.Money && a.Role == Role.Tax && a.Units > 0).Select(a => a.Units).Distinct().ToList();
-        if (taxes.Count is 0 or > 8) return;
+        if (taxes.Count is 0 or > 8 || !_s.Exact) return;
         var rates = _s.Rates.Count > 0 ? _s.Rates : Known.ToList();
         foreach (var v in _targets.Keys.ToList())
         {
@@ -491,7 +510,7 @@ internal sealed class Arithmetic
         {
             foreach (var c in change)
                 if (c.Units > 0 && Is(p.Units - c.Units)) Add(ProofKind.Pay, p.Units - c.Units, Luck(p.Units - c.Units, _s.Step, tries), "paid less change", tries <= 1);
-            if (Is(p.Units) && (change.Count == 0 || change.Any(c => c.Units == 0) || p.Role == Role.Card)) Add(ProofKind.Pay, p.Units, Math.Min(1.6, Luck(p.Units, _s.Step, tries)), "paid", tries <= 1);
+            if (_s.Exact && Is(p.Units) && (change.Count == 0 || change.Any(c => c.Units == 0) || p.Role == Role.Card)) Add(ProofKind.Pay, p.Units, Math.Min(1.6, Luck(p.Units, _s.Step, tries)), "paid", tries <= 1);
             foreach (var q in paid)
             {
                 if (q == p || q.Units < p.Units) continue;

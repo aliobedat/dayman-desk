@@ -177,6 +177,7 @@ public static class SmartReader
         LearnDay(r.Day, memory, now);
         LearnNumbers(s, r, memory);
         if (r.Number.Made) { if (++memory.Unnumbered >= 5) memory.Numbered = 0; }
+        else if (memory.Seen.Count > 0 && memory.Seen[memory.Seen.Count - 1].No == r.Number.No) memory.Numbered = 0; // it did not change: no number of a sale
         else { memory.Numbered = Math.Min(memory.Numbered + 1, 50); memory.Unnumbered = 0; }
         if (r.Number.No != null)
             memory.Seen.Add(new SeenPaper { Paper = r.Content, No = r.Number.No, Made = r.Number.Made, Sure = r.Number.Certain, Day = now.ToString("yyMMdd", CultureInfo.InvariantCulture) });
