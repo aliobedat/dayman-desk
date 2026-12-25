@@ -27,6 +27,8 @@ internal sealed class Token
     public bool Negative;
     /// <summary>Mark '#' or «№» stands right before it.</summary>
     public bool Hash;
+    /// <summary>Number: the first of its groups is parted by a space («1 234,50», or a quantity and a price: «2 500,00»).</summary>
+    public bool Spaced;
     public double Center => (X + Right) / 2;
     public override string ToString() => Kind + ":" + Text;
 }
@@ -38,6 +40,7 @@ internal sealed class TextRow
     public bool Rtl;
     public double Top, Height;
     public List<Token> Tokens = new();
+    public string Text = "";
     /// <summary>The row's text without its numbers: the same on every receipt of the same program.</summary>
     public string Static = "";
     public bool HasWords => Tokens.Any(t => t.Kind == TokenKind.Word);
@@ -65,7 +68,8 @@ internal static class PageText
                 texts.Add(s);
             }
             Join(row);
-            row.Static = StaticKey(string.Join(" ", texts));
+            row.Text = string.Join("  ", texts);
+            row.Static = StaticKey(row.Text);
             rows.Add(row);
         }
         return rows;
@@ -174,10 +178,11 @@ internal static class PageText
             {
                 int b = i;
                 while (b < s.Length && IsWordChar(s[b])) b++;
+                if (c == 'T' && b == i + 1 && TimeRx.IsMatch(s.Substring(b, Math.Min(10, s.Length - b)))) { i = b; continue; } // «2026-12-25T12:07»
                 bool digitNext = b < s.Length && s[b] >= '0' && s[b] <= '9';
                 bool dashDigit = b + 1 < s.Length && (s[b] == '-' || s[b] == '/') && char.IsDigit(s[b + 1]);
                 // «INV-2291», «A12», «CS00031663» are one code; «RM80.90», «x2», «رقم12» are a word beside a number.
-                if ((digitNext || dashDigit) && c < 0x80 && !MoneyAt(s, b, s.Substring(i, b - i)))
+                if ((digitNext || dashDigit) && c < 0x80 && !NumberWord(s.Substring(i, b - i)) && !MoneyAt(s, b, s.Substring(i, b - i)))
                 {
                     var m = CodeRx.Match(s.Substring(i));
                     int e = i + m.Value.TrimEnd('.', '-', '/', '_', '\\').Length;
@@ -207,8 +212,8 @@ internal static class PageText
                     int ce = i + m.Value.TrimEnd('.', '-', '/', '_', '\\').Length;
                     if (ce > e) { Add(TokenKind.Code, i, ce); i = ce; continue; }
                 }
-                if (next == '%') { Add(TokenKind.Percent, i, e); i = e + 1; continue; }
-                if (i > 0 && s[i - 1] == '%') { Add(TokenKind.Percent, i, e); i = e; continue; }
+                if (next == '%' || (next == ' ' && e + 1 < s.Length && s[e + 1] == '%')) { Add(TokenKind.Percent, i, e); i = next == '%' ? e + 1 : e + 2; continue; }
+                if ((i > 0 && s[i - 1] == '%') || (i > 1 && s[i - 1] == ' ' && s[i - 2] == '%' && (i < 3 || !char.IsDigit(s[i - 3])))) { Add(TokenKind.Percent, i, e); i = e; continue; }
                 string tail = "";
                 if (IsWordChar(next)) { int w = e; while (w < s.Length && IsWordChar(s[w])) w++; tail = s.Substring(e, w - e); if (w < s.Length && char.IsDigit(s[w]) && tail.ToLowerInvariant() != "x") tail += "9"; }
                 bool dec = n.Value.IndexOfAny(Seps) > 0;
@@ -222,6 +227,7 @@ internal static class PageText
                 t.Unit = tail.Length > 0 && Units.Contains(tail.ToLowerInvariant());
                 t.Currency = tail.Length > 0 && !t.Unit;
                 t.Factor = next == '*' && e + 1 < s.Length && char.IsDigit(s[e + 1]) || next == 'x' || next == 'X' || (i > 0 && (s[i - 1] == '*' && i > 1 && char.IsDigit(s[i - 2]) || s[i - 1] == '@' || ((s[i - 1] == 'x' || s[i - 1] == 'X') && (i < 2 || !IsWordChar(s[i - 2])))));
+                t.Spaced = n.Value.IndexOf(' ') > 0;
                 t.Negative = Minus(s, i, e);
                 i = e;
                 continue;
@@ -230,16 +236,23 @@ internal static class PageText
         }
     }
 
-    static readonly char[] Seps = { '.', ',', '٬' };
+    public static readonly char[] Seps = { '.', ',', '٬' };
+
+    /// <summary>«No0012», «Nr12»: the word and its number («№0012» folds to it).</summary>
+    static bool NumberWord(string w) => w is "No" or "NO" or "no" or "Nr" or "NR" or "Num" or "NUM" or "Nro" or "NRO";
+
+    static readonly Regex GluedMoneyRx = new(@"^\d{1,3}(?:[.,]\d{3})*[.,]\d{2,3}$", RegexOptions.Compiled);
 
     /// <summary>The digits at b are an amount after a currency or a label glued to it, not the rest of a code.</summary>
     static bool MoneyAt(string s, int b, string word)
     {
         if (b >= s.Length || !char.IsDigit(s[b])) return false;
-        if (word is "x" or "X" || Lexicon.IsCurrency(word)) return true;
+        if (word is "x" or "X") return true;
         var m = NumberRx.Match(s.Substring(b, Math.Min(40, s.Length - b)));
-        int e = b + m.Length;
-        return Regex.IsMatch(m.Value, @"^\d{1,3}(?:[.,]\d{3})*[.,]\d{2,3}$") && (e >= s.Length || !IsWordChar(s[e]) && s[e] != '-');
+        int e = b + m.Length, dec = Lexicon.CurrencyDecimals(word);
+        // «RM5.00», «TL50», «RP15000» are money; «SR0012345», «KD1001», «R000110133» are codes.
+        if (dec >= 0) return m.Value.IndexOfAny(Seps) > 0 || (m.Value[0] != '0' && m.Length <= (dec == 0 ? 9 : 3)) || m.Value == "0";
+        return GluedMoneyRx.IsMatch(m.Value) && (e >= s.Length || !IsWordChar(s[e]) && s[e] != '-');
     }
 
     /// <summary>«GrandTotal» is two words; «TOTAL» and «Total» are one.</summary>

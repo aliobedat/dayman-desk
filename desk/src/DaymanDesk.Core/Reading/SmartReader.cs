@@ -35,7 +35,28 @@ public sealed class ReaderMemory
 public static class SmartReader
 {
     /// <summary>Reads one paper. Never changes the memory. now: the corrected local time of the shop.</summary>
-    public static ReadResult Read(ReceiptPage page, ReaderMemory memory, DateTime now) => new();
+    public static ReadResult Read(ReceiptPage page, ReaderMemory memory, DateTime now)
+    {
+        var total = Total(page);
+        return new ReadResult
+        {
+            Kind = total.Value > 0 ? PaperKind.Sale : PaperKind.Unknown,
+            Total = total.Value > 0 ? total.Value / 1000m : null,
+            TotalCertain = total.Certain, TotalWhy = total.Why, TotalRow = total.Row,
+        };
+    }
+
+    static TotalFound Total(ReceiptPage page)
+    {
+        TotalFound? best = null;
+        foreach (var sheet in Sheet.Read(page, null))
+        {
+            var t = TotalReader.Read(sheet, null, null);
+            if (best == null || (t.Certain && !best.Certain)) best = t;
+            else if (t.Certain && best.Certain && t.Value != best.Value) best.Certain = false;
+        }
+        return best!;
+    }
 
     /// <summary>Learns from a paper after it was handled (called once per printed paper, in print order).</summary>
     public static void Remember(ReceiptPage page, ReadResult result, ReaderMemory memory, DateTime now) { }

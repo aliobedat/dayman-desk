@@ -1,0 +1,181 @@
+using System.Globalization;
+
+namespace DaymanDesk.Core;
+
+/// <summary>One paper ready to be reasoned about: its rows, the phrases found on them, and its amounts with what their labels say.</summary>
+internal sealed class Sheet
+{
+    public ReceiptPage Page = null!;
+    public bool Exact => Page.Exact;
+    public List<TextRow> Rows = null!;
+    public List<Hit>[] Hits = null!;
+    public Dictionary<string, int> Langs = null!;
+    public Habit Habit = null!;
+    public List<Amount> Amounts = null!;
+    /// <summary>The money of each row, in reading order.</summary>
+    public List<Amount>[] ByRow = null!;
+    /// <summary>The percentages printed on the paper (0.16 for «16%»).</summary>
+    public List<double> Rates = new();
+    /// <summary>The smallest step of the page's money, in thousandths (10 for amounts like 80.91).</summary>
+    public long Step = 1;
+
+    /// <summary>
+    /// The page read by its habit. Two readings when «2 500,00» may be one number or two: the arithmetic chooses.
+    /// </summary>
+    public static List<Sheet> Read(ReceiptPage page, Habit? before)
+    {
+        var rows = PageText.Read(page);
+        var r = new List<Sheet> { Make(page, rows, true, before) };
+        if (rows.Any(x => x.Tokens.Any(t => t.Spaced)))
+        {
+            var split = PageText.Read(page);
+            Money.SplitSpaced(split);
+            r.Add(Make(page, split, false, before));
+        }
+        return r;
+    }
+
+    static Sheet Make(ReceiptPage page, List<TextRow> rows, bool spaces, Habit? before)
+    {
+        var s = new Sheet { Page = page, Rows = rows };
+        s.Hits = Lexicon.Find(rows, !page.Exact, out s.Langs);
+        s.Habit = Money.Learn(rows, s.Langs, spaces, before);
+        s.Amounts = Money.Read(rows, s.Hits, s.Habit);
+        s.ByRow = new List<Amount>[rows.Count];
+        for (int i = 0; i < rows.Count; i++) s.ByRow[i] = new List<Amount>();
+        foreach (var a in s.Amounts) if (a.Money) s.ByRow[a.Row].Add(a);
+        foreach (var row in rows)
+            foreach (var t in row.Tokens)
+                if (t.Kind == TokenKind.Percent && double.TryParse(t.Text.Replace(',', '.').Replace(" ", ""), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double p) && p > 0 && p < 60)
+                    if (!s.Rates.Contains(p / 100)) s.Rates.Add(p / 100);
+        s.Label();
+        long g = 0;
+        foreach (var a in s.Amounts) if (a.Money && a.Units != 0) g = Gcd(g, a.Units);
+        s.Step = g == 0 ? 1 : g;
+        return s;
+    }
+
+    public static long Gcd(long a, long b)
+    {
+        while (b != 0) (a, b) = (b, a % b);
+        return a < 0 ? -a : a;
+    }
+
+    void Label()
+    {
+        foreach (var a in Amounts)
+        {
+            var (role, borrowed) = RoleOf(a);
+            a.Role = role;
+            a.Borrowed = borrowed;
+        }
+    }
+
+    /// <summary>
+    /// The label of an amount: the words between the number before it and itself; in a row whose words all stand after its
+    /// only amount («15.00  الإجمالي»), those; else the words of the row above it (a value under its label).
+    /// </summary>
+    (Role, bool) RoleOf(Amount a)
+    {
+        var row = Rows[a.Row];
+        var hits = Hits[a.Row];
+        int k = a.At;
+        bool count = false, shared = false;
+        var mine = new List<Hit>();
+        int end = k;
+        for (int i = k - 1; i >= 0; i--)
+        {
+            var t = row.Tokens[i];
+            if (t.Kind != TokenKind.Number) continue;
+            var between = hits.Where(h => h.From > i && h.To < end).ToList();
+            if (between.Count > 0) { mine.InsertRange(0, between); break; }
+            // Only words without meaning in between, or nothing: the label may stand before that number («TOTAL 3 45.00»).
+            if (row.Tokens.Skip(i + 1).Take(k - i - 1).Any(x => x.Kind == TokenKind.Word && !Lexicon.IsCurrency(x.Text) && x.Canon != "x")) return (Role.None, false);
+            if (ByRow[a.Row].Any(x => x.At == i)) shared = true; else count = true;
+            end = i;
+        }
+        if (mine.Count == 0) mine.AddRange(hits.Where(h => h.To < end && !row.Tokens.Take(end).Skip(h.To + 1).Any(t => t.Kind == TokenKind.Number)));
+        if (mine.Count > 0)
+        {
+            var role = Resolve(mine, a, count);
+            return (shared && role is not Role.None ? role : role, shared);
+        }
+        bool wordsBefore = row.Tokens.Take(k).Any(t => t.Kind == TokenKind.Word && !Lexicon.IsCurrency(t.Text));
+        if (!wordsBefore && ByRow[a.Row].Count > 0 && ByRow[a.Row][0] == a)
+        {
+            int next = row.Tokens.FindIndex(k + 1, t => t.Kind == TokenKind.Number);
+            var after = hits.Where(h => h.From > k && (next < 0 || h.To < next)).ToList();
+            if (after.Count > 0) return (Resolve(after, a, false), false);
+        }
+        if (row.Tokens.Any(t => t.Kind == TokenKind.Word && !Lexicon.IsCurrency(t.Text)) || a.Row == 0) return (Role.None, false);
+        return (Above(a), true);
+    }
+
+    /// <summary>A row of numbers only: its label is above it, alone or in the same column (never an item table's header).</summary>
+    Role Above(Amount a)
+    {
+        int up = a.Row - 1;
+        var above = Rows[up];
+        if (Hits[up].Count == 0 || ByRow[up].Count > 0 || above.Top + 3.2 * above.Height < Rows[a.Row].Top) return Role.None;
+        if (above.Tokens.Any(t => t.Kind == TokenKind.Number)) return Role.None;
+        if (ByRow[a.Row].Count == 1 && Amounts.Count(x => x.Row == a.Row) == 1)
+        {
+            var hits = Hits[up];
+            return hits.Any(h => h.Role is Role.Qty or Role.Item) ? Role.None : Resolve(hits, a, false);
+        }
+        if (Hits[up].Any(h => h.Role is Role.Qty or Role.Item)) return Role.None;
+        // Columns: the phrase over the amount, the nearest by its middle.
+        Hit? best = null;
+        double dist = double.MaxValue;
+        foreach (var h in Hits[up])
+        {
+            var x1 = above.Tokens.Skip(h.From).Take(h.To - h.From + 1);
+            double l = x1.Min(t => t.X), r = x1.Max(t => t.Right);
+            double d = Math.Abs((l + r) / 2 - a.Token.Center);
+            if (r + a.Token.Height * 2 < a.Token.X || l > a.Token.Right + a.Token.Height * 2 || d >= dist) continue;
+            best = h;
+            dist = d;
+        }
+        return best is { } b ? Resolve(new List<Hit> { b }, a, false) : Role.None;
+    }
+
+    static bool Sum(Role r) => r is Role.Grand or Role.Total or Role.Net or Role.Amount or Role.Sub;
+
+    /// <summary>What several phrases say together: «TOTAL (EXCLUDING GST)» is a subtotal, «GST INCLUDED IN TOTAL» the tax.</summary>
+    Role Resolve(List<Hit> hits, Amount a, bool count)
+    {
+        int At(Func<Role, bool> f) => hits.FindIndex(h => f(h.Role));
+        bool Has(Role r) => hits.Any(h => h.Role == r);
+        if (Has(Role.Tip)) return Role.Tip;
+        if (Has(Role.Balance)) return Role.Balance;
+        int sum = At(Sum), incl = At(r => r == Role.Incl), excl = At(r => r == Role.Excl), tax = At(r => r == Role.Tax);
+        int disc = At(r => r == Role.Discount), serv = At(r => r == Role.Service), round = At(r => r == Role.Round);
+        int pay = At(r => r is Role.Paid or Role.Cash or Role.Card);
+        if (Has(Role.Change)) return Role.Change;
+        // «TOTAL (3 ITEMS) 45.00», «TOTAL QTY 1 80.91»: the count is the integer, the amount is another thing.
+        if (Has(Role.Qty) && sum < 0 && tax < 0 && disc < 0) return count || a.Decimals > 0 ? Role.None : Role.Qty;
+        if (Has(Role.Points)) return Role.Points;
+        if (tax >= 0)
+        {
+            if (sum < 0) return excl >= 0 && excl < tax ? Role.Sub : Role.Tax;
+            if (sum > tax) return Role.Tax;                                       // «GST @6% INCLUDED IN TOTAL», «VAT TOTAL»
+            if (excl > sum) return Role.Sub;
+            if (incl > sum) return hits[sum].Role == Role.Sub ? Role.Sub : Role.Grand;
+            return Role.Tax;
+        }
+        if (disc >= 0)
+        {
+            if (sum < 0 || sum > disc) return Role.Discount;
+            if (excl > sum) return Role.Sub;
+            if (incl > sum) return Role.Grand;
+            return hits[sum].Role == Role.Sub ? Role.Sub : Role.Discount;
+        }
+        if (serv >= 0 && (sum < 0 || !(incl > sum))) return excl > sum && sum >= 0 ? Role.Sub : Role.Service;
+        if (round >= 0 && (sum < 0 || !(incl > sum))) return excl > sum && sum >= 0 ? Role.Sub : Role.Round;
+        if (pay >= 0) return hits[pay].Role;
+        if (sum < 0) return Role.None;
+        if (hits.Any(h => h.Role == Role.Sub) || excl > sum) return Role.Sub;
+        if (incl >= 0 || Has(Role.Grand)) return Role.Grand;
+        return Has(Role.Total) ? Role.Total : hits[sum].Role;
+    }
+}

@@ -1,0 +1,106 @@
+namespace DaymanDesk.Core;
+
+/// <summary>One value of the paper as the payable total: what speaks for it.</summary>
+internal sealed class Candidate
+{
+    public long Value;
+    public List<Amount> At = new();
+    /// <summary>The best word on any of its rows (3 grand total, 2.5 total, less for the vague ones, below 0 for a subtotal).</summary>
+    public double Word;
+    /// <summary>The strongest proof of each kind.</summary>
+    public Dictionary<ProofKind, Proof> Proofs = new();
+    public double Look;
+    public bool Learned;
+    public bool Step;
+    public double Proven => Proofs.Values.Sum(p => Math.Min(3, p.Strength));
+    /// <summary>Kinds of proof that stand on their own (the same amount printed again is no equation).</summary>
+    public int Solid => Proofs.Values.Count(p => p.Kind != ProofKind.Repeat && p.Strength >= TotalReader.Enough);
+    public double Score => Word + Proven + Look + (Learned ? 2.5 : 0) - (Step ? 4 : 0);
+}
+
+/// <summary>The total one reading of the page gives.</summary>
+internal sealed class TotalFound
+{
+    public long Value;
+    public bool Certain;
+    public string Why = "";
+    public int Row = -1;
+    public Candidate? Best;
+    public Sheet Sheet = null!;
+    public Arithmetic Math = null!;
+}
+
+/// <summary>Weighs the words, the equations, the typography and the learned place of every amount, and decides.</summary>
+internal static class TotalReader
+{
+    /// <summary>A proof weaker than this (about one chance in six) is no proof.</summary>
+    public const double Enough = 0.8;
+
+    public static TotalFound Read(Sheet s, Func<Amount, bool>? learned, decimal? code)
+    {
+        var math = new Arithmetic(s);
+        var found = new TotalFound { Sheet = s, Math = math };
+        var all = new Dictionary<long, Candidate>();
+        foreach (var a in s.Amounts)
+        {
+            if (!a.Money || a.Units <= 0 || a.Negative) continue;
+            if (!all.TryGetValue(a.Units, out var c)) all[a.Units] = c = new Candidate { Value = a.Units };
+            c.At.Add(a);
+        }
+        if (all.Count == 0) return found;
+        var heights = s.Amounts.Where(a => a.Money).Select(a => a.Token.Height).OrderBy(h => h).ToList();
+        double usual = heights[heights.Count / 2];
+        foreach (var c in all.Values)
+        {
+            c.Word = c.At.Max(Word);
+            if (c.At.Any(a => a.Token.Height >= 1.3 * usual && a.Row >= math.ItemsEnd)) c.Look = 0.7;
+            if (learned != null) c.Learned = c.At.Any(learned);
+        }
+        foreach (var p in math.Proofs)
+            if (all.TryGetValue(p.Value, out var c) && (!c.Proofs.TryGetValue(p.Kind, out var old) || old.Strength < p.Strength)) c.Proofs[p.Kind] = p;
+        // A subtotal that the items prove carries its proof to the total its charges give.
+        foreach (var st in math.Steps.OrderBy(x => x.Key))
+            if (all.TryGetValue(st.Key, out var from) && all.TryGetValue(st.Value.to, out var to) && st.Value.strength >= Enough)
+            {
+                from.Step = true;
+                if (from.Proofs.TryGetValue(ProofKind.Items, out var p) && (!to.Proofs.TryGetValue(ProofKind.Items, out var q) || q.Strength < p.Strength))
+                    to.Proofs[ProofKind.Items] = new Proof(ProofKind.Items, to.Value, Math.Min(p.Strength, st.Value.strength), p.Why + ", then charges");
+            }
+        if (code is { } qr && all.TryGetValue((long)(qr * 1000), out var byCode))
+            byCode.Proofs[ProofKind.Code] = new Proof(ProofKind.Code, byCode.Value, 3, "tax code");
+
+        var order = all.Values.OrderByDescending(c => c.Score).ThenByDescending(c => c.At.Max(a => a.Row)).ToList();
+        var best = order[0];
+        found.Best = best;
+        found.Value = best.Value;
+        found.Row = best.At.OrderByDescending(Word).ThenBy(a => a.Row).First().Row;
+        found.Why = string.Join("; ", best.Proofs.Values.OrderByDescending(p => p.Strength).Select(p => p.Why).Concat(best.Word >= 1.5 ? new[] { "word" } : Array.Empty<string>()));
+        if (order.Count > 1 && best.Score - order[1].Score < 1) return found;
+        found.Certain = Certain(best, order, math, s);
+        return found;
+    }
+
+    static double Word(Amount a)
+    {
+        double w = a.Role switch
+        {
+            Role.Grand => 3, Role.Total => 2.5, Role.Net => 1.5, Role.Amount => 1.5, Role.None => 0, Role.Paid or Role.Cash or Role.Card => 0.3,
+            Role.Sub => -0.5, _ => -3,
+        };
+        return a.Borrowed && w > 0 ? w * 0.5 : w;
+    }
+
+    static bool Certain(Candidate best, List<Candidate> order, Arithmetic math, Sheet s)
+    {
+        if (s.Habit.Unsure || best.Step) return false;
+        if (best.Proofs.ContainsKey(ProofKind.Code)) return true;
+        bool word = best.Word >= 2.4;
+        if (!(best.Solid >= 1 && word || best.Solid >= 2 && best.Proven >= 3 || best.Solid >= 1 && best.Learned)) return false;
+        bool pay = best.Proofs.TryGetValue(ProofKind.Pay, out var p) && p.Strength >= Enough;
+        if (math.Bare.Contains(best.Value) && !pay) return false;
+        // Another total word with a proof of its own, not a step to this one: which one is paid is a guess.
+        foreach (var c in order.Skip(1))
+            if (!c.Step && c.Word >= 2.4 && c.Solid >= 1) return false;
+        return true;
+    }
+}
