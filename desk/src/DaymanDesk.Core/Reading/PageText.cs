@@ -31,6 +31,10 @@ internal sealed class Token
     public bool Hash;
     /// <summary>Number: the first of its groups is parted by a space («1 234,50», or a quantity and a price: «2 500,00»).</summary>
     public bool Spaced;
+    /// <summary>It stands in brackets among words («Total (VAT 5% included 7.00)»): a remark inside a label.</summary>
+    public bool Remark;
+    /// <summary>Number: joined from two cells, the large unit's and the small one's (Coins).</summary>
+    public bool Cells;
     public double Center => (X + Right) / 2;
     public override string ToString() => Kind + ":" + Text;
 }
@@ -300,12 +304,17 @@ internal static class PageText
     {
         string s = piece.Text;
         int i = 0;
+        // The brackets that hold words, as places in the text.
+        var remarks = new List<(int from, int to)>();
+        for (int a = s.IndexOf('('); a >= 0; a = s.IndexOf('(', a + 1))
+            if (s.IndexOf(')', a) is var z && z > a && s.Substring(a, z - a).Any(char.IsLetter)) remarks.Add((a, z));
         Token Add(TokenKind kind, int a, int b, string? text = null)
         {
             double x = double.MaxValue, right = double.MinValue;
             for (int k = a; k < b; k++) { x = Math.Min(x, piece.Left[k]); right = Math.Max(right, piece.Right[k]); }
             var t = new Token { Kind = kind, Text = text ?? s.Substring(a, b - a), Row = row.Index, PageRow = piece.PageRow, X = x, Right = right, Height = piece.Height, Bold = piece.Bold };
             if (kind == TokenKind.Word) t.Canon = Canon(t.Text);
+            t.Remark = remarks.Any(r => r.from < a && a < r.to);
             row.Tokens.Add(t);
             return t;
         }
