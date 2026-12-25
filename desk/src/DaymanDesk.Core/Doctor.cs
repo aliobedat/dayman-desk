@@ -193,7 +193,7 @@ public static class Doctor
         void Area(string id, string ok, Finding? problem) => list.Add(problem ?? new Finding(id, FindingState.Ok, ok));
 
         Area("windows", "Windows مناسب", Windows(f));
-        Area("program", "البرنامج مثبّت", Program(f));
+        Area("program", "برنامج الحماية لا يمنعنا", Program(f));
         Area("internet", "الاتصال بدايماً يعمل", Internet(f));
         var queue = Queue(f);
         var pos = f.NoPaper ? Pos(f) : null;

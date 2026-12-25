@@ -32,7 +32,7 @@ jobs:
           $d = "desk/src/DaymanDesk.App/tessdata"
           New-Item -ItemType Directory -Force $d | Out-Null
           foreach ($l in "ara", "eng") {
-            Invoke-WebRequest "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/$l.traineddata" -OutFile "$d/$l.traineddata"
+            Invoke-WebRequest "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/$l.traineddata" -OutFile "$d/$l.traineddata" -MaximumRetryCount 5 -RetryIntervalSec 5
             Write-Host "$l $((Get-Item "$d/$l.traineddata").Length) bytes"
           }
 
@@ -50,7 +50,7 @@ jobs:
             "OFL.txt"                        = "7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da"
           }
           foreach ($f in $want.Keys) {
-            Invoke-WebRequest "https://raw.githubusercontent.com/google/fonts/$commit/ofl/ibmplexsansarabic/$f" -OutFile "$d/$f"
+            Invoke-WebRequest "https://raw.githubusercontent.com/google/fonts/$commit/ofl/ibmplexsansarabic/$f" -OutFile "$d/$f" -MaximumRetryCount 5 -RetryIntervalSec 5
             $h = (Get-FileHash "$d/$f" -Algorithm SHA256).Hash.ToLowerInvariant()
             if ($h -ne $want[$f]) { throw "$f SHA-256 mismatch: $h" }
             Write-Host "$f $((Get-Item "$d/$f").Length) bytes, SHA-256 ok"
@@ -208,7 +208,8 @@ jobs:
             if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "the doctor hangs" }
             $t = Get-Content $out -Raw -Encoding UTF8
             Write-Host "== doctor $more ($($sw.ElapsedMilliseconds) ms)"; Write-Host $t
-            Get-Content (Join-Path $env:TEMP "dayman-doctor\desk.log") -Encoding UTF8 -Tail 12 | Write-Host
+            $log = Join-Path $env:TEMP "dayman-doctor\desk.log"
+            if (Test-Path $log) { Get-Content $log -Encoding UTF8 -Tail 12 | Write-Host }
             if ($sw.ElapsedMilliseconds -gt 30000) { throw "the doctor took more than 30 s" }
             return ($t | ConvertFrom-Json)
           }
