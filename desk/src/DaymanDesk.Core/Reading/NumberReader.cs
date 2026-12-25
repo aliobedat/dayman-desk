@@ -81,8 +81,9 @@ internal static class NumberReader
         if (s.Exact && memory.Seen.FirstOrDefault(p => p.Paper == content) is { } seen)
             return new NumberFound { No = NumberCandidate.Normal(seen.No), Certain = seen.Sure, Made = seen.Made, Why = "the same paper as before", Row = -1 };
 
-        // The place the owner showed. One whose number then stayed the same on different sales was a mistake.
-        var taught = memory.Numbers.FirstOrDefault(n => n.Taught && !(n.Changed == 0 && n.Same >= 2));
+        // The place the owner showed. One whose number then stayed the same on different sales was a mistake, and one that five
+        // sales in a row do not have went with an old program.
+        var taught = memory.Numbers.FirstOrDefault(n => n.Taught && !(n.Changed == 0 && n.Same >= 2) && n.Idle < 5);
         var all = Collect(s, codes, c => c.Key == taught?.Key);
         foreach (var c in all) c.Learned = memory.Numbers.FirstOrDefault(n => n.Key == c.Key);
         // A place whose number stayed the same on different sales is another number (a tax number, a licence).

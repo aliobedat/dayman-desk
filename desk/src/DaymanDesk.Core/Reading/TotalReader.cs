@@ -188,9 +188,9 @@ internal static class TotalReader
             && !s.Amounts.Any(p => p.Units > 0 && p.Role is Role.Paid or Role.Cash or Role.Card && p.Row > row && p.Row < a.Row));
     }
 
-    /// <summary>Another amount with an equation of its own.</summary>
+    /// <summary>Another amount with an equation of its own. (The net and the tax beside it in a table's last row are none.)</summary>
     static bool Rival(List<Candidate> order, Candidate best) =>
-        order.Any(c => c != best && !c.Step && c.Proofs.Values.Any(p => p.Kind is ProofKind.Items or ProofKind.Foot or ProofKind.Pay && (p.Plain || p.Strength >= Enough)));
+        order.Any(c => c != best && !c.Step && !c.At.All(a => best.At.Any(b => b.Row == a.Row)) && c.Proofs.Values.Any(p => p.Kind is ProofKind.Items or ProofKind.Foot or ProofKind.Pay && (p.Plain || p.Strength >= Enough)));
 
     static bool Certain(Candidate best, List<Candidate> order, Arithmetic math, Sheet s)
     {
