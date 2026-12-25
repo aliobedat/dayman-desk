@@ -134,12 +134,21 @@ internal static class PaperReader
             var hits = s.Hits[r];
             if (hits.Any(h => h.Role == Role.Copy)) copy = true;
             foreach (Match m in DateRx.Matches(text)) Add(Numeric(m.Groups[1].Value, m.Groups[3].Value, m.Groups[4].Value), m.Index);
-            if (text.Any(char.IsLetter) && text.Any(char.IsDigit)) foreach (Match m in NamedRx.Matches(text)) Add(Named(m), m.Index);
+            // («Table 1  Date  16-Sep-2026»: a word that is no month, then on from the next letter.)
+            if (text.Any(char.IsLetter) && text.Any(char.IsDigit))
+                for (var m = NamedRx.Match(text); m.Success;)
+                {
+                    var days = Named(m);
+                    Add(days, m.Index);
+                    m = NamedRx.Match(text, days.Count > 0 ? m.Index + m.Length : m.Index + 1);
+                }
             void Add(List<DateTime> days, int at)
             {
                 if (days.Count == 0) return;
                 bool other = hits.Any(h => h.Role is Role.Policy or Role.Points or Role.Discount) || s.Rows[r].Tokens.Any(t => t.Canon is "until" or "valid" or "exp" or "expiry" or "حتي" or "ينتهي" or "صالح" or "since" or "منذ");
-                all.Add(new Found { Row = r, At = at, Days = days, Print = hits.Any(h => h.Role is Role.PrintTime or Role.Copy), Skip = other, Labelled = hits.Any(h => h.Role == Role.Date) });
+                // A date alone on its row has its label on the row above.
+                var label = !s.Rows[r].HasWords && r > 0 && !s.Rows[r - 1].Tokens.Any(t => t.Kind is TokenKind.Date or TokenKind.Time) ? s.Hits[r - 1] : hits;
+                all.Add(new Found { Row = r, At = at, Days = days, Print = hits.Concat(label).Any(h => h.Role is Role.PrintTime or Role.Copy), Skip = other, Labelled = hits.Concat(label).Any(h => h.Role == Role.Date) });
             }
         }
         var day = new DayFound();

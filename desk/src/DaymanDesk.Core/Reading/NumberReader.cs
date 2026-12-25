@@ -173,7 +173,7 @@ internal static class NumberReader
                 int o = ordinals.TryGetValue(at, out int n) ? n : 0;
                 ordinals[at] = o + 1;
                 c.Key = at + "|" + o;
-                if (!(amount || item && c.Rank < 2) || keep?.Invoke(c) == true) r.Add(c);
+                if (!(amount || item && c.Rank < 2.5) || keep?.Invoke(c) == true) r.Add(c);
                 nth += k - first;
             }
         }

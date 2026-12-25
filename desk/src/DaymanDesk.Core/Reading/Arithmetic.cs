@@ -59,6 +59,7 @@ internal sealed class Arithmetic
         Tables();
         Weighed();
         Items();
+        if (Turned()) Items();
         RunningSums();
         Rounded();
         PrintedChains();
@@ -490,6 +491,28 @@ internal sealed class Arithmetic
         foreach (double r in _s.Rates) if (Math.Abs(t - n * r) <= Unit * 1.01) return r;
         foreach (double r in Known) if (Math.Abs(t - n * r) <= Unit * 0.6) return r;
         return 0;
+    }
+
+    /// <summary>
+    /// «DUE  PAID  CHANGE» over «0.501  1.000  0.499»: a print path may have turned the values' row round, and both ways the change
+    /// fits. What the items come to tells which is the due one; when it does not, neither is.
+    /// </summary>
+    bool Turned()
+    {
+        for (int r = Math.Max(1, ItemsEnd + 1); r < _s.Rows.Count; r++)
+        {
+            var l = _s.ByRow[r].Where(a => a.Borrowed).ToList();
+            if (l.Count != 3 || l.FirstOrDefault(a => SumRole(a.Role)) is not { } due || l.FirstOrDefault(a => PayRole(a.Role)) is not { } paid || l.FirstOrDefault(a => a.Role == Role.Change) is not { } back) continue;
+            if (due.Units + back.Units != paid.Units || due.Units == back.Units || _sums.Contains(due.Units)) continue;
+            bool other = _sums.Contains(back.Units);
+            if (_targets.TryGetValue(due.Units, out var t)) { t.Remove(due); if (t.Count == 0) _targets.Remove(due.Units); }
+            (due.Role, back.Role) = other ? (Role.Change, due.Role) : (Role.None, Role.None);
+            if (!other) { paid.Role = Role.None; Parts.Add(r); return false; }
+            if (!_targets.TryGetValue(back.Units, out var l2)) _targets[back.Units] = l2 = new List<Amount>();
+            l2.Add(back);
+            return true;
+        }
+        return false;
     }
 
     // ---- After the total ----

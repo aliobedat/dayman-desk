@@ -126,7 +126,7 @@ tr Copy kopya|nüsha|suret|mükerrer|ikinci nüsha|tekrar baskı
 tr Refund iade|gider pusulası|iade faturası|iade fişi|iptal|iptal fişi|iptal edildi|satış iadesi
 tr Origin orijinal fiş|orijinal fatura|asıl fiş|iade edilen fiş|iade edilen fatura|ilgili fiş|orijinal fiş no
 tr Policy iade edilmez|değişim|gün içinde|içinde|yapılmaz|kabul edilmez|iade ve değişim|içerisinde
-tr Report kapanış|günlük kapanış|kasadaki nakit|açılış bakiyesi|işlem adedi|fiş sayısı|fiş adedi|işlem sayısı|satış raporu|z raporu|x raporu|gün sonu|gün sonu raporu|rapor|raporu|kasa raporu|günlük rapor|kasa kapanış
+tr Report kapanış|günlük kapanış|kasadaki nakit|açılış bakiyesi|işlem adedi|fiş sayısı|fiş adedi|işlem sayısı|satış raporu|z raporu|x raporu|gün sonu|gün sonu raporu|rapor|raporu|kasa raporu|günlük rapor|kasa kapanış|brüt satış|net satış|toplam satış|açılış kasası|kapanış kasası|müşteri sayısı|kasa farkı|x okuma|z okuma
 tr Kitchen mutfak|mutfak fişi|hazırlık|mutfak siparişi
 tr PreBill ön hesap|proforma fatura|teklif|fiyat teklifi|taslak
 tr Check adisyon|hesap pusulası|hesap fişi
@@ -166,7 +166,7 @@ fr Copy duplicata|copie|réimpression|double
 fr Refund avoir|remboursement|retour|remboursé|annulation|annulé|ticket annulé|ticket de retour|retour marchandise|facture d avoir
 fr Origin ticket d origine|facture d origine|ticket initial|facture initiale|ticket original|facture originale
 fr Policy échange|échangé|ni repris ni échangé|sous|jours|ne sont|délai|conserver|échangeable|remboursable|merci
-fr Report rapport z|rapport x|rapport|clôture|ticket z|ticket x|clôture de caisse|fin de journée|z de caisse|x de caisse|bande z|synthèse|z caisse|nombre de tickets|fond de caisse|clôture journalière
+fr Report rapport z|rapport x|rapport|clôture|ticket z|ticket x|clôture de caisse|fin de journée|z de caisse|x de caisse|bande z|synthèse|z caisse|nombre de tickets|fond de caisse|clôture journalière|lecture x|lecture z|x lecture|entrée de caisse|sortie de caisse|ventes brutes|ventes nettes|ca net|ca brut|ca ttc|ca ht|chiffre d affaires|nb clients|nb tickets|nombre de clients|nombre de ventes|solde caisse|total espèces|total cb|écart de caisse|recette du jour|total des ventes
 fr Kitchen cuisine|bon de cuisine|bon cuisine|bon de commande cuisine|bon de fabrication|bon de préparation
 fr PreBill devis|facture proforma|note provisoire|provisoire|ceci n est pas une facture|non payé|bon de livraison|bon de commande|non réglé|ticket provisoire|en attente
 fr Check addition|l addition
@@ -208,7 +208,7 @@ es Copy copia|reimpresión|duplicado|reimpreso|copia simple|copia de factura
 es Refund abono|factura de abono|devolución|nota de crédito|reembolso|factura rectificativa|anulado|anulación|cancelado|anulada|ticket devolución|devoluciones|nota crédito|reintegro|cancelada
 es Origin ticket original|factura original|ticket origen|ticket de origen|factura origen|factura de origen|factura rectificada|ticket devuelto|recibo original
 es Policy no se aceptan|plazo|días|dentro de|no se admiten|cambios y devoluciones|admiten|presentar|para cambios|para cualquier|conserve|indispensable|imprescindible|sin ticket|no hay|válido|para devoluciones|aceptan|garantía|solo|gracias
-es Report corte z|corte x|corte de caja|cierre de caja|cierre|cierre z|cierre x|reporte|informe|informe z|informe x|informe diario|arqueo|arqueo de caja|corte|cuadre de caja|total ventas|cierre de turno|fin de día|corte parcial|reporte z|reporte x|cierre diario|resumen de ventas|ventas del día|comprobante de informe diario|fondo de caja
+es Report corte z|corte x|corte de caja|cierre de caja|cierre|cierre z|cierre x|reporte|informe|informe z|informe x|informe diario|arqueo|arqueo de caja|corte|cuadre de caja|total ventas|cierre de turno|fin de día|corte parcial|reporte z|reporte x|cierre diario|resumen de ventas|ventas del día|comprobante de informe diario|fondo de caja|ventas brutas|ventas netas|número de tickets|no de tickets|número de ventas|saldo inicial|saldo final|efectivo en caja|efectivo esperado|apertura de caja|lectura x|lectura z|diferencia de caja|total efectivo|total tarjetas
 es Kitchen cocina|comanda cocina|comanda de cocina|barra pedido|ticket de cocina
 es PreBill precuenta|pre cuenta|presupuesto|cotización|factura proforma|estado de cuenta|cuenta provisional|albarán|nota de entrega|cuenta parcial|prefactura|pre factura|por pagar|pendiente de pago|orden de venta|cuenta preliminar
 es Check la cuenta|cuenta
@@ -245,7 +245,7 @@ pt Copy segunda via|2a via|2 via|2o via|reimpressão|cópia|duplicado
 pt Refund devolução|nota de crédito|estorno|reembolso|cancelamento|anulado|devolvido|nota de devolução|cancelado
 pt Origin fatura original|documento original|talão original|documento de origem|fatura de origem|recibo original
 pt Policy troca|trocas|no prazo|prazo|dias|mediante|apresentação|trocas e devoluções|até|trocas somente|não efetuamos|não aceitamos|obrigado
-pt Report redução z|leitura x|leitura z|fecho de caixa|fechamento de caixa|fechamento|fecho|relatório|relatório z|fecho do dia|fecho de turno|resumo do dia|abertura de caixa|suprimento|sangria
+pt Report redução z|leitura x|leitura z|fecho de caixa|fechamento de caixa|fechamento|fecho|relatório|relatório z|fecho do dia|fecho de turno|resumo do dia|abertura de caixa|suprimento|sangria|vendas brutas|vendas líquidas|número de vendas|número de talões|saldo inicial|saldo final|dinheiro em caixa|total de vendas|total vendas
 pt Kitchen cozinha|pedido de cozinha|pedido cozinha|produção|via cozinha|copa
 pt PreBill orçamento|consulta de mesa|pré conta|preconta|não serve de fatura|este documento não serve de fatura|conferência de mesa|conferência|guia de remessa|guia de transporte|fatura proforma|encomenda|parcial de mesa
 pt Check conta
@@ -282,7 +282,7 @@ de Copy kopie|duplikat|zweitschrift|nachdruck|rechnungskopie|belegkopie|wiederho
 de Refund storno|gutschrift|rückerstattung|erstattung|stornorechnung|retourenbeleg|stornobeleg|stornierung|warenrückgabe|storniert
 de Origin originalbeleg|originalrechnung|ursprungsbeleg|originalbon|original beleg|original rechnung|ursprungsrechnung
 de Policy umtausch|innerhalb|tagen|tage|gegen vorlage|vom umtausch|ausgeschlossen|nur mit|kassenbon aufbewahren|bei umtausch|umtausch nur|danke|vielen dank
-de Report tagesabschluss|z bericht|x bericht|z abschlag|x abschlag|kassenbericht|bericht|kassenabschluss|schichtabschluss|tagesumsatz|z bon|x bon|tagesbericht|bedienerabschluss|kassensturz
+de Report tagesabschluss|z bericht|x bericht|z abschlag|x abschlag|kassenbericht|bericht|kassenabschluss|schichtabschluss|tagesumsatz|z bon|x bon|tagesbericht|bedienerabschluss|kassensturz|bruttoumsatz|nettoumsatz|anzahl belege|anzahl bons|anzahl kunden|anfangsbestand|endbestand|bargeldbestand|kassenbestand|kassendifferenz|gesamtumsatz|umsatz gesamt|x abfrage|z abfrage
 de Kitchen küche|küchenbon|bestellbon|küchenbeleg|theke|thekenbon|ausschank
 de PreBill angebot|proforma rechnung|zwischenrechnung|vorläufige rechnung|kostenvoranschlag|lieferschein|keine rechnung|dies ist keine rechnung|auftrag|auftragsbestätigung|unbezahlt|offen|vorabrechnung
 it Grand totale complessivo|totale dovuto|totale da pagare|importo dovuto|totale euro|importo totale|da pagare|totale documento|totale fattura|totale a pagare|totale generale|totale scontrino|tot complessivo|totale eur|totale conto
@@ -317,7 +317,7 @@ it Copy ristampa|duplicato|copia conforme|copia
 it Refund reso|nota di credito|rimborso|annullo|annullato|annullamento|documento annullato|reso merce|storno|nota credito
 it Origin scontrino originale|documento originale|scontrino di riferimento|documento di riferimento|ricevuta originale|scontrino reso
 it Policy cambio merce|entro|giorni|presentare|non si effettuano|si effettuano|conservare|esibire|grazie
-it Report chiusura giornaliera|chiusura|rapporto|chiusura cassa|chiusura fiscale|lettura giornaliera|lettura x|chiusura z|rapporto finanziario|rapporto z|incasso giornaliero|corrispettivi|fondo cassa
+it Report chiusura giornaliera|chiusura|rapporto|chiusura cassa|chiusura fiscale|lettura giornaliera|lettura x|chiusura z|rapporto finanziario|rapporto z|incasso giornaliero|corrispettivi|fondo cassa|vendite lorde|vendite nette|numero scontrini|n scontrini|saldo iniziale|saldo finale|contanti in cassa|totale vendite|totale incasso|differenza cassa
 it Kitchen cucina|comanda cucina|ordine cucina
 it PreBill offerta|preventivo|preconto|pre conto|proforma|estratto conto|bolla|ddt
 it Check conto
@@ -354,7 +354,7 @@ fa Copy المثنی|کپی|چاپ مجدد|نسخه دوم|رونوشت
 fa Refund مرجوعی|برگشت از فروش|عودت|برگشتی|فاکتور برگشتی|باطل شد|ابطال|باطل شده|مرجوع|برگشت فروش
 fa Origin فاکتور اصلی|شماره فاکتور اصلی
 fa Policy تعویض|پس گرفته|پس گرفته نمی شود|روز|ظرف|مهلت
-fa Report گزارش|بستن صندوق|پایان روز|گزارش روزانه|گزارش فروش|گزارش صندوق|پایان شیفت|بستن شیفت
+fa Report گزارش|بستن صندوق|پایان روز|گزارش روزانه|گزارش فروش|گزارش صندوق|پایان شیفت|بستن شیفت|فروش ناخالص|فروش خالص|تعداد فاکتور|موجودی اول|موجودی صندوق|کل فروش
 fa Kitchen آشپزخانه|سفارش آشپزخانه|فیش آشپزخانه|فیش آشپز
 fa PreBill پیش فاکتور|پیشفاکتور|تسویه نشده|پرداخت نشده|موقت|فاکتور موقت
 ur Grand قابل ادائیگی|واجب الادا|کل قابل ادائیگی|مجموعی رقم|قابل ادا رقم|کل واجب الادا|حتمی رقم|صافی رقم|بل کی رقم|کل بل
@@ -383,7 +383,7 @@ ur Copy نقل|دوبارہ پرنٹ|ڈپلیکیٹ|کاپی
 ur Refund واپسی|ریفنڈ|واپس شدہ|منسوخ|واپسی بل
 ur Origin اصل بل|اصل بل نمبر|اصل رسید
 ur Policy واپس نہیں|تبدیل|دن کے اندر|دن|تبدیلی|نہیں ہوگا|نہیں ہوگی|واپس یا تبدیل
-ur Report رپورٹ|روزانہ رپورٹ|زیڈ رپورٹ|کلوزنگ
+ur Report رپورٹ|روزانہ رپورٹ|زیڈ رپورٹ|کلوزنگ|کل فروخت|خالص فروخت|بلوں کی تعداد|ابتدائی رقم
 ur Kitchen باورچی خانہ|کچن|کچن آرڈر
 ur PreBill کچا بل|تخمینہ|کوٹیشن|غیر ادا شدہ
 ku Grand کۆی گشتی|کۆی کۆتایی|کۆی گشتی پارە|سەرجەمی گشتی|کۆی پسوولە|کۆی وەسڵ|پارەی داواکراو|بڕی کۆتایی|کۆی گشتی بڕ|کۆتا نرخ|نرخی کۆتایی
@@ -408,7 +408,7 @@ ku Date بەروار|کات|ڕێکەوت|ڕۆژ|کاتژمێر|بەرواری پ
 ku Copy کۆپی|دووبارە چاپکراو|چاپی دووبارە
 ku Refund گەڕاندنەوە|گەڕێنراوە|گەڕاندنەوەی کاڵا|هەڵوەشاوە|پسوولەی گەڕاندنەوە
 ku Policy ناگۆڕدرێتەوە|گۆڕینەوە|لە ماوەی|وەرناگیرێتەوە|ناگیرێتەوە
-ku Report ڕاپۆرت|ڕاپۆرتی ڕۆژانە|داخستنی سندوق
+ku Report ڕاپۆرت|ڕاپۆرتی ڕۆژانە|داخستنی سندوق|کۆی فرۆش|ژمارەی پسوولەکان|پارەی سندوق
 ku Kitchen چێشتخانە|مەتبەخ
 ku PreBill نرخنامە|پسوولەی کاتی|نەدراو|پارەی نەدراو
 id Grand jumlah besar|jumlah keseluruhan|total bayar|jumlah perlu dibayar|jumlah bayaran|total pembayaran|total tagihan|total belanja|jumlah perlu bayar|total akhir|total harus dibayar|harus dibayar|jumlah bayar|total keseluruhan|total transaksi|jumlah akhir|jumlah selepas pelarasan|jumlah genap|jumlah bersih|tagihan|total yang harus dibayar|total semua
@@ -443,7 +443,7 @@ id Copy cetak ulang|salinan|cetak semula|copy struk|reprint struk
 id Refund retur|pengembalian|bayaran balik|nota kredit|pembatalan|retur penjualan|dibatalkan|pulangan|batal
 id Origin struk asli|struk asal|nota asal|resit asal|faktur asal|no struk asal|invois asal
 id Policy ditukar|dikembalikan|tidak dapat|hari|tukar|barang yang sudah|yang dijual|tidak boleh|dalam tempoh|pemulangan|sahaja|ditukarkan|komplain|terima kasih
-id Report laporan|tutup kasir|tutup shift|laporan harian|rekap|laporan penjualan|laporan jualan|tutup kaunter|tutup hari|rekap penjualan|modal awal|kas awal|setoran|laporan z
+id Report laporan|tutup kasir|tutup shift|laporan harian|rekap|laporan penjualan|laporan jualan|tutup kaunter|tutup hari|rekap penjualan|modal awal|kas awal|setoran|laporan z|penjualan kotor|penjualan bersih|total penjualan|jumlah transaksi|jumlah struk|saldo awal|saldo akhir|uang di laci|selisih kas|jualan kasar|jualan bersih|jumlah jualan
 id Kitchen dapur|pesanan dapur|order dapur|tiket dapur|bagian dapur
 id PreBill belum bayar|belum lunas|sebut harga|bill sementara|belum dibayar|surat jalan|nota pesanan|penawaran|tagihan sementara|bil sementara|bukan bukti pembayaran|nota sementara|pre struk
 hi Grand कुल राशि|कुल योग|देय राशि|भुगतान योग्य|कुल देय|अंतिम राशि|शुद्ध राशि|कुल देय राशि|कुल बिल|भुगतान योग्य राशि|बिल राशि|शुद्ध देय|नेट राशि|महायोग
@@ -474,7 +474,7 @@ hi Copy प्रतिलिपि|डुप्लिकेट|दूसरी 
 hi Refund वापसी|धनवापसी|रिफंड|रद्द|क्रेडिट नोट
 hi Origin मूल बिल|मूल बिल नंबर|मूल रसीद
 hi Policy बिका हुआ|नहीं होगा|दिन के अंदर|बदला|वापस नहीं|बिका माल|नहीं
-hi Report रिपोर्ट|दैनिक रिपोर्ट|दिन का अंत
+hi Report रिपोर्ट|दैनिक रिपोर्ट|दिन का अंत|कुल बिक्री|शुद्ध बिक्री|बिलों की संख्या|प्रारंभिक शेष
 hi Kitchen रसोई|किचन|किचन ऑर्डर
 hi PreBill अनुमान|कोटेशन|कच्चा बिल|अवैतनिक
 ru Grand итого к оплате|к оплате|всего к оплате|сумма к оплате|итого по чеку|итоговая сумма|итого с ндс|общая сумма|общий итог|итог к оплате|сумма чека|итого сумма
@@ -510,7 +510,7 @@ ru Copy копия|дубликат|повтор|копия чека|повто�
 ru Refund возврат|возврат прихода|возврат товара|аннулирован|аннулирование|чек возврата|отмена|сторно|отменен|возвратный чек
 ru Origin исходный чек|чек продажи|чек основание|исходный документ
 ru Policy обмен|обмен и возврат|в течение|дней|подлежит|при наличии|возврату и обмену|не подлежит|сохраняйте|спасибо
-ru Report z отчет|x отчет|отчет|отчет о закрытии смены|закрытие смены|открытие смены|отчет об открытии смены|суточный отчет|отчет кассира|снятие кассы|инкассация|внесение
+ru Report z отчет|x отчет|отчет|отчет о закрытии смены|закрытие смены|открытие смены|отчет об открытии смены|суточный отчет|отчет кассира|снятие кассы|инкассация|внесение|количество чеков|чеков продаж|выручка|наличные в кассе|необнуляемая сумма|сменный итог|итого продаж|остаток в кассе
 ru Kitchen кухня|бар заказ|заказ на кухню|марка|кухонный чек
 ru PreBill предчек|пречек|предварительный счет|не оплачен|гостевой счет|счет гостя|накладная|коммерческое предложение|пред чек
 ";

@@ -11,6 +11,9 @@ internal static class Places
     /// </summary>
     public static int Trust(LearnedPlace p) => p.Taught && p.Losses == 0 ? 3 : p.Wins >= 2 && p.Losses * 5 <= p.Wins ? 2 : p.Guesses >= 6 && p.Losses == 0 ? 1 : 0;
 
+    /// <summary>The text of a row tells it («IRR» beside an amount does not).</summary>
+    public static bool Worded(string key) => key.Split(' ').Any(w => w.Count(char.IsLetter) >= 2 && !Lexicon.IsCurrency(w));
+
     /// <summary>The amount at the place this shop's papers were seen to hold the total, null when none of the places is on this paper.</summary>
     public static (Amount amount, LearnedPlace place)? Find(Sheet s, ReaderMemory memory)
     {
@@ -108,7 +111,7 @@ internal static class Places
 
     public static Amount? At(Sheet s, LearnedPlace p)
     {
-        bool words = p.Key.Count(char.IsLetter) >= 2;
+        bool words = Worded(p.Key);
         var rows = new List<int>();
         for (int r = 0; r < s.Rows.Count; r++) if (Pick(s, r, p.Taught, p.Nth) != null && Same(s, s.Rows[r].Static, p.Key)) rows.Add(r);
         if (rows.Count == 0) return null;
@@ -167,7 +170,7 @@ internal static class Places
 
     /// <summary>A trusted place that holds a negative amount on this paper, or a zero: no sale.</summary>
     public static bool Negative(Sheet s, ReaderMemory memory) =>
-        memory.Totals.Any(p => Trust(p) >= 2 && p.Key.Count(char.IsLetter) >= 2 && s.Rows.Any(r => Same(s, r.Static, p.Key) && s.ByRow[r.Index].Any(a => a.Negative) && !s.ByRow[r.Index].Any(a => !a.Negative && a.Units > 0)));
+        memory.Totals.Any(p => Trust(p) >= 2 && Worded(p.Key) && s.Rows.Any(r => Same(s, r.Static, p.Key) && s.ByRow[r.Index].Any(a => a.Negative) && !s.ByRow[r.Index].Any(a => !a.Negative && a.Units > 0)));
 
     /// <summary>The amount the owner means by pointing at a row: the one he was shown, else as for any total's row.</summary>
     public static Amount? Shown(Sheet s, int r, decimal? value) =>
