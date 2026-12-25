@@ -295,7 +295,8 @@ public sealed partial class DeskAgent
             if (lines != null && !Agreed(OcrPages.Of(lines, k, bmp.Width)) && !Agreed(await OcrPages.NumbersAgainAsync(_ocr, clean, lines, k, k2).ConfigureAwait(false)))
             {
                 lines = await _ocr.ReadBlockAsync(k2 == 1 ? clean : clean.Scale(k2)).ConfigureAwait(false);
-                if (lines != null && !Agreed(OcrPages.Of(lines, k2, bmp.Width))) Agreed(await OcrPages.NumbersAgainAsync(_ocr, clean, lines, k2, k2 + 1).ConfigureAwait(false));
+                if (lines != null && !Agreed(OcrPages.Of(lines, k2, bmp.Width)) && !Agreed(await OcrPages.NumbersAgainAsync(_ocr, clean, lines, k2, k2 + 1).ConfigureAwait(false)))
+                    Agreed(await OcrPages.NumbersAgainAsync(_ocr, clean, lines, k2, k2).ConfigureAwait(false));
             }
         }
         catch (Exception ex) { _log.Error("ocr failed: " + ex.GetType().Name + ": " + ex.Message); }
