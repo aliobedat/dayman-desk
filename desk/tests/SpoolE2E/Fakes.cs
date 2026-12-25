@@ -84,14 +84,21 @@ sealed class FakePrinter
     void Take(NetworkStream s)
     {
         var b = new byte[Math.Max(256, BytesPerSecond / 20)];
-        int n;
+        int n, all = 0;
+        var from = DateTime.Now;
         while ((n = s.Read(b, 0, b.Length)) > 0)
         {
+            all += n;
             lock (_paper) _paper.Write(b, 0, n);
             Interlocked.Exchange(ref _last, Environment.TickCount64);
             Thread.Sleep(1000 * n / BytesPerSecond);
         }
+        if (all > 0) lock (_paper) _jobs.Add($"{from:ss.fff}-{DateTime.Now:ss.fff} {all} B");
     }
+
+    readonly List<string> _jobs = new();
+    /// <summary>Each connection since the last question: Windows opens one per job.</summary>
+    public string Jobs() { lock (_paper) { string s = string.Join(", ", _jobs); _jobs.Clear(); return s; } }
 
     public byte[] Bytes { get { lock (_paper) return _paper.ToArray(); } }
     public void Tear() { lock (_paper) _paper.SetLength(0); }
