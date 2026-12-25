@@ -276,12 +276,16 @@ static partial class Program
     static List<string> Documents(string printer)
     {
         var all = Output("powershell.exe", "-NoProfile -NonInteractive -Command \"Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-PrintService/Operational';Id=307} -Oldest -ErrorAction SilentlyContinue"
-            + " | ForEach-Object { $p = ([xml]$_.ToXml()).Event.UserData.DocumentPrinted; $p.Param5 + '|' + $p.Param2 }\"")
-            .Split('\n').Select(l => l.Trim().Split('|')).Where(p => p.Length == 2 && p[0] == printer).Select(p => p[1]).ToList();
+            + " | ForEach-Object { $p = ([xml]$_.ToXml()).Event.UserData.DocumentPrinted; $p.Param5 + '|' + $p.Param2 + '|' + $p.Param1 + ' ' + $_.TimeCreated.ToString('ss.fff') + ' ' + $p.Param7 + ' B' }\"")
+            .Split('\n').Select(l => l.Trim().Split('|')).Where(p => p.Length == 3 && p[0] == printer).ToList();
         int from = Seen.TryGetValue(printer, out int n) ? n : 0;
         Seen[printer] = all.Count;
-        return all.Skip(from).ToList();
+        _log.AddRange(all.Skip(from).Select(p => $"{p[1]} #{p[2]}"));
+        return all.Skip(from).Select(p => p[1]).ToList();
     }
+
+    /// <summary>The lines of the print log since the last check, with job number, time and size, for a check that failed.</summary>
+    static readonly List<string> _log = new();
 
     // ---------- tills that draw ----------
 
@@ -456,7 +460,9 @@ static partial class Program
                 && order.Select((x, i) => x[0] != 'Q' || (i > 0 && order[i - 1][0] == 'R' && (x == "Q" || order[i - 1] == "R" + x[1..]))).All(x => x);
             if (ok) what += $" ({order.Count(x => x[0] == 'Q')} of {want.Split(' ').Count(x => x[0] == 'Q')} slips)";
         }
-        Check(what, ok, $"want {want}\n        got  {got}");
+        Check(what, ok, $"want {want}\n        got  {got}" + (_raw ? "" : $"\n        print log: {string.Join(", ", _log)}\n        paper: {paper.Jobs()}"));
+        _log.Clear();
+        paper.Jobs();
         paper.Tear();
     }
 
