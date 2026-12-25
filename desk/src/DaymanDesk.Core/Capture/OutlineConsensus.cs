@@ -9,6 +9,9 @@ public static partial class OutlineReader
 {
     /// <summary>The distance between two lines as a part of the digit's height: a digit of another font, and clearly this one.</summary>
     const double Possible = 0.15, Good = 0.1, Ratio = 1.45;
+    /// <summary>The font name of a letter read so, and the height of a digit in a usual font, in em.</summary>
+    internal const string ByAgreement = "consensus";
+    internal const double DigitHeight = 0.72;
 
     sealed class Guess
     {
@@ -62,7 +65,7 @@ public static partial class OutlineReader
                 double k = i.G.Height / g.Ref.Shape.H, pen = i.G.X + i.G.Width / 2 - k * (g.Ref.Shape.L + g.Ref.Shape.R) / 2;
                 i.Letter = new OutlineLetter
                 {
-                    Char = g.Digit, X0 = pen, X1 = pen + k * g.Ref.Advance, Foot = i.G.Y + i.G.Height, Em = k, Bold = g.Face.Bold, Font = "consensus",
+                    Char = g.Digit, X0 = pen, X1 = pen + k * g.Ref.Advance, Foot = i.G.Y + i.G.Height, Em = k, Bold = g.Face.Bold, Font = ByAgreement,
                     Score = 0.5, Sure = g.Sure && stands, Rivals = g.Rivals, Shape = i.G,
                 };
                 read++;
@@ -83,7 +86,7 @@ public static partial class OutlineReader
             bool letter = g.Letter || !g.All.Any(x => x.C is >= '0' and <= '9' && x.D < Ratio * off);
             if (c is >= '0' and <= '9' || off > Possible) continue;
             double k = i.G.Height / r.Shape.H, pen = i.G.X + i.G.Width / 2 - k * (r.Shape.L + r.Shape.R) / 2;
-            i.Letter = new OutlineLetter { Char = c, X0 = pen, X1 = pen + k * r.Advance, Foot = i.G.Y - k * r.Shape.T, Em = k, Bold = f.Bold, Font = "consensus", Score = 0.4, Sure = letter, Rivals = letter && !g.Letter ? "" : "0", Shape = i.G };
+            i.Letter = new OutlineLetter { Char = c, X0 = pen, X1 = pen + k * r.Advance, Foot = i.G.Y - k * r.Shape.T, Em = k, Bold = f.Bold, Font = ByAgreement, Score = 0.4, Sure = letter, Rivals = letter && !g.Letter ? "" : "0", Shape = i.G };
             read++;
         }
         return read;
@@ -112,7 +115,7 @@ public static partial class OutlineReader
         else if (g.Contours.Count == 2 && g.Width <= 0.3 * h && Math.Abs(below) <= 0.04 * h + 0.75 && above > 0.45 * h && above < 0.9 * h && Dots(g)) c = ':';
         else return null;
         double em = by.Em, side = 0.09 * em;
-        return new OutlineLetter { Char = c, X0 = g.X - side, X1 = g.X + g.Width + side, Foot = by.Foot, Em = em, Bold = by.Bold, Font = "consensus", Score = 0.5, Sure = sure, Rivals = sure ? "" : c == '.' ? "," : ".", Shape = g };
+        return new OutlineLetter { Char = c, X0 = g.X - side, X1 = g.X + g.Width + side, Foot = by.Foot, Em = em, Bold = by.Bold, Font = ByAgreement, Score = 0.5, Sure = sure, Rivals = sure ? "" : c == '.' ? "," : ".", Shape = g };
     }
 
     static bool Dots(GlyphOutline g)

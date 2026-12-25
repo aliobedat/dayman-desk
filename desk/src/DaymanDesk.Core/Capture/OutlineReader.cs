@@ -261,7 +261,8 @@ public static partial class OutlineReader
         string main = digits.GroupBy(l => l.Font).OrderByDescending(g => g.Count()).First().Key;
         bool one = Words(letters).Where(w => w.Any(l => IsDigit(l.Char))).All(w => w.All(l => l.Font == main || !l.Sure && l.Rivals == ""));
         if (one && !Beside(items.Select(i => i.Letter ?? Unread(i)).ToList()).Any()) return;
-        foreach (var i in items) if (i.Letter is { } l && !(char.IsLetter(l.Char) && l.Char > '\u0600' && l.Sure)) i.Letter = null;
+        foreach (var i in items)
+            if (i.Letter is { } l && !(l.Font == OutlineMemory.Name && l.Sure) && !(char.IsLetter(l.Char) && l.Char > '\u0600' && l.Sure)) i.Letter = null;
     }
 
     static double Gap(GlyphOutline a, GlyphOutline b) => Math.Max(0, Math.Max(a.X - (b.X + b.Width), b.X - (a.X + a.Width)));
@@ -336,7 +337,7 @@ public static partial class OutlineReader
     }
 
     /// <summary>Letters that stand one after the other without a space.</summary>
-    static List<List<OutlineLetter>> Words(List<OutlineLetter> letters)
+    internal static List<List<OutlineLetter>> Words(IEnumerable<OutlineLetter> letters)
     {
         var words = new List<List<OutlineLetter>>();
         foreach (var l in letters.Where(l => l.Char != '?').OrderBy(l => l.X0))
