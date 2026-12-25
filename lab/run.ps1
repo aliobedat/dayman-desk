@@ -9,8 +9,7 @@ foreach ($n in $want.Keys) {
   Add-Printer -Name $n -DriverName $want[$n] -PortName $port; Set-Printer -Name $n -KeepPrintedJobs $true
 }
 javac -encoding UTF-8 -d C:\lab lab/Receipt.java
-$html = "<html dir=rtl><head><meta charset=utf-8><title>browser</title></head><body style='font:12px Tahoma'><div>مطعم التجربة</div><div>رقم الفاتورة: 10432</div><table><tr><td>شاورما عربي<td>2<td>1.750<td>3.500<tr><td>Pepsi<td>3<td>0.500<td>1.500</table><div>المجموع 6.250 دينار</div><script>window.onload=()=>setTimeout(()=>window.print(),500)</script></body></html>"
-[IO.File]::WriteAllText('C:\lab\r.html', $html, [Text.Encoding]::UTF8)
+Copy-Item lab/r.html C:\lab\r.html
 foreach ($n in 'LAB V3', 'LAB V4') {
   Write-Host "===== $n"
   foreach ($c in 'metafile', 'ansi1256', 'html') {
