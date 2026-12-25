@@ -546,7 +546,11 @@ public static partial class OutlineReader
         if (unsure > 0) return $"{unsure} digits or marks not sure";
         int beside = Beside(letters).Count();
         beside += items.Count(i => i.Letter == null && i.Kind.Fits.Any(f => IsDigit(f.Char.C)));
-        return beside > 0 ? $"{beside} unread shapes beside numbers" : "";
+        if (beside > 0) return $"{beside} unread shapes beside numbers";
+        // Unread shapes side by side, as wide and high as digits and on one line: perhaps a number in another font.
+        var blind = items.Where(i => i.Letter == null && !i.Kind.Shape.Box && i.G.Width > 0.35 * i.G.Height && i.G.Width < i.G.Height).OrderBy(i => i.G.X).ToList();
+        int side = blind.Count(a => blind.Any(b => b != a && SameLine(a.G, b.G) && Gap(a.G, b.G) < 0.5 * a.G.Height));
+        return side > 1 ? $"{side} unread shapes that may be digits" : "";
     }
 
     /// <summary>
