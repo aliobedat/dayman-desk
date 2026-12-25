@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace DaymanDesk.Core;
 
 /// <summary>One value of the paper as the payable total: what speaks for it.</summary>
@@ -88,6 +90,14 @@ internal static class TotalReader
         }
         if (order.Count > 1 && best.Score - order[1].Score < 1) return found;
         found.Certain = Certain(best, order, math, s) && (place == null || best.Learned || best.Proofs.ContainsKey(ProofKind.Code));
+        // A tax QR that names another amount (beyond a cash rounding): one of the two is misread or not of this sale.
+        if (code is { } said && Math.Abs(said * 1000 - best.Value) > s.Grid) found.Certain = false;
+        // OCR: the total has one digit wrong, and two equations agree on the value that differs from it by just that digit.
+        if (!s.Exact && !found.Certain && best.Word >= 2.4 && best.Solid == 0 && !s.Habit.Unsure)
+        {
+            var fits = math.Agreed().Where(v => OneDigit(v, best.Value)).Distinct().ToList();
+            if (fits.Count == 1) { found.Value = fits[0]; found.Certain = true; found.Why = "one digit repaired: items and payment agree"; return found; }
+        }
         // The owner showed this place: it stands unless the arithmetic clearly gives another total.
         if (place is { } t && t.place.Taught && !best.Learned && !(best.Solid >= 2 || found.Certain) || place is { } u && u.place.Taught && best.Learned && !found.Certain)
         {
@@ -99,6 +109,12 @@ internal static class TotalReader
             found.Why = "the place the shop showed";
         }
         return found;
+    }
+
+    static bool OneDigit(long a, long b)
+    {
+        string x = a.ToString(CultureInfo.InvariantCulture), y = b.ToString(CultureInfo.InvariantCulture);
+        return x.Length == y.Length && x.Zip(y, (p, q) => p != q).Count(d => d) == 1;
     }
 
     static double Word(Amount a)
@@ -127,7 +143,7 @@ internal static class TotalReader
         int row = best.At.Where(a => Word(a) >= 2.4).Select(a => a.Row).DefaultIfEmpty(best.At.Min(a => a.Row)).Min();
         foreach (var c in order)
         {
-            if (c == best || c.Step || c.Word < 2.4) continue;
+            if (c == best || c.Step || c.Word < 2.4 || c.Value * 2 < best.Value && math.TaxOf(c.Value, best.Value)) continue;
             // Another total with a proof of its own, or a total word further down that nothing explains: a guess.
             if (c.Solid >= 1 || !(paid && best.Solid >= 2) && c.At.Any(a => Word(a) >= 2.4 && a.Row > row)) return false;
         }

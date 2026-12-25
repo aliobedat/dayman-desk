@@ -56,6 +56,8 @@ internal static class NumberReader
 
         var all = Collect(s, codes);
         foreach (var c in all) c.Learned = memory.Numbers.FirstOrDefault(n => n.Key == c.Key);
+        // A place whose number stayed the same on different sales is another number (a tax number, a licence).
+        all.RemoveAll(c => c.Learned is { Changed: 0, Same: >= 2, Taught: false });
         if (memory.TaughtNoNumber) return Made(content, "the shop says there is none", s, total, day);
 
         if (memory.Numbers.FirstOrDefault(n => n.Taught) is { } taught)
@@ -64,8 +66,8 @@ internal static class NumberReader
             if (c != null) return Found(c, s.Exact || Expected(c, memory) || c.Twice, "the place the shop showed");
         }
 
-        // By its label. A place whose number stayed the same on different sales is another number (a tax number).
-        var labelled = all.Where(c => c.Rank >= 1.5 && !(c.Learned is { Changed: 0, Same: >= 2 })).OrderByDescending(c => c.Rank).ThenByDescending(c => c.Learned?.Changed > 0).ToList();
+        // By its label.
+        var labelled = all.Where(c => c.Rank >= 1.5).OrderByDescending(c => c.Rank).ThenByDescending(c => c.Learned?.Changed > 0).ToList();
         foreach (var c in labelled)
         {
             // «Transaction», «serial»: a machine's own number may be so called. It counts once it was seen to change.
@@ -96,9 +98,9 @@ internal static class NumberReader
         Certain = !missing && (s.Exact || total.Certain && day.HasTime),
     };
 
-    /// <summary>One more than a number read before: what the next sale prints.</summary>
+    /// <summary>One more than the last number: what the next sale prints.</summary>
     static bool Expected(NumberCandidate c, ReaderMemory memory) =>
-        memory.Seen.Any(p => !p.Made && NumberCandidate.Growth(p.No, c.Text) == 1) || c.Learned != null && NumberCandidate.Growth(c.Learned.Last, c.Text) == 1;
+        c.Learned != null ? NumberCandidate.Growth(c.Learned.Last, c.Text) == 1 : memory.Seen.LastOrDefault(p => !p.Made) is { } last && NumberCandidate.Growth(last.No, c.Text) == 1;
 
     // ---- The numbers of the page ----
 
@@ -217,7 +219,7 @@ internal static class NumberReader
             case Role.No:
                 // «Invoice ... No»: the word before it tells which number.
                 for (int i = hits.Count - 1; i >= 0; i--)
-                    if (hits[i].To < l.From) return hits[i].Role is Role.InvoiceWord or Role.Check ? 4 : hits[i].Role is Role.ReceiptWord or Role.ReceiptNo ? 3 : hits[i].Role is Role.Other or Role.Date ? -1 : 1;
+                    if (hits[i].To < l.From) return hits[i].Role is Role.InvoiceNo or Role.InvoiceWord or Role.Check ? 4 : hits[i].Role is Role.ReceiptWord or Role.ReceiptNo ? 3 : hits[i].Role is Role.Other or Role.Date ? -1 : 1;
                 double t = Title(s, r);
                 return t > 0 ? t : 1;
             case Role.Refund or Role.Policy or Role.Copy or Role.CustomerCopy or Role.Incl or Role.Excl or Role.None: return 0;

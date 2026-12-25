@@ -56,6 +56,7 @@ internal static class Money
         var thousands = new Dictionary<char, int>();
         var digits = new Dictionary<int, int>();
         var open = new Dictionary<char, int>();
+        var zero = new HashSet<char>();
         int currency = -1, footIntegers = 0;
         void Add<T>(Dictionary<T, int> d, T k, int n = 1) where T : notnull => d[k] = d.TryGetValue(k, out int c) ? c + n : n;
         foreach (var row in rows)
@@ -88,6 +89,7 @@ internal static class Money
                 {
                     if (d == 3 && !(s[0] == '0' && last == 1) && last <= 3) { Add(open, m, foot ? 4 : 2); continue; }
                     if (d > 4 || d == 0) continue;
+                    if (d == 3) zero.Add(m);
                     Add(dec, m, foot ? 4 : 2);
                     if (d <= 3) Add(digits, d, foot ? 2 : 1);
                     if (t.Spaced || t.Text.IndexOf('\'') > 0) Add(dec, m, 2);
@@ -101,7 +103,8 @@ internal static class Money
         // A mark that parts thousands somewhere is no decimal mark, whatever a stray number says.
         if (mark != '\0' && thousands.TryGetValue(mark, out int th) && th >= dec[mark]) mark = '\0';
         // Mostly «60.000», and a lone «2.00» (a count, a rate): the stray one tells nothing about the money.
-        if (mark != '\0' && open.TryGetValue(mark, out int many) && many > dec[mark]) { mark = '\0'; digits.Clear(); }
+        // «0.850» and «1250.500» do tell: three decimals.
+        if (mark != '\0' && !zero.Contains(mark) && open.TryGetValue(mark, out int many) && many > dec[mark]) { mark = '\0'; digits.Clear(); }
         h.Shown = mark != '\0' || thousands.Count > 0;
         if (mark == '\0' && open.Count > 0)
         {
