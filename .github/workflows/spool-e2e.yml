@@ -47,7 +47,11 @@ jobs:
       - name: End to end
         shell: pwsh
         run: |
-          Set-Service Spooler -StartupType Automatic; Start-Service Spooler
+          # Windows' own print log, with the documents' names: the order of printing where the fake paper cannot tell it.
+          New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Printers' -Force | Out-Null
+          Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Printers' ShowJobTitleInEventLogs 1 -Type DWord
+          wevtutil sl Microsoft-Windows-PrintService/Operational /e:true /ms:20000000
+          Set-Service Spooler -StartupType Automatic; Restart-Service Spooler
           # The program must never reach the real server from here, also when the scheduled task starts it.
           Add-Content "$env:windir\System32\drivers\etc\hosts" "`n127.0.0.1 daymanjo.com"
           [Environment]::SetEnvironmentVariable('CI', 'true', 'Machine')

@@ -37,6 +37,8 @@ public sealed partial class DeskAgent
         public bool NoEngine;
         /// <summary>Its letters were read from their outlines, but it holds pictures too: the sale may be in one of them.</summary>
         public SpoolContent? Pictures;
+        /// <summary>Its letters, when they were read from their outlines: a proven total teaches their shapes.</summary>
+        public OutlineReading? Outlines;
         public int? CodePage, CodeTable;
         public long? OcrMs;
         public string Wire => KindWire(Kind);
@@ -111,7 +113,7 @@ public sealed partial class DeskAgent
                     var seen = Judge(picture, printer);
                     if (SaleLike(seen)) (p.Read, result) = (picture, seen);
                 }
-                if (p.Read.Page != null && !result.Certain && !result.Old && result.Kind is PaperKind.Sale or PaperKind.Unknown)
+                if (p.Read.Page != null && MayBeAPart(result))
                 {
                     next = await NextPartAsync(lane, p).ConfigureAwait(false);
                     if (next != null)
@@ -134,6 +136,8 @@ public sealed partial class DeskAgent
                 var work = HandlePaperAsync(p, p.Read, result, printer, lane, placed);
                 await Task.WhenAny(work, placed.Task).ConfigureAwait(false);
                 if (p.Read.Page is { } page) Learn(printer, m => SmartReader.Remember(page, result, m, TillTime));
+                if (p.Read.Outlines is { } letters && result.Certain)
+                    _cfg.UpdateSoon(c => { if (c.Shapes.TryGetValue(printer, out var s)) s.Learn(letters, new[] { result.Total!.Value }); });
             }
             catch (Exception ex)
             {
@@ -231,6 +235,7 @@ public sealed partial class DeskAgent
         r.Why += ", " + read.Why;
         _log.Info($"outlines: {(read.Exact ? "exact" : "in doubt")}, {read.Why}, {watch.ElapsedMilliseconds} ms");
         if (!read.Exact) return null;
+        r.Outlines = read;
         // With the few letters the job holds as text (a browser's own header).
         var page = read.Page(c.Page?.Width ?? 0);
         return c.Page == null ? page : new ReceiptPage(page.Runs.Concat(c.Page.Runs), page.Source, c.Page.Exact, page.Width);
@@ -340,6 +345,10 @@ public sealed partial class DeskAgent
         catch (Exception ex) { _log.Warn("reader memory: " + ex.GetType().Name); }
     }
 
+    /// <summary>Not a sale by itself, and not clearly something else: a receipt's head (its number, no money yet) or its body.</summary>
+    static bool MayBeAPart(ReadResult r) => !r.Certain && !r.Old
+        && (r.Kind is PaperKind.Sale or PaperKind.Unknown || (r.Kind == PaperKind.Other && r.InvoiceNo != null && !r.InvoiceMade));
+
     /// <summary>
     /// The two papers as one, only when neither is a certain sale alone and the join is. Two totals or two invoice numbers
     /// are two receipts, never a header and a body.
@@ -348,8 +357,10 @@ public sealed partial class DeskAgent
     {
         if (a.Page == null || b.Page == null || a.Kind != b.Kind || a.Page.Source != b.Page.Source) return null;
         var rb = Judge(b, printer);
-        if (rb.Certain || rb.Old || (rb.Kind != PaperKind.Sale && rb.Kind != PaperKind.Unknown)) return null;
-        if (ra.Total != null && rb.Total != null && ra.Total != rb.Total) return null;
+        if (!MayBeAPart(rb)) return null;
+        // An amount without any evidence is only a guess («King Street 12»), not a total.
+        static bool Says(ReadResult r) => r.Total != null && (r.TotalCertain || r.TotalWhy.Length > 0);
+        if (Says(ra) && Says(rb) && ra.Total != rb.Total) return null;
         if (ra.InvoiceNo != null && rb.InvoiceNo != null && !ra.InvoiceMade && !rb.InvoiceMade && ra.InvoiceNo != rb.InvoiceNo) return null;
         var whole = new PaperRead
         {

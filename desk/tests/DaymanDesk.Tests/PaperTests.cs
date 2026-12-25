@@ -290,6 +290,33 @@ public static class PaperTests
             }
     }
 
+    /// <summary>A till that sends the head and the body as two jobs: one sale with the head's number, never one without it.</summary>
+    public static async Task TestRealReaderJoinsTwoHalves()
+    {
+        foreach (bool arabic in new[] { false, true })
+            foreach (int cut in new[] { 3, 4 })
+            {
+                var rig = new Rig();
+                rig.Agent.ReadPage = SmartReader.Read;
+                for (int no = 1001; no <= 1010; no++)
+                {
+                    rig.Now = rig.Now.AddMinutes(3);
+                    var sale = arabic ? E2E.Shops.Arabic(no, rig.Now.DateTime) : E2E.Shops.English(no, rig.Now.DateTime);
+                    var lines = sale.Lines(fromRight: arabic);
+                    byte[] Half(IEnumerable<string> l) => arabic ? Receipts.Cp864(l.ToArray()) : Receipts.Ascii(l.ToArray());
+                    string what = $"{(arabic ? "arabic" : "english")} cut {cut} {no}";
+                    if (no < 1005) { await rig.Job("whole " + no, Raw(Half(lines))); continue; }
+                    var head = rig.Job("head " + no, Raw(Half(lines.Take(cut))));
+                    var rec = await rig.Job("body " + no, Raw(Half(lines.Skip(cut))));
+                    if (Environment.GetEnvironmentVariable("SHOW") == "1") Console.WriteLine($"{what}: total {rec.Total} of {sale.Total}, number {rec.InvoiceNo}, {rec.Status}");
+                    Assert.True(rec.QrPrinted, what + ": " + rec.Status);
+                    Assert.Equal(sale.Total, rec.Total!.Value, what);
+                    Assert.Equal(no.ToString(), rec.InvoiceNo, what);
+                    Assert.True(ReferenceEquals(rec, await head), what + ": one receipt");
+                }
+            }
+    }
+
     /// <summary>One Arabic receipt, however its bytes are written, is the same paper.</summary>
     public static void TestArabicEscPosIsReadAsTheEyeSeesIt()
     {
