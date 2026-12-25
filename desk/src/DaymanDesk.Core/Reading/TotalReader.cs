@@ -95,12 +95,19 @@ internal static class TotalReader
         if (s.Habit.Unsure || best.Step) return false;
         if (best.Proofs.ContainsKey(ProofKind.Code)) return true;
         bool word = best.Word >= 2.4;
-        if (!(best.Solid >= 1 && word || best.Solid >= 2 && best.Proven >= 3 || best.Solid >= 1 && best.Learned)) return false;
-        bool pay = best.Proofs.TryGetValue(ProofKind.Pay, out var p) && p.Strength >= Enough;
-        if (math.Bare.Contains(best.Value) && !pay) return false;
-        // Another total word with a proof of its own, not a step to this one: which one is paid is a guess.
-        foreach (var c in order.Skip(1))
-            if (!c.Step && c.Word >= 2.4 && c.Solid >= 1) return false;
+        int plain = best.Proofs.Values.Count(p => p.Plain && p.Kind != ProofKind.Repeat);
+        // What makes it certain: an equation and a word, two equations that do not depend on each other, or an equation
+        // and the learned place. Round amounts make every equation weak («20.000 + 20.000»): then two plain ones.
+        if (!(best.Solid >= 1 && (word || best.Learned) || word && plain >= 2 || best.Solid >= 2 && best.Proven >= 2.2)) return false;
+        bool paid = best.Proofs.TryGetValue(ProofKind.Pay, out var pay) && (pay.Strength >= Enough || pay.Plain);
+        if (!paid && (math.Bare.Contains(best.Value) || math.Loose(best.Value))) return false;
+        int row = best.At.Where(a => Word(a) >= 2.4).Select(a => a.Row).DefaultIfEmpty(best.At.Min(a => a.Row)).Min();
+        foreach (var c in order)
+        {
+            if (c == best || c.Step || c.Word < 2.4) continue;
+            // Another total with a proof of its own, or a total word further down that nothing explains: a guess.
+            if (c.Solid >= 1 || !(paid && best.Solid >= 2) && c.At.Any(a => Word(a) >= 2.4 && a.Row > row)) return false;
+        }
         return true;
     }
 }

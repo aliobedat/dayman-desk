@@ -112,8 +112,9 @@ internal sealed class Sheet
         if (mine.Count == 0) mine.AddRange(hits.Where(h => h.To < end && !row.Tokens.Take(end).Skip(h.To + 1).Any(t => t.Kind == TokenKind.Number)));
         if (mine.Count > 0)
         {
-            var role = Resolve(mine, a, count);
-            return (shared && role is not Role.None ? role : role, shared);
+            // «ITEMS 3  45.00», «TOTAL QTY 1  80.91»: the count, then what the items come to.
+            if (count && mine.Count == 1 && mine[0].Role == Role.Qty && mine[0].From == 0 && row.Tokens.Skip(mine[0].To + 1).All(t => t.Kind != TokenKind.Word || Lexicon.IsCurrency(t.Text))) return (Role.Sub, true);
+            return (Resolve(mine, a, count), shared);
         }
         bool wordsBefore = row.Tokens.Take(k).Any(t => t.Kind == TokenKind.Word && !Lexicon.IsCurrency(t.Text));
         if (!wordsBefore && ByRow[a.Row].Count > 0 && ByRow[a.Row][0] == a)
@@ -168,7 +169,7 @@ internal sealed class Sheet
         int pay = At(r => r is Role.Paid or Role.Cash or Role.Card);
         if (Has(Role.Change)) return Role.Change;
         // «TOTAL (3 ITEMS) 45.00», «TOTAL QTY 1 80.91»: the count is the integer, the amount is another thing.
-        if (Has(Role.Qty) && sum < 0 && tax < 0 && disc < 0) return count || a.Decimals > 0 ? Role.None : Role.Qty;
+        if (Has(Role.Qty) && sum < 0 && tax < 0 && disc < 0) return count || a.Decimals > 0 || a.Token.Currency || a.Token.Text.Length > 4 ? Role.None : Role.Qty;
         if (Has(Role.Points)) return Role.Points;
         if (tax >= 0)
         {

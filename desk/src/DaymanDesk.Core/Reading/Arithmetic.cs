@@ -6,11 +6,14 @@ internal enum ProofKind { Items, Foot, Pay, Repeat, Code }
 /// <summary>An equation of the paper that makes one value the payable total. Strength: how unlikely by chance (log10).</summary>
 internal sealed class Proof
 {
-    public Proof(ProofKind kind, long value, double strength, string why) { Kind = kind; Value = value; Strength = strength; Why = why; }
+    public Proof(ProofKind kind, long value, double strength, string why, bool plain = false) { Kind = kind; Value = value; Strength = strength; Why = why; Plain = plain; }
     public ProofKind Kind { get; }
     public long Value { get; }
     public double Strength { get; }
     public string Why { get; }
+    /// <summary>The first thing to try, with nothing left out: all the items, the one payment less the one change. Real even when
+    /// round amounts make a coincidence possible.</summary>
+    public bool Plain { get; }
     public override string ToString() => $"{Kind} {Value / 1000m} {Strength:0.0} {Why}";
 }
 
@@ -27,6 +30,8 @@ internal sealed class Arithmetic
     public readonly Dictionary<long, (long to, double strength)> Steps = new();
     /// <summary>A value that a printed tax rate shows to be before tax, while its gross is printed nowhere.</summary>
     public readonly HashSet<long> Bare = new();
+    /// <summary>The charges that went into a value: (value, charge).</summary>
+    public readonly HashSet<(long, long)> Used = new();
     /// <summary>The last row of the items and the first row after them (-1 when the page has no labelled foot).</summary>
     public int ItemsEnd = -1, Foot = -1;
     /// <summary>The value -> its amounts, for everything that may be the payable total.</summary>
@@ -61,9 +66,9 @@ internal sealed class Arithmetic
     static bool ModRole(Role r) => r is Role.Tax or Role.Discount or Role.Service or Role.Round;
     static bool PayRole(Role r) => r is Role.Paid or Role.Cash or Role.Card;
 
-    void Add(ProofKind kind, long value, double strength, string why)
+    void Add(ProofKind kind, long value, double strength, string why, bool plain = false)
     {
-        if (strength > 0.05) Proofs.Add(new Proof(kind, value, strength, why));
+        if (strength > 0.05) Proofs.Add(new Proof(kind, value, strength, why, plain));
     }
 
     void Step(long from, long to, double strength)
@@ -176,7 +181,7 @@ internal sealed class Arithmetic
         }
         foreach (var b in bases.Values)
         {
-            if (Target(b.V, Foot)) Add(ProofKind.Items, b.V, Luck(b.V, b.G, b.Tries), b.N + " items");
+            if (Target(b.V, Foot)) Add(ProofKind.Items, b.V, Luck(b.V, b.G, b.Tries), b.N + " items", b.Tries <= 1);
             if (b.Tries <= 24) Chain(b, mods, ProofKind.Items, b.N + " items", -1);
         }
     }
@@ -218,13 +223,24 @@ internal sealed class Arithmetic
             for (int sign = 0; sign < (round == null || round.Negative ? 1 : 2); sign++)
             {
                 long v = round == null ? sum : sum + (sign == 0 ? round.Signed : -round.Units);
-                if (v == b.V || !_targets.TryGetValue(v, out var at)) continue;
+                if (v == b.V) continue;
+                if (!_targets.TryGetValue(v, out var at))
+                {
+                    // Rounded without a word: 364999.68 printed as 365000.00.
+                    if (round != null || sign > 0) continue;
+                    long whole = _targets.Where(t => Coarser(sum, t.Key) && t.Value.Any(a => a.Row > baseRow && a.Role is Role.Grand or Role.Total)).Select(t => t.Key).FirstOrDefault();
+                    if (whole == 0) continue;
+                    at = _targets[whole];
+                    v = whole;
+                    g = Math.Max(g, Math.Abs(whole - sum) * 4);
+                }
                 // Rounding goes down the paper: the base above it, the result below.
                 if (round != null && (baseRow > round.Row || !at.Any(a => a.Row > round.Row))) continue;
                 int left = 0;
                 for (int i = 0; i < n; i++) if ((mask >> i & 1) == 0 && !Inside(mods[i], v)) left++;
                 double luck = Luck(v, g, b.Tries * (1 << left) * (sign + 1));
-                Add(kind, v, luck, name + " with " + string.Join(", ", Enumerable.Range(0, n).Where(i => (mask >> i & 1) != 0).Select(i => mods[i].Role.ToString().ToLowerInvariant())));
+                for (int i = 0; i < n; i++) if ((mask >> i & 1) != 0) Used.Add((v, mods[i].Units));
+                Add(kind, v, luck, name + " with " + string.Join(", ", Enumerable.Range(0, n).Where(i => (mask >> i & 1) != 0).Select(i => mods[i].Role.ToString().ToLowerInvariant())), b.Tries <= 1 && left == 0 && sign == 0);
                 Step(b.V, v, luck);
             }
         }
@@ -235,6 +251,22 @@ internal sealed class Arithmetic
     {
         if (m.Role != Role.Tax) return false;
         foreach (double r in _s.Rates.Count > 0 ? _s.Rates : (IEnumerable<double>)Known) if (Math.Abs(m.Units - v * r / (1 + r)) <= Unit * 1.01) return true;
+        return false;
+    }
+
+    /// <summary>
+    /// A printed tax, service or rounding that has no part in this total and is not inside it: the payable amount may be
+    /// another one. (A discount line without a part in it only tells what the customer saved.)
+    /// </summary>
+    public bool Loose(long v)
+    {
+        foreach (var m in Mods(ItemsEnd + 1))
+        {
+            if (m.Role == Role.Discount || Used.Contains((v, m.Units)) || Inside(m, v)) continue;
+            // The tax split in parts («CGST 0.84, SGST 0.84»), or printed again in the tax summary beside its net.
+            if (m.Role == Role.Tax && (Used.Any(u => u.Item1 == v && u.Item2 % m.Units == 0) || _pairs.Any(p => p.t == m.Units && p.n + p.t <= v))) continue;
+            return true;
+        }
         return false;
     }
 
@@ -353,10 +385,12 @@ internal sealed class Arithmetic
 
     // ---- Net and tax ----
 
+    readonly List<(int row, long n, long t)> _pairs = new();
+
     /// <summary>«28.00  1.68» in a tax summary: net and tax give the gross. Several rates: the rows add up first.</summary>
     void TaxPairs()
     {
-        var pairs = new List<(int row, long n, long t)>();
+        var pairs = _pairs;
         for (int r = Math.Max(0, ItemsEnd); r < _s.Rows.Count; r++)
         {
             var l = _s.ByRow[r].Where(a => !a.Negative && a.Role is not (Role.Change or Role.Points or Role.Balance)).ToList();
@@ -420,8 +454,8 @@ internal sealed class Arithmetic
         foreach (var p in paid)
         {
             foreach (var c in change)
-                if (c.Units > 0 && Is(p.Units - c.Units)) Add(ProofKind.Pay, p.Units - c.Units, Luck(p.Units - c.Units, _s.Step, tries), "paid less change");
-            if (Is(p.Units) && (change.Count == 0 || change.Any(c => c.Units == 0) || p.Role == Role.Card)) Add(ProofKind.Pay, p.Units, Math.Min(1.6, Luck(p.Units, _s.Step, tries)), "paid");
+                if (c.Units > 0 && Is(p.Units - c.Units)) Add(ProofKind.Pay, p.Units - c.Units, Luck(p.Units - c.Units, _s.Step, tries), "paid less change", tries <= 1);
+            if (Is(p.Units) && (change.Count == 0 || change.Any(c => c.Units == 0) || p.Role == Role.Card)) Add(ProofKind.Pay, p.Units, Math.Min(1.6, Luck(p.Units, _s.Step, tries)), "paid", tries <= 1);
             foreach (var q in paid)
             {
                 if (q == p || q.Units < p.Units) continue;
@@ -431,7 +465,7 @@ internal sealed class Arithmetic
         }
         // No labels: total, paid, change on rows that follow each other.
         var last = new List<Amount>();
-        for (int r = Math.Max(0, ItemsEnd); r < _s.Rows.Count; r++) if (_s.ByRow[r].Count > 0) last.Add(_s.ByRow[r][_s.ByRow[r].Count - 1]);
+        for (int r = Foot < 0 ? 0 : ItemsEnd; r < _s.Rows.Count; r++) if (r >= 0 && _s.ByRow[r].Count > 0) last.Add(_s.ByRow[r][_s.ByRow[r].Count - 1]);
         bool Free(Amount a) => a.Role == Role.None;
         for (int k = 0; k + 2 < last.Count; k++)
         {

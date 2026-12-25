@@ -74,7 +74,7 @@ internal static class Money
                 // A size inside an item's name («0.7 مم», «16 x 22») is no money: only the numbers after the last word count.
                 bool inside = !foot && !t.Currency && row.Tokens.Skip(i + 1).Any(x => x.Kind == TokenKind.Word && x.Canon.Length > 1 && !Lexicon.IsCurrency(x.Text))
                     && row.Tokens.Skip(i + 1).Any(x => x.Kind == TokenKind.Number);
-                if (inside) continue;
+                if (inside || hits[row.Index].LastOrDefault(h => h.To < i) is { Role: Role.Qty, To: var q } && !row.Tokens.Skip(q + 1).Take(i - q - 1).Any(x => x.Kind == TokenKind.Number)) continue;
                 string s = t.Text.Replace(" ", "").Replace("'", "");
                 int last = s.LastIndexOfAny(Seps);
                 if (last < 0) { if (foot && t.Text.Length < 8 && !row.Tokens.Any(x => x.Kind == TokenKind.Number && x.Text.IndexOfAny(Seps) > 0)) footIntegers++; continue; }
@@ -83,7 +83,7 @@ internal static class Money
                 int d = s.Length - last - 1, first = s.IndexOfAny(Seps);
                 if (first == last)
                 {
-                    if (d == 3 && !(s[0] == '0' && last == 1) && last <= 3) { Add(open, m); continue; }
+                    if (d == 3 && !(s[0] == '0' && last == 1) && last <= 3) { Add(open, m, foot ? 4 : 2); continue; }
                     if (d > 4 || d == 0) continue;
                     Add(dec, m, foot ? 4 : 2);
                     if (d <= 3) Add(digits, d, foot ? 2 : 1);
@@ -97,6 +97,8 @@ internal static class Money
         char mark = dec.Count == 0 ? '\0' : dec.OrderByDescending(x => x.Value).ThenBy(x => x.Key).First().Key;
         // A mark that parts thousands somewhere is no decimal mark, whatever a stray number says.
         if (mark != '\0' && thousands.TryGetValue(mark, out int th) && th >= dec[mark]) mark = '\0';
+        // Mostly «60.000», and a lone «2.00» (a count, a rate): the stray one tells nothing about the money.
+        if (mark != '\0' && open.TryGetValue(mark, out int many) && many > dec[mark]) { mark = '\0'; digits.Clear(); }
         h.Shown = mark != '\0' || thousands.Count > 0;
         if (mark == '\0' && open.Count > 0)
         {

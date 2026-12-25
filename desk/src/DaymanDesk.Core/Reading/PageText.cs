@@ -275,7 +275,8 @@ internal static class PageText
                 var t = Add(TokenKind.Number, i, e);
                 t.Hash = i > 0 && s[i - 1] == '#';
                 t.Unit = tail.Length > 0 && Units.Contains(tail.ToLowerInvariant());
-                t.Currency = tail.Length > 0 && !t.Unit;
+                // «5.00JD», «80.91SR», «7.90 T»: a currency, or a tax letter after decimals.
+                t.Currency = Lexicon.IsCurrency(tail) || (dec && tail.Length is 1 or 2 && !t.Unit && tail.ToLowerInvariant() != "x");
                 t.Factor = next == '*' && e + 1 < s.Length && char.IsDigit(s[e + 1]) || next == 'x' || next == 'X' || (i > 0 && (s[i - 1] == '*' && i > 1 && char.IsDigit(s[i - 2]) || s[i - 1] == '@' || ((s[i - 1] == 'x' || s[i - 1] == 'X') && (i < 2 || !IsWordChar(s[i - 2])))));
                 t.Spaced = n.Value.IndexOf(' ') > 0;
                 t.Negative = Minus(s, i, e);
