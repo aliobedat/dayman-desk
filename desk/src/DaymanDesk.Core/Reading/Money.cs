@@ -87,7 +87,7 @@ internal static class Money
                 int d = s.Length - last - 1, first = s.IndexOfAny(Seps);
                 if (first == last)
                 {
-                    if (d == 3 && !(s[0] == '0' && last == 1) && last <= 3) { Add(open, m, foot ? 4 : 2); continue; }
+                    if (d == 3 && !(s[0] == '0' && last == 1) && (last <= 3 || t.Spaced)) { Add(open, m, foot ? 4 : 2); continue; }
                     if (d > 4 || d == 0) continue;
                     if (d == 3) zero.Add(m);
                     Add(dec, m, foot ? 4 : 2);
