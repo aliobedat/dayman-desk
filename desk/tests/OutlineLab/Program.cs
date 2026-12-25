@@ -94,7 +94,7 @@ static class Lab
     }
 
     /// <summary>
-    /// The outlines of fonts as short text, for the tests on a machine without them (fixtures/outline/fonts.txt.gz): "F family|bold",
+    /// The outlines of fonts as short text, to study them on a machine without them (never to be committed): "F family|bold",
     /// then per character its code, its step and its contours in thousandths of an em, each point as the way from the one before.
     /// </summary>
     static int Record(string[] families)

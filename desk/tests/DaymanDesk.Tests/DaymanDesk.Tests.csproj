@@ -10,6 +10,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\DaymanDesk.Core\DaymanDesk.Core.csproj" />
+    <!-- Used on Windows only: the tests of drawn letters take the PC's own fonts there. -->
+    <Compile Include="..\..\src\DaymanDesk.App\GdiFontOutlines.cs" Link="GdiFontOutlines.cs" />
   </ItemGroup>
 
 </Project>
