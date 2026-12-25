@@ -8,7 +8,7 @@ $lab = (Resolve-Path lab/out/SpoolLab.exe).Path
 Install-PackageProvider NuGet -Force -ErrorAction SilentlyContinue | Out-Null
 Install-Module MSCatalogLTS -Force -Scope CurrentUser -AllowClobber; Import-Module MSCatalogLTS
 $n = 0
-foreach ($q in 'EPSON TM-T88V Receipt', 'EPSON TM-T20', 'Star TSP100', 'Star TSP143', 'BIXOLON SRP-350', 'Citizen CT-S310', 'POS-80', 'XP-80', 'Rongta', 'SEWOO', 'Posiflex receipt', 'receipt printer') {
+foreach ($q in 'Star TSP100', 'Star TSP143', 'Star TSP600', 'Star Micronics', 'Citizen CT-S310', 'Citizen CT-S', 'EPSON TM', 'Epson receipt', 'Seiko SII RP', 'SII thermal', 'Zebra', 'Bixolon', 'Samsung SRP', 'Custom thermal', 'POSIFLEX', 'TSC TTP', 'thermal printer') {
   Write-Host "=== search $q"
   try { $r = @(Get-MSCatalogUpdate -Search $q -ErrorAction Stop | Select-Object -First 40) } catch { Write-Host "  search failed: $_"; continue }
   $r | Select-Object -First 12 Title, Products, Classification, LastUpdated, Size | Format-Table -AutoSize | Out-String -Width 220 | Write-Host
@@ -21,14 +21,19 @@ foreach ($q in 'EPSON TM-T88V Receipt', 'EPSON TM-T20', 'Star TSP100', 'Star TSP
       $txt = Get-Content $_.FullName -Raw
       Write-Host "  inf $($_.Name) class $(if ($txt -match 'Class\s*=\s*(\S+)') { $Matches[1] })"
       pnputil /add-driver $_.FullName /install 2>&1 | Select-Object -Last 3 | Write-Host
-      [regex]::Matches($txt, '(?m)^\s*"([^"]+)"\s*=\s*[^,\r\n]+,') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique -First 6 | ForEach-Object { Add-Content C:\drv\models.txt $_ }
+      if ($txt -notmatch 'Class\s*=\s*Printer') { return }
+      # Model names: "Name" = install, hwid  or  %Token% = install, hwid with Token = "Name" under [Strings].
+      $str = @{}; [regex]::Matches($txt, '(?m)^\s*([^\s=;"%]+)\s*=\s*"([^"]*)"') | ForEach-Object { $str[$_.Groups[1].Value.ToLower()] = $_.Groups[2].Value }
+      $names = @([regex]::Matches($txt, '(?m)^\s*(?:"([^"]+)"|%([^%]+)%)\s*=\s*[^,\r\n]+,') | ForEach-Object { if ($_.Groups[1].Success) { $_.Groups[1].Value } else { $str[$_.Groups[2].Value.ToLower()] } } | Where-Object { $_ } | Select-Object -Unique)
+      Write-Host "  models: $($names -join ' | ')"
+      $names | Select-Object -First 3 | ForEach-Object { Add-Content C:\drv\models.txt $_ }
     }
   }
 }
 $i = 0
 foreach ($m in (Get-Content C:\drv\models.txt -ErrorAction SilentlyContinue | Select-Object -Unique)) {
   try { Add-PrinterDriver -Name $m -ErrorAction Stop } catch { continue }
-  $i++; if ($i -gt 14) { break }
+  $i++; if ($i -gt 24) { break }
   $p = "R$i"; Add-PrinterPort -Name "C:\lab\$p.prn"; Add-Printer -Name $p -DriverName $m -PortName "C:\lab\$p.prn" -ErrorAction Continue
   Set-Printer -Name $p -KeepPrintedJobs $true
   $w = Get-WmiObject Win32_Printer | Where-Object Name -eq $p; $dv = Get-PrinterDriver -Name $m
