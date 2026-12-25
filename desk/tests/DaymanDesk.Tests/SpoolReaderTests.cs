@@ -108,6 +108,24 @@ public static class SpoolReaderTests
         Assert.True(chrome.Outlines.All(o => o.X >= 0 && o.X + o.Width <= 5100 && o.Height > 0), "chrome places");
     }
 
+    /// <summary>Chrome on a v4 driver (an invented sale): Windows puts each shape drawn more than once in a dictionary beside the page.</summary>
+    public static void TestSpoolXpsSharedShapes()
+    {
+        var d = new DirectoryInfo(AppContext.BaseDirectory);
+        while (d != null && !File.Exists(Path.Combine(d.FullName, "fixtures", "spool", "chrome-v4.xps"))) d = d.Parent;
+        var job = File.ReadAllBytes(Path.Combine(d!.FullName, "fixtures", "spool", "chrome-v4.xps"));
+        var c = SpoolReader.Read(job, new NoGlyphs());
+        Assert.Equal(SpoolKind.Picture, c.Kind, c.Why);
+        Assert.Equal(145, c.Outlines.Count, "122 of them are written on the page itself");
+        // Without the dictionary letters are missing: such a page is not read at all.
+        var without = new MemoryStream();
+        using (var from = new ZipArchive(new MemoryStream(job)))
+        using (var to = new ZipArchive(without, ZipArchiveMode.Create, true))
+            foreach (var e in from.Entries.Where(e => !e.FullName.EndsWith(".dict", StringComparison.Ordinal)))
+                using (var a = e.Open()) using (var b = to.CreateEntry(e.FullName).Open()) a.CopyTo(b);
+        Assert.Equal(SpoolKind.Unreadable, SpoolReader.Read(without.ToArray(), new NoGlyphs()).Kind);
+    }
+
     // ---------------------------------------------------------------- pages built here
 
     sealed class NoGlyphs : IGlyphMap { public char? CharOf(SpoolFont f, ushort g) => null; }

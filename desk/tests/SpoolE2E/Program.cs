@@ -390,7 +390,7 @@ static class Program
             string next = i + 1 < sales.Count ? $"location.href='{i + 1}.html'" : "";
             File.WriteAllText(Path.Combine(dir, i + ".html"), $$"""
                 <!doctype html><html><head><meta charset=utf-8><title>POS {{s.No}}</title><style>@page{margin:0}
-                body{font:13px {{(ar ? "Tahoma" : "Arial")}};margin:8px;width:22em} .r{position:relative;height:1.5em} span{position:absolute;white-space:nowrap}{{(ar ? " span{direction:rtl}" : "")}}</style></head>
+                body{font:13px {{(ar ? "Tahoma" : "Arial")}};margin:60px;width:22em} .r{position:relative;height:1.5em} span{position:absolute;white-space:nowrap}{{(ar ? " span{direction:rtl}" : "")}}</style></head>
                 <body>{{b}}<script>onload=()=>setTimeout(()=>{print();setTimeout(()=>{ {{next}} },7000)},300)</script></body></html>
                 """, new UTF8Encoding(false));
         }
