@@ -18,6 +18,8 @@ public sealed class OutlineLetter
     public double Score { get; internal set; }
     /// <summary>No other character comes near this shape.</summary>
     public bool Sure { get; internal set; }
+    /// <summary>The other characters this shape may be, when it is not sure.</summary>
+    public string Rivals { get; internal set; } = "";
     public GlyphOutline Shape { get; internal set; } = null!;
 }
 
@@ -26,6 +28,11 @@ public sealed class OutlineReading
     public IReadOnlyList<OutlineLetter> Letters { get; internal set; } = Array.Empty<OutlineLetter>();
     /// <summary>Every digit and every separator was matched far better than any other character: no number is in doubt.</summary>
     public bool Exact { get; internal set; }
+    /// <summary>The letters in rows, for SmartReader.</summary>
+    public ReceiptPage Page(double width = 0) => PlacedChar.ToPage(Letters.Select(l => new PlacedChar
+    {
+        Text = l.Char == '?' && l.Score == 0 ? "\uFFFD" : l.Char.ToString(), X = l.X0, Foot = l.Foot, Width = l.X1 - l.X0, Em = l.Em, Bold = l.Bold,
+    }), "outline", Exact, width);
     /// <summary>For logs: counts and font names, never content.</summary>
     public string Why { get; internal set; } = "";
 }
@@ -37,10 +44,10 @@ public sealed class OutlineReading
 /// </summary>
 public static partial class OutlineReader
 {
-    /// <summary>The rounding to dots, measured line to line in a shape laid by its box (it moves a little) or by its place.</summary>
-    const double Loose = 1.3, Tight = 1.2;
-    /// <summary>Another character must be this much further away, in dots.</summary>
-    const double Clear = 0.45;
+    /// <summary>How far, in dots, the rounding to dots can move a line of a shape of this height, and how much further any other character must be.</summary>
+    static double Near(double height) => 1.25 + 0.008 * Math.Min(height, 100);
+    static double Clear(double height) => 0.4 + 0.006 * Math.Min(height, 100);
+    /// <summary>The foot line is known to about half a dot.</summary>
     const double Half = 0.6;
     const int MostFaces = 6;
 
@@ -69,6 +76,7 @@ public static partial class OutlineReader
         int guessed = ByConsensus(items, kinds, fonts, usual);
 
         var letters = items.Select(i => i.Letter ?? Unread(i)).ToList();
+        ByNeighbours(letters);
         string doubt = Doubt(items, letters);
         return new OutlineReading
         {
@@ -200,7 +208,7 @@ public static partial class OutlineReader
     static void Lie(Kind k, Face f, List<Fit> to)
     {
         var s = k.Shape;
-        double limit = f.Learned ? Loose + 0.5 : Loose;
+        double limit = Near(s.H) + (f.Learned ? 0.5 : 0);
         foreach (var c in f.Chars)
         {
             var r = c.Shape;
@@ -246,31 +254,71 @@ public static partial class OutlineReader
     static OutlineLetter? At(Item i, Place p)
     {
         var s = i.Kind.Shape;
-        double limit = p.Face.Learned ? Tight + 0.5 : Tight, wide = limit + Clear;
+        double clear = Clear(s.H), limit = Near(s.H) + (p.Face.Learned ? 0.5 : 0), wide = limit + clear;
         double top = i.G.Y - p.Foot, mid = (s.L + s.R) / 2;
-        FaceChar? best = null, other = null; double d1 = wide, d2 = wide;
+        var found = new List<(FaceChar C, double D)>();
         foreach (var c in p.Face.Chars)
         {
             var r = c.Shape;
             if (Math.Abs(r.T * p.K - top) > wide || Math.Abs(r.B * p.K - top - s.H) > wide || Math.Abs(r.W * p.K - s.W) > wide + 0.5) continue;
-            // The foot line is known to about half a dot.
             double y = (r.T + r.B) * p.K / 2, slip = Math.Max(-Half, Math.Min(Half, top + s.H / 2 - y));
             double d = s.Distance(r, p.K, mid - p.K * (r.L + r.R) / 2, s.T - top + slip, wide);
             if (d >= wide) continue;
-            if (d < d1) { if (best != null && !Alike(best.C, c.C)) (other, d2) = (best, d1); (best, d1) = (c, d); }
-            else if (d < d2 && !Alike(best!.C, c.C)) (other, d2) = (c, d);
+            found.Add((c, d));
         }
-        if (best == null || d1 >= limit) return null;
+        if (found.Count == 0) return null;
+        var (best, d1) = found.OrderBy(f => f.D).First();
+        if (d1 >= limit) return null;
+        // Drawn exactly alike: the one that comes first in the list of characters.
+        best = found.First(f => f.D <= d1 + 0.05).C;
+        string rivals = string.Concat(found.Where(f => f.D - d1 < clear && !Alike(f.C.C, best.C)).Select(f => f.C.C).Distinct());
         double pen = i.G.X + s.W / 2 - p.K * (best.Shape.L + best.Shape.R) / 2;
         return new OutlineLetter
         {
             Char = best.C, X0 = pen, X1 = pen + p.K * best.Advance, Foot = p.Foot, Em = p.K, Bold = p.Face.Bold, Font = p.Face.Family,
-            Score = 1 - 0.5 * d1 / wide, Sure = d2 - d1 >= Clear && p.Votes > 1, Shape = i.G,
+            Score = 1 - 0.5 * d1 / wide, Sure = rivals == "" && p.Votes > 1, Rivals = rivals, Shape = i.G,
         };
     }
 
-    /// <summary>Two forms of one character (an Arabic letter shaped or not).</summary>
-    static bool Alike(char a, char b) => a == b || a.ToString().Normalize(NormalizationForm.FormKC) == b.ToString().Normalize(NormalizationForm.FormKC);
+    /// <summary>Two forms of one character (an Arabic letter shaped or not), or two marks that look and mean the same.</summary>
+    static bool Alike(char a, char b) => a == b || Look(a) == Look(b) || a.ToString().Normalize(NormalizationForm.FormKC) == b.ToString().Normalize(NormalizationForm.FormKC);
+
+    static char Look(char c) => c switch { '\u2013' or '\u2014' => '-', '\u066B' or '\u066C' or '\u060C' => ',', '\u2019' => '\'', _ => c };
+
+    // ---------------------------------------------------------------- what the neighbours say
+
+    /// <summary>
+    /// A shape two characters share (0 and O, 5 and S in small print, 1 and l) is what its word is: a digit among sure digits, a
+    /// letter among sure letters. Between two digits, or a point and a comma, the neighbours say nothing: it stays in doubt.
+    /// </summary>
+    static void ByNeighbours(List<OutlineLetter> letters)
+    {
+        foreach (var word in Words(letters))
+        {
+            if (word.All(l => l.Sure)) continue;
+            bool latin = word.Any(l => l.Sure && l.Char is >= '0' and <= '9'), arabic = word.Any(l => l.Sure && IsDigit(l.Char) && l.Char > '9');
+            bool text = word.Any(l => l.Sure && char.IsLetter(l.Char));
+            if (latin && arabic || (latin || arabic) && text || !(latin || arabic || text)) continue;
+            foreach (var l in word.Where(l => !l.Sure && l.Rivals != ""))
+            {
+                var can = (l.Char + l.Rivals).Where(c => text ? char.IsLetter(c) : IsMark(c) || IsDigit(c) && c > '9' == arabic).ToList();
+                if (text ? can.Count == 0 : can.Count != 1) continue;
+                l.Char = can[0]; l.Rivals = ""; l.Sure = true;
+            }
+        }
+    }
+
+    /// <summary>Letters that stand one after the other without a space.</summary>
+    static List<List<OutlineLetter>> Words(List<OutlineLetter> letters)
+    {
+        var words = new List<List<OutlineLetter>>();
+        foreach (var l in letters.Where(l => l.Char != '?').OrderBy(l => l.X0))
+        {
+            var w = words.LastOrDefault(w => w[w.Count - 1] is var p && Math.Abs(p.Foot - l.Foot) < 0.15 * l.Em && Math.Abs(l.X0 - p.X1) < 0.14 * l.Em);
+            if (w == null) words.Add(new List<OutlineLetter> { l }); else w.Add(l);
+        }
+        return words;
+    }
 
     // ---------------------------------------------------------------- is any number in doubt
 
