@@ -99,9 +99,9 @@ total word in any of the lexicon's languages. Against: words for subtotal, tax, 
 - Certain: the same registration as the old path (`RegisterAsync`). Three sale-like papers in a row that stay unsure: the
   owner's dashboard gets the rows (`/fields`), and his choice teaches the reader. Reports carry rows with places of papers that
   look like a sale, never of another document, never the spool file.
-- Slip: a job of ours begun empty, moved to the place right behind its receipt (`SetJob`, `Position`), then filled; about 25 ms
-  after the receipt was read. A higher priority puts slips before their receipts: never use it. When a newer paper is on the
-  printer already, or Windows did not put the slip there, it is taken back: no slip rather than one under another receipt. ESC/POS
+- Slip: a job of ours begun and paused, written to its end, moved to the place right behind its receipt (`SetJob`, `Position`), and
+  let go when nothing can print between the two (below). A higher priority puts slips before their receipts: never use it. When a
+  newer paper went already, the paused slip is deleted: no slip rather than one under another receipt. ESC/POS
   bytes when the POS or the driver speaks ESC/POS (`DriverSlip` lets the driver draw a small page into a file, once per printer,
   no paper); otherwise the slip is drawn through the driver. No disk write comes before a slip: its signed number was reserved on
   disk before (`SeqReserved`).
@@ -154,8 +154,23 @@ looks at the printer, then the other way of printing, then «أعد ورقة ا�
 ### Why a slip lay under another receipt (26 Dec 2026)
 Windows prints a drawn document whose page is written but which is not closed before all that wait, when the printer becomes free in
 that moment. Without Desk: 7 of 9 tries on Server 2022, 2025 and Windows 11 (`SpoolE2E probe`), 0 of 9 when the document is still
-empty, never with ESC/POS bytes. So a drawn slip holds its place empty and is drawn when its receipt begins to print; one that ends
-up behind a newer paper all the same (the POS's own documents jump too) is taken back.
+empty, never with ESC/POS bytes. Holding a slip empty until its receipt printed was not enough: on Windows 11 ARM 1 of 144 slips in
+bursts and 2 of 148 on a quick printer still came out under the next receipt, because the POS's own open documents jump over a slip
+that is ready, and a slip that is ready cannot always be deleted before it prints.
+
+So a slip waits paused. Measured on all three (`SpoolE2E hold`, 45 of 45): Windows passes a paused job over at once (it holds nobody
+up), and one let go while its receipt waits or prints comes out right behind it. Rules (`SpoolWatcher.Decide`, `Sure`):
+- let go while its receipt prints (one of bytes: also while it waits), unless a drawn document is open behind it; then it is paused
+  again until that one is closed. After its receipt has printed only when no complete paper waits;
+- a newer paper went: the paused slip is deleted, counted in `TodayMissed` («late»);
+- the PC answers slower than half the time the quickest paper takes on this printer, while other papers are about: it stays paused. Alone
+  for 0.3 s: let go;
+- if one comes out wrong all the same, the log says «IT CAME OUT UNDER ANOTHER PAPER» and it is never counted as a QR.
+Also tried and refused: an empty slip never gets the printer, and linking it to its receipt (`JOB_INFO_3`) made Windows throw a drawn
+receipt away.
+
+`desk/tests/QueueSim` runs this very watcher over an invented spooler that behaves as measured, with calls that freeze: it fails when a slip
+is under another receipt or doubled, a receipt is held up, or a normal case is below 100%.
 
 ## Proof before a shop gets it
 All old tests green. The receipt lab: right, unsure and wrong counts on generated receipts (countries, languages,

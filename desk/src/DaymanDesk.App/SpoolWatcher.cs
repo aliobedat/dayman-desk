@@ -72,7 +72,7 @@ sealed class SpoolWatcher : IDisposable
         /// <summary>A slip could not be decided on now: look again at once, not in a second.</summary>
         public volatile bool Soon;
         /// <summary>How long the last papers were on the printer, in milliseconds, and when this PC was last too slow for it (0: never).</summary>
-        public readonly Queue<int> Took = new();
+        public readonly Queue<(Known Paper, int Ms)> Took = new();
         public int SlowAt;
         /// <summary>The last papers that came.</summary>
         public readonly Queue<Known> Newest = new();
@@ -455,7 +455,8 @@ sealed class SpoolWatcher : IDisposable
     /// How old a look at the queue may be, in milliseconds: a paper must not begin and end meanwhile. Half the quickest of
     /// the last papers; a printer that swallows its papers at once, or is not known yet, leaves next to nothing.
     /// </summary>
-    static int Fresh(PrinterQueue q) => q.Took.Count == 0 ? 8 : Math.Min(100, Math.Max(8, q.Took.Min() / 2));
+    static int Fresh(PrinterQueue q) => // (a drawer kick is no paper)
+        Math.Min(100, Math.Max(8, q.Took.Where(t => !t.Paper.Nothing).Select(t => t.Ms).DefaultIfEmpty(0).Min() / 2));
 
     /// <summary>
     /// Whether this PC is quick enough for this printer to be sure that no other paper went since the look. While papers come close
@@ -478,7 +479,8 @@ sealed class SpoolWatcher : IDisposable
     static (bool Go, string? Late) Decide(PrinterQueue q, List<SpoolNative.Job> jobs, QueuedSlip s)
     {
         var of = s.Of;
-        if (!of.Begun && of.Went == 0 && !q.Jobs.Values.Contains(of)) return (false, "its receipt was cancelled");
+        // (Windows keeps what it printed until we remove it: one that is gone and never began was deleted there.)
+        if (!of.Begun && !q.Jobs.Values.Contains(of)) return (false, "its receipt was cancelled");
         if (of.Went > 0)
         {
             var after = q.Jobs.Values.Where(k => !k.Ours && !k.Nothing && k.Went > of.Went).ToList();
@@ -610,8 +612,7 @@ sealed class SpoolWatcher : IDisposable
     static void Ended(PrinterQueue q, Known k)
     {
         k.Ended = true;
-        if (k.Nothing) return;
-        q.Took.Enqueue(Environment.TickCount - k.BeganAt);
+        q.Took.Enqueue((k, Environment.TickCount - k.BeganAt));
         if (q.Took.Count > 10) q.Took.Dequeue();
     }
 
