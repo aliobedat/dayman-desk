@@ -268,51 +268,41 @@ public sealed partial class DeskAgent
         return o;
     }
 
-    /// <summary>Two independent readings of a picture: as a column of lines, and as one block at another size.</summary>
+    /// <summary>
+    /// Readings of a picture until two agree on a certain sale: the page as a column of lines, its numbers again one by one, then
+    /// both once more as one block at another size.
+    /// </summary>
     async Task ReadPictureAsync(PaperRead r, MonoBitmap? bmp, string printer)
     {
         if (_ocr == null) { r.Status = "فاتورة صورة: بلا QR"; return; }
         if (bmp == null) { r.Status = "صيغة صورة غير معروفة: بلا QR"; r.UnknownFormat = "picture-undecodable"; return; }
         var watch = Stopwatch.StartNew();
-        IReadOnlyList<OcrLine>? one = null, two = null;
-        int k = 1, k2 = 1;
+        int read = 0;
+        bool Agreed(ReceiptPage? page)
+        {
+            if (page == null) return false;
+            r.Readings.Add(page);
+            read++;
+            return r.Readings.Count > 1 && Judge(r, printer).Certain;
+        }
         try
         {
             var clean = bmp.Despeckled();
             int h = clean.TextLineHeight();
-            (k, k2) = h is > 0 and < OcrText.SmallLine ? (2, 3) : h is > 0 and < 28 ? (1, 2) : (1, 1);
+            var (k, k2) = h is > 0 and < OcrText.SmallLine ? (2, 3) : h is > 0 and < 28 ? (1, 2) : (1, 1);
             if ((long)clean.Width * k2 * clean.Height * k2 > OcrText.MaxScaledPixels) (k, k2) = (1, 1);
-            one = await _ocr.ReadAsync(k == 1 ? clean : clean.Scale(k)).ConfigureAwait(false);
-            if (one != null)
+            var lines = await _ocr.ReadAsync(k == 1 ? clean : clean.Scale(k)).ConfigureAwait(false);
+            if (lines != null && !Agreed(OcrPages.Of(lines, k, bmp.Width)) && !Agreed(await OcrPages.NumbersAgainAsync(_ocr, clean, lines, k, k2).ConfigureAwait(false)))
             {
-                r.Readings.Add(OcrPage(one, k, bmp.Width));
-                // The letters' outlines and the OCR agree on a certain sale: enough, and the slip comes sooner.
-                if (r.Readings.Count < 2 || !Judge(r, printer).Certain) two = await _ocr.ReadBlockAsync(k2 == 1 ? clean : clean.Scale(k2)).ConfigureAwait(false);
+                lines = await _ocr.ReadBlockAsync(k2 == 1 ? clean : clean.Scale(k2)).ConfigureAwait(false);
+                if (lines != null && !Agreed(OcrPages.Of(lines, k2, bmp.Width))) Agreed(await OcrPages.NumbersAgainAsync(_ocr, clean, lines, k2, k2 + 1).ConfigureAwait(false));
             }
         }
-        catch (Exception ex) { _log.Error("ocr failed: " + ex.GetType().Name + ": " + ex.Message); one = null; }
-        if (one == null)
-        {
-            r.NoEngine = true;
-            r.Status = "فاتورة صورة: قراءة صور الفواتير غير متاحة على هذا الجهاز، بلا QR";
-            return;
-        }
+        catch (Exception ex) { _log.Error("ocr failed: " + ex.GetType().Name + ": " + ex.Message); }
         r.OcrMs = watch.ElapsedMilliseconds;
-        _log.Info($"ocr: {r.OcrMs} ms ({bmp.Width}x{bmp.Height})");
-        if (two != null) r.Readings.Add(OcrPage(two, k2, bmp.Width));
-    }
-
-    static ReceiptPage OcrPage(IReadOnlyList<OcrLine> lines, int k, double width)
-    {
-        var runs = new List<TextRun>();
-        foreach (var l in lines)
-        {
-            string t = OcrText.Clean(new[] { l.Text }).FirstOrDefault() ?? "";
-            if (t.Length == 0) continue;
-            double h = Math.Max(1, l.Bottom - l.Top);
-            runs.Add(new TextRun(t, l.Left / (double)k, l.Top / (double)k, l.Right > l.Left ? (l.Right - l.Left) / (double)k : t.Length * h / 2 / k, h / k));
-        }
-        return new ReceiptPage(runs, "ocr", exact: false, width);
+        if (read > 0) { _log.Info($"ocr: {read} readings, {r.OcrMs} ms ({bmp.Width}x{bmp.Height})"); return; }
+        r.NoEngine = true;
+        r.Status = "فاتورة صورة: قراءة صور الفواتير غير متاحة على هذا الجهاز، بلا QR";
     }
 
     const string Disagree = "the readings do not agree";

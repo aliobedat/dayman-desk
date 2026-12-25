@@ -163,13 +163,16 @@ sealed class TesseractOcr : IOcr, IDisposable
                             var text = (it.GetText(PageIteratorLevel.TextLine) ?? "").Trim();
                             if (text.Length == 0 || !it.TryGetBoundingBox(PageIteratorLevel.TextLine, out var box)) continue;
                             var letters = new List<(int, int)>();
+                            var words = new List<OcrWord>();
                             do
                             {
                                 var w = it.GetText(PageIteratorLevel.Word) ?? "";
-                                if (!w.Any(char.IsDigit) && it.TryGetBoundingBox(PageIteratorLevel.Word, out var wb)) letters.Add((wb.X1, wb.X2));
+                                if (!it.TryGetBoundingBox(PageIteratorLevel.Word, out var wb)) continue;
+                                if (!w.Any(char.IsDigit)) letters.Add((wb.X1, wb.X2));
+                                if (w.Trim().Length > 0) words.Add(new OcrWord(w.Trim(), wb.X1, wb.X2));
                             } while (it.Next(PageIteratorLevel.TextLine, PageIteratorLevel.Word));
                             // WO-139: with its columns (its words' box), so DeskAgent puts a row's label and value back together.
-                            lines.Add(new OcrLine(text, box.Y1 + y0, box.Y2 + y0, letters, box.X1, box.X2));
+                            lines.Add(new OcrLine(text, box.Y1 + y0, box.Y2 + y0, letters, box.X1, box.X2) { Words = words });
                         } while (it.Next(PageIteratorLevel.TextLine));
                     }
                     y0 += part.Height;
