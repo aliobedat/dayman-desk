@@ -1,5 +1,5 @@
 # Lab only: receipts printed by real browsers through the real Windows queue, read back from their outlines and compared.
-param([int]$Count = 110, [int]$CountLow = 90, [switch]$Dump)
+param([int]$Count = 110, [int]$CountLow = 90, [switch]$Dump, [int]$Seed = 1)
 $ErrorActionPreference = 'Continue'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
@@ -78,7 +78,7 @@ function Print-All($browser, $name, $printer, $count, $seed) {
   Get-PrintJob -PrinterName $printer | Remove-PrintJob
 }
 $chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"; $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
-Print-All $chrome 'chrome' 'OLAB600' $Count 1
-Print-All $edge 'edge' 'OLAB600' $Count 2
-if ($low) { Print-All $chrome 'chrome203' 'OLAB203' $CountLow 3 }
+Print-All $chrome 'chrome' 'OLAB600' $Count (3 * $Seed)
+Print-All $edge 'edge' 'OLAB600' $Count (3 * $Seed + 1)
+if ($low) { Print-All $chrome 'chrome203' 'OLAB203' $CountLow (3 * $Seed + 2) }
 exit 0
