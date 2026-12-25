@@ -138,7 +138,7 @@ internal static class TotalReader
         // Never against the exact sum of the items, printed under them.
         doubt |= there.Solid == 0 && order.Any(c => c != there && !c.Step && c.Proofs.TryGetValue(ProofKind.Items, out var q) && q.Plain && c.At.Any(a => a.Row > math.ItemsEnd || math.Foot < 0));
         // A row without words is told only by its place: nothing else on the paper may look like the total.
-        if (known.place.Key.Count(char.IsLetter) < 2) doubt |= (there.Solid == 0 || trust < 3) && Rival(order, there);
+        if (!Places.Worded(known.place.Key)) doubt |= (there.Solid == 0 || trust < 3) && Rival(order, there);
         found.Value = there.Value;
         found.Best = there;
         found.Row = known.amount.Token.PageRow;

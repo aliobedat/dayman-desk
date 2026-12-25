@@ -300,6 +300,9 @@ internal static class PageText
         "كغ", "كغم", "كجم", "غم", "مل", "لتر", "سم", "مم", "ملم", "كيلو", "غرام", "جرام", "كلغ",
     };
 
+    /// <summary>A day, a month or a year («001-01-5022» is a code).</summary>
+    static bool Day(string s) => s.Length <= 2 || s.Length == 4 && s[0] is '1' or '2' && string.CompareOrdinal(s, "1300") >= 0 && string.CompareOrdinal(s, "2700") < 0;
+
     static void Cut(Piece piece, TextRow row)
     {
         string s = piece.Text;
@@ -371,14 +374,14 @@ internal static class PageText
                 var time = TimeRx.Match(rest);
                 if (time.Success) { Add(TokenKind.Time, i, i + time.Length); i += time.Length; continue; }
                 var date = DateRx.Match(rest);
-                if (date.Success && (date.Groups[2].Value != "." || date.Groups[1].Length == 4 || date.Groups[4].Length == 4 || (date.Groups[1].Length <= 2 && date.Groups[4].Length == 2 && date.Groups[3].Length == 2))
+                if (date.Success && Day(date.Groups[1].Value) && Day(date.Groups[4].Value) && (date.Groups[2].Value != "." || date.Groups[1].Length == 4 || date.Groups[4].Length == 4 || (date.Groups[1].Length <= 2 && date.Groups[4].Length == 2 && date.Groups[3].Length == 2))
                     && !(date.Length < rest.Length && char.IsDigit(rest[date.Length])))
                 { Add(TokenKind.Date, i, i + date.Length); i += date.Length; continue; }
                 var n = NumberRx.Match(rest);
                 int e = i + n.Length;
                 char next = e < s.Length ? s[e] : ' ';
                 // «12/480», «9034915A», «0001-000123»: a code, unless it is a factor, a currency or a tax letter after an amount.
-                if ((next == '-' || next == '/' || next == '_') && e + 1 < s.Length && char.IsLetterOrDigit(s[e + 1]) && !(n.Value.IndexOfAny(Seps) > 0 && next != '-'))
+                if ((next == '-' || next == '/' || next == '_') && e + 1 < s.Length && char.IsLetterOrDigit(s[e + 1]) && !(n.Value.IndexOfAny(Seps) > 0 && !char.IsDigit(s[e + 1])) && !(n.Value.IndexOfAny(Seps) > 0 && next != '-'))
                 {
                     var m = CodeRx.Match(rest);
                     int ce = i + m.Value.TrimEnd('.', '-', '/', '_', '\\').Length;
@@ -441,6 +444,8 @@ internal static class PageText
         string chunk = m.Value;
         if (chunk.Length > 45 || !chunk.Any(char.IsDigit) || !chunk.Any(char.IsLetter) || FactorRx.IsMatch(chunk)) return 0;
         if (chunk[0] == 'T' && TimeRx.IsMatch(s.Substring(i + 1, Math.Min(10, s.Length - i - 1))) || DateRx.IsMatch(chunk)) return 0;
+        // «82.075-R.O», «5.000-JD»: an amount with its minus behind it.
+        if (chunk.IndexOf('-') is var m0 && m0 > 0 && GluedMoneyRx.IsMatch(chunk.Substring(0, m0)) && Lexicon.IsCurrency(chunk.Substring(m0 + 1).Replace(".", ""))) return 0;
         int end = i + chunk.Length;
         if (end < s.Length && (IsWordChar(s[end]) || s[end] == ',' && end + 1 < s.Length && char.IsDigit(s[end + 1]))) return 0;
         var a = AmountRx.Match(chunk);
@@ -507,6 +512,7 @@ internal static class PageText
         if (At(p) == '-' && At(p - 1) != '-' && !(At(p - 1) == ' ' && At(p - 2) == '-') && !char.IsLetterOrDigit(At(p - 1))
             && !(p > 1 && p < a - 1 && At(p - 1) == ' ' && (IsWordChar(At(p - 2)) || "%)]#.*".IndexOf(At(p - 2)) >= 0))) return true; // «Total - 5.00», «Tax 5% - 0.56»: a leader
         if (At(a - 1) == '-' && IsWordChar(At(a - 2))) return Lexicon.IsCurrency(LastWord(s, a - 1));
+        if (At(e) == '-' && IsWordChar(At(e + 1)) && s.Substring(e + 1).Split(' ')[0].Replace(".", "") is var after && Lexicon.IsCurrency(after)) return true;
         if (At(e) == '-' && At(e + 1) != '-' && !char.IsLetterOrDigit(At(e + 1)) && !(At(e + 1) == ' ' && At(e + 2) == '-')) return true;
         return At(a - 1) == '(' && At(e) == ')' && s.IndexOfAny(Seps, a, e - a) > 0;
     }

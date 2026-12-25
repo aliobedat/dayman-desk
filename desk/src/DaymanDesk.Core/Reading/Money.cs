@@ -89,6 +89,8 @@ internal static class Money
                 {
                     if (d == 3 && !(s[0] == '0' && last == 1) && (last <= 3 || t.Spaced)) { Add(open, m, foot ? 4 : 2); continue; }
                     if (d > 4 || d == 0) continue;
+                    // («0.543 x 26.000 = 14.118»: a weight has three decimals whatever the money is.)
+                    if (d == 3 && t.Factor) continue;
                     if (d == 3) zero.Add(m);
                     Add(dec, m, foot ? 4 : 2);
                     if (d <= 3) Add(digits, d, foot ? 2 : 1);
@@ -105,6 +107,10 @@ internal static class Money
         // Mostly «60.000», and a lone «2.00» (a count, a rate): the stray one tells nothing about the money.
         // «0.850» and «1250.500» do tell: three decimals.
         if (mark != '\0' && !zero.Contains(mark) && open.TryGetValue(mark, out int many) && many > dec[mark]) { mark = '\0'; digits.Clear(); }
+        // Only three-digit groups after the mark, and a currency (or a shop) known to print none or two decimals.
+        if (mark != '\0' && open.ContainsKey(mark) && !digits.Keys.Any(d => d != 3) && (currency is 0 or 2 || currency < 0 && shop is 0 or 2)) { mark = '\0'; digits.Clear(); }
+        // «1.00  255,000  255,000»: the decimals are the quantities', the largest number of every row has none.
+        if (mark != '\0' && Largest(rows) is var (with, parted) && with == 0 && parted >= 2) { mark = '\0'; digits.Clear(); }
         h.Shown = mark != '\0' || thousands.Count > 0;
         if (mark == '\0' && open.Count > 0)
         {
@@ -140,6 +146,30 @@ internal static class Money
         // A total or a payment printed as an integer beside decimals elsewhere: the zeros are dropped («253», «30.36»).
         if (h.Decimals > 0 && footIntegers > 0) h.Short = true;
         return h;
+    }
+
+    /// <summary>Of how many rows the largest number has one or two decimals (or three after a zero), and of how many it is parted in thousands.</summary>
+    static (int with, int parted) Largest(List<TextRow> rows)
+    {
+        int with = 0, parted = 0;
+        foreach (var row in rows)
+        {
+            double top = 0;
+            string text = "";
+            if (row.Tokens.Any(t => t.Kind == TokenKind.Number && !t.Unit && !t.Factor && t.Text.Length == 5 && t.Text[0] == '0' && Seps.Contains(t.Text[1]))) { with++; continue; }
+            foreach (var t in row.Tokens)
+            {
+                if (t.Kind != TokenKind.Number || t.Unit) continue;
+                string s = t.Text.Replace(" ", "").Replace("'", "");
+                int last = s.LastIndexOfAny(Seps), d = last < 0 ? 0 : s.Length - last - 1;
+                double v = double.Parse(new string((d == 3 && s[0] != '0' || last < 0 ? s : s.Substring(0, last)).Where(char.IsDigit).DefaultIfEmpty('0').Take(15).ToArray()), CultureInfo.InvariantCulture);
+                if (v >= top) (top, text) = (v, s);
+            }
+            int at = text.LastIndexOfAny(Seps);
+            if (at < 0) continue;
+            if (text.Length - at - 1 == 3 && text[0] != '0') parted++; else with++;
+        }
+        return (with, parted);
     }
 
     /// <summary>The value in thousandths and the decimals printed, or null when it is no number of this habit.</summary>

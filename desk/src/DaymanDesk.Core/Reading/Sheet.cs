@@ -251,7 +251,7 @@ internal sealed class Sheet
         if (row.Tokens.Any(t => t.Kind == TokenKind.Word && !Lexicon.IsCurrency(t.Text)) || a.Row == 0) return (Role.None, false);
         var above = Above(a);
         // A label alone on the row above its amount is the amount's own; a column's header is borrowed.
-        return (above, !(ByRow[a.Row].Count == 1 && Hits[a.Row - 1].Count == 1));
+        return (above, !(ByRow[a.Row].Count == 1 && Hits[a.Row - 1].Select(h => h.Role).Distinct().Count() == 1));
     }
 
     /// <summary>A row of numbers only: its label is above it, alone or in the same column (never an item table's header).</summary>
