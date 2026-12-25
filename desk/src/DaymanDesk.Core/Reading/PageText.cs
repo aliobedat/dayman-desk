@@ -16,6 +16,8 @@ internal sealed class Token
     /// <summary>Word: its comparable form. Else "".</summary>
     public string Canon = "";
     public int Row;
+    /// <summary>Its row in ReceiptPage.Rows (a row of the reader may join two of those).</summary>
+    public int PageRow;
     public double X, Right, Height;
     public bool Bold;
     /// <summary>Number: letters or a currency are glued to it or stand right beside it («RM5.00», «5.00SR»).</summary>
@@ -51,20 +53,25 @@ internal static class PageText
 {
     public static List<TextRow> Read(ReceiptPage page)
     {
-        var rows = new List<TextRow>(page.Rows.Count);
-        for (int i = 0; i < page.Rows.Count; i++)
+        var from = new Dictionary<TextRun, int>();
+        for (int i = 0; i < page.Rows.Count; i++) foreach (var r in page.Rows[i]) from[r] = i;
+        var groups = Group(page.Runs);
+        var rows = new List<TextRow>(groups.Count);
+        for (int i = 0; i < groups.Count; i++)
         {
-            var runs = page.Rows[i];
+            var runs = groups[i];
             var row = new TextRow { Index = i, Top = runs.Min(r => r.Y), Height = runs.Max(r => r.Height) };
             int ar = 0, la = 0;
             foreach (var r in runs) foreach (char c in r.Text) { if (IsRtl(c)) ar++; else if (char.IsLetter(c)) la++; }
             row.Rtl = ar > la;
             var texts = new List<string>();
-            foreach (var r in row.Rtl ? runs.Reverse() : runs)
+            foreach (var r in row.Rtl ? Enumerable.Reverse(runs) : runs)
             {
                 string s = Fold(r.Text);
                 if (s.Length > 400) s = s.Substring(0, 400); // no receipt has such a piece: garbage
+                int at = row.Tokens.Count;
                 Cut(s, r, row);
+                for (; at < row.Tokens.Count; at++) row.Tokens[at].PageRow = from.TryGetValue(r, out int pr) ? pr : 0;
                 texts.Add(s);
             }
             Join(row);
@@ -73,6 +80,41 @@ internal static class PageText
             rows.Add(row);
         }
         return rows;
+    }
+
+    /// <summary>
+    /// The runs of each printed line. Two runs are on one line when they share half of the smaller one's height and stand
+    /// side by side: a large total and its small label on one baseline, a number whose box is lower than its word's.
+    /// Lines of dashes belong to no line. A text drawn twice to look bold counts once.
+    /// </summary>
+    static List<List<TextRun>> Group(IReadOnlyList<TextRun> all)
+    {
+        var rows = new List<List<TextRun>>();
+        foreach (var r in all.Where(r => r.Text.Any(char.IsLetterOrDigit)).OrderBy(r => r.Middle))
+        {
+            List<TextRun>? best = null;
+            double most = 0;
+            bool twice = false;
+            for (int i = rows.Count - 1; i >= 0 && i >= rows.Count - 4 && !twice; i--)
+            {
+                double sum = 0;
+                bool clash = false;
+                foreach (var m in rows[i])
+                {
+                    double low = Math.Min(r.Height, m.Height), share = (Math.Min(r.Y + r.Height, m.Y + m.Height) - Math.Max(r.Y, m.Y)) / (low > 0 ? low : 1);
+                    double side = Math.Min(r.Right, m.Right) - Math.Max(r.X, m.X), narrow = Math.Min(r.Width, m.Width);
+                    if (share > 0.7 && side > 0.8 * narrow && r.Text == m.Text) { twice = true; break; }
+                    if (share > 0.2 && side > 0.3 * narrow) clash = true;
+                    sum += share;
+                }
+                double fit = sum / rows[i].Count;
+                if (!clash && !twice && fit >= 0.5 && fit > most) { best = rows[i]; most = fit; }
+            }
+            if (twice) continue;
+            if (best != null) best.Add(r); else rows.Add(new List<TextRun> { r });
+        }
+        foreach (var row in rows) row.Sort((a, b) => a.X.CompareTo(b.X));
+        return rows.OrderBy(r => r.Average(x => x.Middle)).ToList();
     }
 
     static bool IsRtl(char c) => (c >= '\u0590' && c <= '\u08FF') || (c >= '\uFB1D' && c <= '\uFEFC');

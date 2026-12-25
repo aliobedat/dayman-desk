@@ -158,10 +158,10 @@ internal static class Money
                 int cut = t.Text.IndexOf(' ');
                 double step = (t.Right - t.X) / t.Text.Length;
                 // In a right-to-left row a number still runs left to right.
-                var a = new Token { Kind = TokenKind.Number, Text = t.Text.Substring(0, cut), Row = t.Row, X = t.X, Right = t.X + cut * step, Height = t.Height, Bold = t.Bold, Hash = t.Hash };
+                var a = new Token { Kind = TokenKind.Number, Text = t.Text.Substring(0, cut), Row = t.Row, PageRow = t.PageRow, X = t.X, Right = t.X + cut * step, Height = t.Height, Bold = t.Bold, Hash = t.Hash };
                 var b = new Token
                 {
-                    Kind = TokenKind.Number, Text = t.Text.Substring(cut + 1), Row = t.Row, X = t.X + (cut + 1) * step, Right = t.Right, Height = t.Height, Bold = t.Bold,
+                    Kind = TokenKind.Number, Text = t.Text.Substring(cut + 1), Row = t.Row, PageRow = t.PageRow, X = t.X + (cut + 1) * step, Right = t.Right, Height = t.Height, Bold = t.Bold,
                     Currency = t.Currency, Unit = t.Unit, Negative = t.Negative, Factor = t.Factor, Spaced = t.Text.IndexOf(' ', cut + 1) > 0,
                 };
                 row.Tokens[i] = a;
