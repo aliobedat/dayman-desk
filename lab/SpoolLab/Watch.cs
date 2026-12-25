@@ -1,0 +1,104 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Text;
+
+// Lab only: how fast a job can be read after it is spooled, whether our own slip prints right after it, and what is left behind.
+static class Watch
+{
+    [DllImport("winspool.drv", SetLastError = true)] static extern IntPtr FindFirstPrinterChangeNotification(IntPtr h, uint f, uint o, IntPtr p);
+    [DllImport("winspool.drv", SetLastError = true)] static extern bool FindNextPrinterChangeNotification(IntPtr c, out uint ch, IntPtr o, IntPtr i);
+    [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
+
+    public static int Run(string printer, string mode, int seconds)
+    {
+        var def = new P.PRINTER_DEFAULTS { DesiredAccess = 0x000F000C };
+        if (!P.OpenPrinter(printer, out var h, ref def)) { Console.WriteLine("open: " + new Win32Exception().Message); return 1; }
+        var ch = FindFirstPrinterChangeNotification(h, 0x0000FF00, 0, IntPtr.Zero);
+        Console.WriteLine($"watching {printer}, notification {ch}");
+        var sw = Stopwatch.StartNew(); var seen = new HashSet<uint>(); int order = 0; var first = new Dictionary<uint, double>();
+        while (sw.Elapsed.TotalSeconds < seconds)
+        {
+            uint r = WaitForSingleObject(ch, 250);
+            if (r == 0) FindNextPrinterChangeNotification(ch, out _, IntPtr.Zero, IntPtr.Zero);
+            foreach (var j in Jobs(h))
+            {
+                double t = sw.Elapsed.TotalMilliseconds;
+                if (!first.ContainsKey(j.JobId)) { first[j.JobId] = t; Console.WriteLine($"[{t:0}] job {j.JobId} «{j.pDocument}» {j.pDatatype} first seen, status 0x{j.Status:x} pos {j.Position} prio {j.Priority}"); }
+                if ((j.Status & 0x8) != 0) continue; // still spooling
+                if (seen.Add(j.JobId))
+                {
+                    var data = Program2.ReadJob(printer, j.JobId, out var err);
+                    double t2 = sw.Elapsed.TotalMilliseconds;
+                    Console.WriteLine($"[{t2:0}] job {j.JobId} «{j.pDocument}» read {(data == null ? "FAILED " + err : data.Length + " B")} in {t2 - t:0} ms, status 0x{j.Status:x}");
+                    if (mode == "slip" && data != null && !j.pDocument.StartsWith("Dayman"))
+                    {
+                        var b = Encoding.ASCII.GetBytes($"QR for {j.pDocument} #{++order}\n");
+                        P.OpenPrinter0(printer, out var hp, IntPtr.Zero);
+                        int id = P.StartDocPrinter(hp, 1, new P.DOC_INFO_1 { pDocName = "Dayman QR " + j.JobId, pDataType = "RAW" });
+                        P.SetJob(hp, (uint)id, 0, IntPtr.Zero, 0);
+                        P.StartPagePrinter(hp); P.WritePrinter(hp, b, b.Length, out _); P.EndPagePrinter(hp); P.EndDocPrinter(hp); P.ClosePrinter(hp);
+                        Console.WriteLine($"[{sw.Elapsed.TotalMilliseconds:0}] slip job {id} queued");
+                    }
+                }
+                if ((j.Status & 0x80) != 0) // printed: we asked Windows to keep it, so we remove it
+                {
+                    bool ok = P.SetJob(h, j.JobId, 0, IntPtr.Zero, 5);
+                    Console.WriteLine($"[{sw.Elapsed.TotalMilliseconds:0}] job {j.JobId} printed, removed {ok}");
+                }
+            }
+        }
+        Console.WriteLine($"left in the queue: {Jobs(h).Count}");
+        return 0;
+    }
+
+    static List<P.JOB_INFO_1> Jobs(IntPtr h)
+    {
+        var l = new List<P.JOB_INFO_1>();
+        P.EnumJobs(h, 0, 200, 1, IntPtr.Zero, 0, out uint need, out _);
+        if (need == 0) return l;
+        var mem = Marshal.AllocHGlobal((int)need + 4096);
+        if (P.EnumJobs(h, 0, 200, 1, mem, need + 4096, out _, out uint n))
+            for (int i = 0; i < n; i++) l.Add((P.JOB_INFO_1)Marshal.PtrToStructure(mem + i * Marshal.SizeOf(typeof(P.JOB_INFO_1)), typeof(P.JOB_INFO_1)));
+        Marshal.FreeHGlobal(mem);
+        return l;
+    }
+}
+
+static class Program2 { public static byte[] ReadJob(string p, uint id, out string err) => Program.ReadJob(p, id, out err); }
+
+// Lab only: does a raw socket (SIO_RCVALL, no driver) see what this PC sends to a printer's IP?
+static class Sniff
+{
+    public static int Run(string host, int port)
+    {
+        var ip = Dns.GetHostAddresses(host).First(a => a.AddressFamily == AddressFamily.InterNetwork);
+        using var probe = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        probe.Connect(ip, 9);
+        var local = ((IPEndPoint)probe.LocalEndPoint).Address;
+        using var raw = new Socket(AddressFamily.InterNetwork, SocketType.Raw, ProtocolType.IP);
+        raw.Bind(new IPEndPoint(local, 0)); raw.ReceiveBufferSize = 1 << 20;
+        raw.IOControl(unchecked((int)0x98000001), BitConverter.GetBytes(1), new byte[4]);
+        int outPk = 0, inPk = 0; var got = new StringBuilder(); bool stop = false;
+        var th = new Thread(() =>
+        {
+            var b = new byte[65536]; raw.ReceiveTimeout = 500;
+            while (!stop)
+            {
+                int n; try { n = raw.Receive(b); } catch { continue; }
+                int ihl = (b[0] & 15) * 4; if (b[9] != 6) continue;
+                var src = new IPAddress(new[] { b[12], b[13], b[14], b[15] }); var dst = new IPAddress(new[] { b[16], b[17], b[18], b[19] });
+                int dp = b[ihl + 2] << 8 | b[ihl + 3], sp = b[ihl] << 8 | b[ihl + 1], off = ihl + (b[ihl + 12] >> 4) * 4;
+                if (dst.Equals(ip) && dp == port) { outPk++; got.Append(Encoding.ASCII.GetString(b, off, n - off)); }
+                if (src.Equals(ip) && sp == port) inPk++;
+            }
+        });
+        th.Start(); Thread.Sleep(500);
+        try { using var c = new TcpClient(); c.Connect(ip, port); var d = Encoding.ASCII.GetBytes("GET / HTTP/1.0\r\nX-Receipt: TOTAL 12.750\r\n\r\n"); c.GetStream().Write(d, 0, d.Length); c.GetStream().Read(new byte[1000], 0, 1000); } catch (Exception ex) { Console.WriteLine("connect: " + ex.Message); }
+        Thread.Sleep(1500); stop = true; th.Join();
+        Console.WriteLine($"sniff {local} -> {ip}:{port}: outgoing {outPk} packets, incoming {inPk}; saw the payload: {got.ToString().Contains("TOTAL 12.750")}");
+        return 0;
+    }
+}

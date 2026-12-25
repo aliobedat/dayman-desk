@@ -44,7 +44,7 @@ static class P
     [DllImport("gdi32.dll")] public static extern uint SetTextAlign(IntPtr dc, uint f);
 }
 
-static class Program
+static partial class Program
 {
     static readonly string[] Receipt =
     {
@@ -67,6 +67,11 @@ static class Program
             case "bitmap": PrintDoc(printer, "bitmap", null); break;
             case "wpf": Wpf(printer); break;
             case "raw": Raw(printer); break;
+            case "metafile": Meta(printer); break;
+            case "ansi1256": Ansi(printer); break;
+            case "html": Html(printer); break;
+            case "watch": return Watch.Run(printer, a[2], int.Parse(a[3]));
+            case "sniff": return Sniff.Run(a[1], int.Parse(a[2]));
             case "read": return Read(printer, a[2]);
         }
         return 0;
@@ -124,6 +129,58 @@ static class Program
         P.StartPagePrinter(h); P.WritePrinter(h, data, data.Length, out _); P.EndPagePrinter(h); P.EndDocPrinter(h); P.ClosePrinter(h);
     }
 
+    // The usual way an RDLC report prints silently: the page is an EMF, played on the printer.
+    static void Meta(string printer)
+    {
+        var ms = new MemoryStream();
+        using (var bmp = new Bitmap(10, 10)) using (var g0 = Graphics.FromImage(bmp))
+        {
+            var hdc = g0.GetHdc();
+            using (var mf = new System.Drawing.Imaging.Metafile(ms, hdc, System.Drawing.Imaging.EmfType.EmfPlusDual))
+            using (var g = Graphics.FromImage(mf)) { float y = 10; foreach (var s in Receipt) { g.DrawString(s, new Font("Tahoma", 10), Brushes.Black, 10, y); y += 20; } }
+            g0.ReleaseHdc(hdc);
+        }
+        ms.Position = 0;
+        using var m = new System.Drawing.Imaging.Metafile(ms);
+        using var d = new PrintDocument { DocumentName = "metafile", PrintController = new StandardPrintController() };
+        d.PrinterSettings.PrinterName = printer;
+        d.PrintPage += (_, e) => e.Graphics.DrawImage(m, 0, 0);
+        d.Print();
+    }
+
+    // An old VB6 / Delphi POS: ANSI text in code page 1256 with an Arabic-charset font.
+    static void Ansi(string printer)
+    {
+        using var d = new PrintDocument { DocumentName = "ansi1256", PrintController = new StandardPrintController() };
+        d.PrinterSettings.PrinterName = printer;
+        d.PrintPage += (_, e) =>
+        {
+            var dc = e.Graphics.GetHdc();
+            var f = CreateFontW(50, 0, 0, 0, 400, 0, 0, 0, 178, 0, 0, 0, 0, "Arial");
+            var old = P.SelectObject(dc, f); int y = 60;
+            foreach (var s in Receipt) { var b = Encoding.GetEncoding(1256).GetBytes(s); P.TextOutA(dc, 30, y, b, b.Length); y += 120; }
+            P.SelectObject(dc, old); e.Graphics.ReleaseHdc(dc);
+        };
+        d.Print();
+    }
+    [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr CreateFontW(int h, int w, int e, int o, int wt, uint i, uint u, uint s, uint cs, uint op, uint cp, uint q, uint pf, string face);
+
+    // A POS whose receipt is an HTML page in the Internet Explorer control, printed with no dialog.
+    static void Html(string printer)
+    {
+        SetDefaultPrinter(printer);
+        using var form = new System.Windows.Forms.Form { ShowInTaskbar = false, WindowState = System.Windows.Forms.FormWindowState.Minimized };
+        var w = new System.Windows.Forms.WebBrowser { Dock = System.Windows.Forms.DockStyle.Fill, ScriptErrorsSuppressed = true };
+        form.Controls.Add(w);
+        var end = new System.Windows.Forms.Timer { Interval = 9000 };
+        end.Tick += (_, _) => System.Windows.Forms.Application.Exit();
+        w.DocumentCompleted += (_, _) => { w.Print(); end.Start(); };
+        w.DocumentText = "<html><head><meta charset='utf-8'><title>html</title></head><body dir='rtl' style='font:12px Tahoma'>" + string.Join("", Receipt.Select(x => "<div>" + x.Replace("   ", "&nbsp;&nbsp; ") + "</div>")) + "</body></html>";
+        System.Windows.Forms.Application.Run(form);
+    }
+    [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool SetDefaultPrinter(string n);
+
     static int Read(string printer, string outDir)
     {
         Directory.CreateDirectory(outDir);
@@ -148,7 +205,7 @@ static class Program
         return 0;
     }
 
-    static byte[] ReadJob(string printer, uint id, out string err)
+    public static byte[] ReadJob(string printer, uint id, out string err)
     {
         err = null;
         if (!P.OpenPrinter0($"{printer},Job {id}", out var h, IntPtr.Zero)) { err = "open job: " + new Win32Exception().Message; return null; }
