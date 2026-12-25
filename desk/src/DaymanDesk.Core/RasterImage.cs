@@ -316,6 +316,16 @@ public sealed class OcrLine
     public int Left { get; }
     public int Right { get; }
     public IReadOnlyList<(int Left, int Right)> WordsWithoutDigits { get; }
+    /// <summary>Desk 3: the line's words in reading order with their columns (none when the reader does not give them).</summary>
+    public IReadOnlyList<OcrWord> Words { get; init; } = Array.Empty<OcrWord>();
+}
+
+public readonly struct OcrWord
+{
+    public OcrWord(string text, int left, int right) { Text = text; Left = left; Right = right; }
+    public string Text { get; }
+    public int Left { get; }
+    public int Right { get; }
 }
 
 /// <summary>Reads the text of an image receipt (Tesseract in the App; a fake in tests).</summary>

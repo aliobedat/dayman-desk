@@ -52,6 +52,18 @@ public sealed class PoolCode
     public DateTimeOffset Until { get; set; }
 }
 
+/// <summary>Desk 3: a printer whose Windows settings the program changed to read its queue, and how they were before.</summary>
+public sealed class ListenedPrinter
+{
+    public string Name { get; set; } = "";
+    /// <summary>«Keep printed documents» was already on: its finished jobs are the shop's, never removed.</summary>
+    public bool KeptJobs { get; set; }
+    /// <summary>«Print directly to the printer» was on.</summary>
+    public bool Direct { get; set; }
+    /// <summary>«Enable advanced printing features» was off, and the program switched it on (see DeskConfig.KeepsText).</summary>
+    public bool RawOnly { get; set; }
+}
+
 public sealed class DeskConfig
 {
     public const int ListenPort = 9100;
@@ -69,6 +81,29 @@ public sealed class DeskConfig
     public string? RawQueueName { get; set; }
     /// <summary>True while the program should hold the POS printers on their DAYMAN_ ports.</summary>
     public bool Active { get; set; }
+
+    // Desk 3: read the Windows print queue instead of standing on the printer's port. Off: the DAYMAN_ ports as before.
+    public bool Listen { get; set; }
+    /// <summary>The printers whose settings were changed for Listen; put back exactly, then removed from here.</summary>
+    public List<ListenedPrinter> Listened { get; set; } = new();
+    /// <summary>
+    /// For a printer that came with «advanced printing features» off: its driver makes the printer's bytes before the queue, and
+    /// the text is lost. True: switched on, a drawn job kept its text and printed, so it is switched on at every start. False: it
+    /// did not help, or the POS sends its text itself: never touched again. Kept when the printers are put back.
+    /// </summary>
+    public Dictionary<string, bool> KeepsText { get; set; } = new();
+    /// <summary>"printer|driver" -> true when the printer speaks ESC/POS, false when its slip is drawn through the driver.</summary>
+    public Dictionary<string, bool> SpeaksEscPos { get; set; } = new();
+    /// <summary>What SmartReader learned, per printer (by route in a shop on ports, where it only watches).</summary>
+    public Dictionary<string, ReaderMemory> Memories { get; set; } = new();
+    /// <summary>Per printer that gets pages from a browser: the shop's own letter shapes (OutlineReader).</summary>
+    public Dictionary<string, OutlineMemory> Shapes { get; set; } = new();
+    /// <summary>Shadow of a shop on ports: what SmartReader would have read against what was registered, one day's counts.</summary>
+    public string? ShadowDay { get; set; }
+    public int ShadowSame { get; set; }
+    public int ShadowDifferent { get; set; }
+    public int ShadowOnlyNew { get; set; }
+    public int ShadowOnlyOld { get; set; }
 
     // Server
     public string ServerUrl { get; set; } = DeskApiClient.DefaultBaseUrl;
@@ -107,6 +142,11 @@ public sealed class DeskConfig
     public int? DeviceNumber { get; set; }
     public bool KeyRegistered { get; set; }
     public long NextSeq { get; set; } = 1;
+    /// <summary>
+    /// Desk 3: numbers below this are on disk as used, so a slip prints without waiting for the disk (0: none reserved). A
+    /// program that stopped before it saved NextSeq starts here.
+    /// </summary>
+    public long SeqReserved { get; set; }
 
     /// <summary>
     /// WO-118: unbound pool codes whose slip printed but that will never be bound (not a receipt, unreadable, a dropped
@@ -194,6 +234,11 @@ public sealed class DeskConfig
         VoidCodes ??= new();
         RecentInvoices ??= new();
         RecentInvoicesByPrinter ??= new();
+        Listened ??= new();
+        KeepsText ??= new();
+        SpeaksEscPos ??= new();
+        Memories ??= new();
+        Shapes ??= new();
         if (Printers.Count == 0 && !string.IsNullOrEmpty(PrinterName))
             Printers.Add(new PrinterRoute
             {
@@ -341,6 +386,7 @@ public sealed class ConfigStore
             {
                 var c = JsonSerializer.Deserialize<DeskConfig>(File.ReadAllText(path), DeskApiClient.Json);
                 c?.MigrateLegacy();
+                if (c != null && c.SeqReserved > c.NextSeq) c.NextSeq = c.SeqReserved;
                 return c;
             }
         }
@@ -422,6 +468,25 @@ public sealed class ConfigStore
             Write(json, token);
             _written = version;
         }
+    }
+
+    int _soon;
+
+    /// <summary>
+    /// Desk 3: changes the config in memory now and writes it a moment later, for what may be lost in a power cut: a slip must
+    /// not wait for the disk while the next paper goes to the printer.
+    /// </summary>
+    public void UpdateSoon(Action<DeskConfig> change)
+    {
+        lock (_lock) change(Current);
+        if (Interlocked.Exchange(ref _soon, 1) == 1) return;
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(300).ConfigureAwait(false);
+            Interlocked.Exchange(ref _soon, 0);
+            try { Update(_ => { }); }
+            catch (Exception) { } // a full or read-only disk: the next change writes it
+        });
     }
 
     static readonly JsonSerializerOptions WriteOptions = new(DeskApiClient.Json) { WriteIndented = true };

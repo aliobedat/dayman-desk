@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Desk 3, on a real Windows only (.github/workflows/spool-e2e.yml): the real program on the real print spooler, with a
+       fake server and fake printers. Never run it on a shop's PC: it writes C:\ProgramData\DaymanDesk\config.json. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\DaymanDesk.App\SpoolNative.cs" Link="SpoolNative.cs" />
+    <Compile Include="..\..\src\DaymanDesk.App\GdiFontOutlines.cs" Link="GdiFontOutlines.cs" />
+    <Compile Include="..\..\src\DaymanDesk.App\GdiGlyphMap.cs" Link="GdiGlyphMap.cs" />
+    <ProjectReference Include="..\..\src\DaymanDesk.Core\DaymanDesk.Core.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,59 @@
+name: spool-e2e
+
+# Desk 3 on real Windows: the real program on the real print spooler, a fake server and fake printers (desk/tests/SpoolE2E).
+on:
+  push:
+    branches: ['desk3-capture', 'desk3', 'desk3-e2e']
+    paths: ['desk/**', '.github/workflows/spool-e2e.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Only the newest push of a branch matters.
+concurrency:
+  group: spool-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: OCR data
+        shell: pwsh
+        run: |
+          $d = "desk/src/DaymanDesk.App/tessdata"
+          New-Item -ItemType Directory -Force $d | Out-Null
+          foreach ($l in "ara", "eng") { Invoke-WebRequest "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/$l.traineddata" -OutFile "$d/$l.traineddata" }
+
+      - name: Build
+        shell: pwsh
+        run: |
+          dotnet build desk/src/DaymanDesk.App -c Release
+          if ($LASTEXITCODE) { exit 1 }
+          dotnet build desk/tests/SpoolE2E -c Release -o desk/e2e
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: End to end
+        shell: pwsh
+        run: |
+          # Windows' own print log, with the documents' names: the order of printing where the fake paper cannot tell it.
+          $ErrorActionPreference = 'Continue'
+          reg add 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Printers' /v ShowJobTitleInEventLogs /t REG_DWORD /d 1 /f
+          wevtutil sl Microsoft-Windows-PrintService/Operational /e:true /ms:20000000
+          Set-Service Spooler -StartupType Automatic; Restart-Service Spooler
+          # The program must never reach the real server from here, also when the scheduled task starts it.
+          Add-Content "$env:windir\System32\drivers\etc\hosts" "`n127.0.0.1 daymanjo.com"
+          [Environment]::SetEnvironmentVariable('CI', 'true', 'Machine')
+          & desk/e2e/SpoolE2E.exe desk/src/DaymanDesk.App/bin/Release/net48/DaymanDesk.exe
+          exit $LASTEXITCODE

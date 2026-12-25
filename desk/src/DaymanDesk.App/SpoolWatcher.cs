@@ -1,0 +1,551 @@
+using System.ComponentModel;
+using DaymanDesk.Core;
+
+namespace DaymanDesk.App;
+
+/// <summary>A job read from a printer's queue.</summary>
+sealed class SpoolJob
+{
+    public string Printer = "";
+    public uint Id;
+    public string Datatype = "";
+    public byte[] Data = Array.Empty<byte>();
+    /// <summary>Since it was read.</summary>
+    public readonly System.Diagnostics.Stopwatch Since = System.Diagnostics.Stopwatch.StartNew();
+    /// <summary>Its place among the papers this printer was sent.</summary>
+    public long Order;
+}
+
+/// <summary>
+/// Desk 3: listens to the Windows print queues. Windows keeps each job a moment after it printed (KEEPPRINTEDJOBS); it is
+/// read as soon as it is spooled, and removed once it printed. Nothing stands between the POS and the printer: with this
+/// program closed, printing is what it was. One thread, on notifications and a 1 s poll.
+/// </summary>
+sealed class SpoolWatcher : IDisposable
+{
+    static readonly TimeSpan PrintersEvery = TimeSpan.FromSeconds(5);
+    /// <summary>A shorter ESC/POS job is a drawer kick or a status query, never paper.</summary>
+    const int SmallestPaper = 16;
+
+    sealed class Known
+    {
+        public long Order, Submitted;
+        /// <summary>It is, or was, on the printer.</summary>
+        public bool Begun;
+        public bool Ours, Read;
+        /// <summary>A printer command: it does not come between a receipt and its slip.</summary>
+        public bool Nothing;
+    }
+
+    sealed class PrinterQueue
+    {
+        public string Name = "", Driver = "";
+        public IntPtr Handle, Change;
+        /// <summary>The shop itself keeps printed documents: its jobs stay.</summary>
+        public bool KeptJobs;
+        public bool First = true;
+        /// <summary>«Advanced printing features» are off on it now.</summary>
+        public bool RawOnly;
+        /// <summary>The last job before they were switched on (-1: nothing to watch), and the job that then came with its text.</summary>
+        public long SwitchedAt = -1;
+        public uint Drawn;
+        /// <summary>Guards Jobs, Next and LastGone. Never held while something prints.</summary>
+        public readonly object Lock = new();
+        public readonly Dictionary<uint, Known> Jobs = new();
+        public long Next;
+        /// <summary>The newest paper that began and left the queue.</summary>
+        public long LastGone;
+        /// <summary>The numbers of slips begun, known before Windows shows their name.</summary>
+        public readonly HashSet<uint> Slips = new();
+    }
+
+    readonly ConfigStore _cfg;
+    readonly RollingLog _log;
+    readonly DriverSlip _slips;
+    readonly ManualResetEvent _stop = new(false);
+    readonly Dictionary<string, PrinterQueue> _queues = new(StringComparer.OrdinalIgnoreCase);
+    readonly HashSet<string> _told = new();
+    volatile string[] _names = Array.Empty<string>();
+    volatile string[] _shared = Array.Empty<string>();
+    Thread? _thread;
+    long _lastJobTicks;
+
+    /// <summary>Raised on the watcher's thread, per printer in print order. Must return at once.</summary>
+    public event Action<SpoolJob>? JobRead;
+    /// <summary>A printer was found, lost or changed.</summary>
+    public event Action? Changed;
+
+    public SpoolWatcher(ConfigStore cfg, RollingLog log, DriverSlip slips) { _cfg = cfg; _log = log; _slips = slips; }
+
+    public bool Running => _thread != null;
+    /// <summary>The printers being read.</summary>
+    public IReadOnlyList<string> Printers => _names;
+    /// <summary>The PCs whose shared printers this user prints to: the program must run there.</summary>
+    public IReadOnlyList<string> SharedFrom => _shared;
+    public DateTimeOffset? LastJobAt => Interlocked.Read(ref _lastJobTicks) is long t && t > 0 ? new DateTimeOffset(t, TimeSpan.Zero) : null;
+
+    public void Start()
+    {
+        if (_thread != null) return;
+        _stop.Reset();
+        _thread = new Thread(Run) { IsBackground = true, Name = "queue", Priority = ThreadPriority.AboveNormal };
+        _thread.Start();
+    }
+
+    /// <summary>Stops reading. The printers stay as they are (see Disarm).</summary>
+    public void Stop()
+    {
+        var t = _thread;
+        if (t == null) return;
+        _stop.Set();
+        if (!t.Join(5000)) _log.Warn("queue: the listener did not stop in 5 s");
+        _thread = null;
+        _names = Array.Empty<string>();
+    }
+
+    public void Dispose() => Stop();
+
+    // ---------- the listening thread ----------
+
+    void Run()
+    {
+        var printersAt = System.Diagnostics.Stopwatch.StartNew();
+        bool first = true;
+        while (true)
+        {
+            try
+            {
+                if (first || printersAt.Elapsed >= PrintersEvery)
+                {
+                    printersAt.Restart();
+                    FindPrinters();
+                    first = false;
+                }
+                var queues = _queues.Values.ToList();
+                foreach (var q in queues) if (!Look(q)) { Drop(q); first = true; }
+                // The first 60 printers wake the thread at once, any other within a second.
+                var waiting = queues.Where(q => q.Change != IntPtr.Zero).Take(60).ToList();
+                var handles = new[] { _stop.SafeWaitHandle.DangerousGetHandle() }.Concat(waiting.Select(q => q.Change)).ToArray();
+                int hit = SpoolNative.Wait(handles, 1000);
+                if (hit == 0) break;
+                if (hit > 0) SpoolNative.NotifyAgain(waiting[hit - 1].Change); // asked again before looking: nothing is missed
+            }
+            catch (Exception ex)
+            {
+                // The spooler stopped, or a driver misbehaves: printing is not ours to stop, look again in a second.
+                Once("queue: " + ex.Message);
+                foreach (var q in _queues.Values.ToList()) Drop(q);
+                first = true;
+                if (_stop.WaitOne(1000)) break;
+            }
+        }
+        foreach (var q in _queues.Values.ToList()) Drop(q);
+        _queues.Clear();
+        _live = Array.Empty<PrinterQueue>();
+    }
+
+    /// <summary>Closes a queue's handles; what is known of its jobs stays for when it answers again.</summary>
+    void Drop(PrinterQueue q)
+    {
+        SpoolNative.NotifyEnd(q.Change);
+        SpoolNative.Close(q.Handle);
+        q.Change = q.Handle = IntPtr.Zero;
+    }
+
+    void Once(string message)
+    {
+        if (_told.Count > 200) _told.Clear();
+        if (_told.Add(message)) _log.Warn(message);
+    }
+
+    /// <summary>Every printer on this PC that prints paper is read, a newly plugged one too.</summary>
+    void FindPrinters()
+    {
+        var all = SpoolNative.LocalPrinters();
+        foreach (var p in all)
+        {
+            if (QueueFilter.Skip(p.Name, p.Port, p.Driver) is { } why) { Once($"queue: «{p.Name}» not read: {why}"); continue; }
+            _queues.TryGetValue(p.Name, out var q);
+            const uint need = SpoolNative.AttrKeepPrinted;
+            bool rawOnly = (p.Attributes & SpoolNative.AttrRawOnly) != 0;
+            bool ready = (p.Attributes & (need | SpoolNative.AttrDirect)) == need && !(rawOnly && KeepsText(p.Name) == true);
+            if (q != null) q.RawOnly = rawOnly;
+            if (q != null && q.Handle != IntPtr.Zero && ready) continue;
+            IntPtr h = IntPtr.Zero;
+            try
+            {
+                h = SpoolNative.Open(p.Name);
+                bool armed = Arm(h, p, ready);
+                if (q == null)
+                {
+                    bool kept = _cfg.Read(c => c.Listened.FirstOrDefault(x => x.Name == p.Name)?.KeptJobs ?? true);
+                    q = new PrinterQueue { Name = p.Name, KeptJobs = kept, RawOnly = rawOnly };
+                    _log.Info($"queue: reading «{p.Name}» ({p.Driver}, {p.Port})" + (armed ? "" : ", its settings were ready"));
+                }
+                else if (q.Handle != IntPtr.Zero) continue;
+                q.Driver = p.Driver;
+                if (KeepsText(p.Name) == null && _cfg.Read(c => c.Listened.Any(x => x.Name == p.Name && x.RawOnly))) q.SwitchedAt = 0; // stopped in between
+                q.Change = SpoolNative.Notify(h); // before the first look
+                q.Handle = h;
+                h = IntPtr.Zero;
+                _queues[p.Name] = q;
+            }
+            catch (Win32Exception ex) { Once($"queue: «{p.Name}» cannot be read: {ex.Message}"); }
+            finally { SpoolNative.Close(h); }
+        }
+        foreach (var gone in _queues.Values.Where(q => !all.Any(p => p.Name.Equals(q.Name, StringComparison.OrdinalIgnoreCase))).ToList())
+        {
+            Drop(gone);
+            _queues.Remove(gone.Name);
+            _log.Info($"queue: «{gone.Name}» is gone");
+        }
+        _live = _queues.Values.ToArray();
+        var names = _queues.Values.Where(q => q.Handle != IntPtr.Zero).Select(q => q.Name).ToArray();
+        string[] shared;
+        try { shared = SpoolNative.Connections().Concat(all.Select(p => p.Port)).Select(n => QueueFilter.SharedFrom(n)).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToArray(); }
+        catch (Win32Exception) { shared = _shared; }
+        if (names.SequenceEqual(_names) && shared.SequenceEqual(_shared)) return;
+        foreach (var pc in shared.Except(_shared)) _log.Info("queue: a printer shared from PC " + pc + ": the program must run there");
+        (_names, _shared) = (names, shared);
+        Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// Keep printed jobs, never print directly. How the printer was is saved first, once: Disarm puts back exactly that,
+    /// also after a crash between the two.
+    /// </summary>
+    bool Arm(IntPtr h, SpoolNative.Printer p, bool ready)
+    {
+        if (!_cfg.Read(c => c.Listened.Any(x => x.Name == p.Name)))
+        {
+            if (ready) return false; // the shop's own setting: nothing to change, nothing to put back
+            _cfg.Update(c => c.Listened.Add(new ListenedPrinter
+            {
+                Name = p.Name, KeptJobs = (p.Attributes & SpoolNative.AttrKeepPrinted) != 0, Direct = (p.Attributes & SpoolNative.AttrDirect) != 0,
+            }));
+        }
+        if (ready) return true;
+        uint a = (SpoolNative.Attributes(h) & ~SpoolNative.AttrDirect) | SpoolNative.AttrKeepPrinted;
+        if ((a & SpoolNative.AttrRawOnly) != 0 && KeepsText(p.Name) == true)
+        {
+            _cfg.Update(c => { foreach (var l in c.Listened.Where(x => x.Name == p.Name)) l.RawOnly = true; });
+            a &= ~SpoolNative.AttrRawOnly;
+        }
+        SpoolNative.SetAttributes(h, a);
+        return true;
+    }
+
+    bool? KeepsText(string printer) => _cfg.Read(c => c.KeepsText.TryGetValue(printer, out var yes) ? yes : (bool?)null);
+
+    /// <summary>One look at a queue: new jobs are read and handed on, printed ones removed. False: the spooler does not answer.</summary>
+    bool Look(PrinterQueue q)
+    {
+        if (q.Handle == IntPtr.Zero) return false;
+        List<SpoolNative.Job> jobs;
+        try { jobs = SpoolNative.Jobs(q.Handle); }
+        catch (Win32Exception ex) { Once($"queue: «{q.Name}»: {ex.Message}"); return false; }
+        Note(q, jobs);
+        if (q.First) SkipOld(q, jobs);
+        q.First = false;
+        foreach (var j in jobs)
+        {
+            Known k;
+            lock (q.Lock) if (!q.Jobs.TryGetValue(j.Id, out k!)) continue;
+            if (!k.Ours && !k.Read)
+            {
+                if (j.Has(SpoolNative.Spooling))
+                {
+                    if (j.Has(SpoolNative.Printing)) break; // it prints while it is written: the ones behind it come after it
+                    continue;
+                }
+                if (j.Has(SpoolNative.Deleting | SpoolNative.Deleted)) { k.Read = true; continue; }
+                ReadJob(q, j, k);
+                k.Read = true;
+            }
+            WatchSwitch(q, j, k);
+            if (j.Finished && (k.Ours || (k.Read && !q.KeptJobs))) SpoolNative.Delete(q.Handle, j.Id);
+        }
+        return true;
+    }
+
+    void ReadJob(PrinterQueue q, SpoolNative.Job j, Known k)
+    {
+        var data = SpoolNative.Read(q.Handle, q.Name, j.Id);
+        if (data == null) { _log.Warn($"queue: job {j.Id} on «{q.Name}» could not be read (over {SpoolNative.MaxJob >> 20} MB, or gone)"); return; }
+        // A drawer kick or a status query right after a receipt must not stop its slip.
+        if (data.Length < SmallestPaper || (j.Datatype.StartsWith("RAW", StringComparison.OrdinalIgnoreCase) && DeskAgent.PrintsNothing(data)))
+        {
+            lock (q.Lock) k.Nothing = true;
+            return;
+        }
+        Interlocked.Exchange(ref _lastJobTicks, DateTimeOffset.UtcNow.UtcTicks);
+        try { JobRead?.Invoke(new SpoolJob { Printer = q.Name, Id = j.Id, Datatype = j.Datatype, Data = data, Order = k.Order }); }
+        catch (Exception ex) { _log.Error("queue: job handler: " + ex.Message); }
+    }
+
+    /// <summary>
+    /// At start: jobs that printed while the program was closed are not read (removed unless the shop keeps its jobs), and a
+    /// waiting receipt that has its slip behind it already is not read twice.
+    /// </summary>
+    static void SkipOld(PrinterQueue q, List<SpoolNative.Job> jobs)
+    {
+        lock (q.Lock)
+            for (int i = 0; i < jobs.Count; i++)
+                if (q.Jobs.TryGetValue(jobs[i].Id, out var k) && (jobs[i].Finished || (i + 1 < jobs.Count && jobs[i + 1].Ours))) k.Read = true;
+    }
+
+    /// <summary>Remembers which jobs are there and which began to print, in the order they came.</summary>
+    static void Note(PrinterQueue q, List<SpoolNative.Job> jobs)
+    {
+        lock (q.Lock)
+        {
+            foreach (var j in jobs)
+            {
+                if (!q.Jobs.TryGetValue(j.Id, out var k) || k.Submitted != j.Submitted)
+                {
+                    if (k != null) Gone(q, k);
+                    q.Jobs[j.Id] = k = new Known { Order = ++q.Next, Submitted = j.Submitted };
+                }
+                if (j.Ours || q.Slips.Contains(j.Id)) k.Ours = true; // Windows lists a job a moment before it has its name
+                if (j.Has(SpoolNative.Printing | SpoolNative.Printed | SpoolNative.Complete)) k.Begun = true;
+            }
+            foreach (var id in q.Jobs.Keys.Where(id => !jobs.Any(j => j.Id == id)).ToList())
+            {
+                Gone(q, q.Jobs[id]);
+                q.Slips.Remove(id);
+                q.Jobs.Remove(id);
+            }
+        }
+    }
+
+    static void Gone(PrinterQueue q, Known k)
+    {
+        // A job seen waiting and then gone may have printed between two looks, or been cancelled: taken as printed.
+        // One never read was gone before it was spooled: nothing of it came out.
+        if (!k.Ours && !k.Nothing && (k.Begun || k.Read)) q.LastGone = Math.Max(q.LastGone, k.Order);
+    }
+
+    // ---------- what a job turned out to be ----------
+
+    /// <summary>
+    /// Told by the agent. A printer command does not count as a paper. On a printer with «advanced printing features» off,
+    /// drawn jobs reach the queue as the driver's own bytes: they are switched on once, so the next job keeps its text, and
+    /// put back for good when that does not help or the printer stops on such a job. A POS that sends text itself is left alone.
+    /// </summary>
+    public void Seen(SpoolJob job, PaperForm form)
+    {
+        var q = Find(job.Printer);
+        if (q == null) return;
+        if (form == PaperForm.Nothing)
+        {
+            lock (q.Lock) if (q.Jobs.TryGetValue(job.Id, out var k) && k.Order == job.Order) k.Nothing = true;
+            return;
+        }
+        if (KeepsText(q.Name) != null) return;
+        lock (_rawOnly)
+        {
+            if (!Switched(q))
+            {
+                if (q.RawOnly && form == PaperForm.RawText) _cfg.Update(c => c.KeepsText[q.Name] = false);
+                else if (q.RawOnly && form == PaperForm.RawDrawn) SwitchRawOnly(q, keepsText: true, "drawn jobs come without their text");
+                return;
+            }
+            if (job.Order <= q.SwitchedAt) return; // sent before the switch
+            if (form is PaperForm.Drawing) { q.Drawn = job.Id; return; } // proven when it printed (Look)
+            SwitchRawOnly(q, keepsText: false, "its jobs still come without text");
+        }
+    }
+
+    readonly object _rawOnly = new();
+
+    /// <summary>The features were off and the program switched them on.</summary>
+    bool Switched(PrinterQueue q) => _cfg.Read(c => c.Listened.Any(x => x.Name == q.Name && x.RawOnly));
+
+    void SwitchRawOnly(PrinterQueue q, bool keepsText, string why)
+    {
+        IntPtr h = IntPtr.Zero;
+        try
+        {
+            h = SpoolNative.Open(q.Name);
+            uint a = SpoolNative.Attributes(h);
+            lock (q.Lock) q.SwitchedAt = q.Next;
+            if (keepsText) Record(q, true);
+            else _cfg.Update(c => c.KeepsText[q.Name] = false); // first: whatever happens, not tried again
+            SpoolNative.SetAttributes(h, keepsText ? a & ~SpoolNative.AttrRawOnly : a | SpoolNative.AttrRawOnly);
+            if (!keepsText) Record(q, false);
+            _log.Info($"queue: «{q.Name}»: advanced printing features {(keepsText ? "on" : "off again")}: {why}");
+        }
+        catch (Win32Exception ex) { _log.Warn($"queue: «{q.Name}»: advanced printing features not changed: {ex.Message}"); }
+        finally { SpoolNative.Close(h); }
+    }
+
+    /// <summary>Whether the features go off again when the printer is put back; one that needed no change until now gets its record here.</summary>
+    void Record(PrinterQueue q, bool rawOnly) => _cfg.Update(c =>
+    {
+        var l = c.Listened.FirstOrDefault(x => x.Name == q.Name);
+        if (l == null) c.Listened.Add(l = new ListenedPrinter { Name = q.Name, KeptJobs = true });
+        l.RawOnly = rawOnly;
+    });
+
+    /// <summary>After the switch: the first drawn job printed (it stays), or the printer stopped on one (put back).</summary>
+    void WatchSwitch(PrinterQueue q, SpoolNative.Job j, Known k)
+    {
+        if (q.SwitchedAt < 0 || k.Order <= q.SwitchedAt || k.Ours) return;
+        if (j.Has(SpoolNative.Error | SpoolNative.Blocked))
+        {
+            q.SwitchedAt = -1;
+            lock (_rawOnly) if (KeepsText(q.Name) == null && Switched(q)) SwitchRawOnly(q, keepsText: false, "a job failed");
+        }
+        else if (j.Finished && q.Drawn == j.Id) { q.SwitchedAt = -1; _cfg.Update(c => c.KeepsText[q.Name] = true); }
+    }
+
+    // ---------- the slip ----------
+
+    volatile PrinterQueue[] _live = Array.Empty<PrinterQueue>();
+
+    PrinterQueue? Find(string printer) => _live.FirstOrDefault(q => q.Name == printer);
+
+    /// <summary>
+    /// Prints a slip right behind its receipt: the slip's job is moved to the place after the receipt before it holds
+    /// anything to print. False, with nothing of ours left in the queue, when a newer paper is on the printer already or
+    /// Windows did not put the slip there.
+    /// </summary>
+    public bool PlaceSlip(SpoolJob receipt, Slip slip)
+    {
+        var q = Find(receipt.Printer);
+        if (q == null) return false;
+        IntPtr h = IntPtr.Zero;
+        uint id = 0;
+        SlipJob? job = null;
+        try
+        {
+            h = SpoolNative.Open(receipt.Printer);
+            bool raw = slip.Raw || _slips.SpeaksEscPos(q.Name, q.Driver);
+            if (TooLate(q, h, receipt, 0, out _)) { _log.Info("slip: a newer paper is on the printer: not printed"); return false; }
+            job = raw ? new RawSlipJob(receipt.Printer, slip) : _slips.Drawn(receipt.Printer, slip);
+            id = job.Begin();
+            if (id == 0) { _log.Warn("slip: the printer did not take it"); return false; }
+            lock (q.Lock) q.Slips.Add(id);
+            if (!Place(q, h, receipt, id)) return false;
+            if (!job.Print()) { _log.Warn("slip: not written"); return false; }
+            job.End();
+            // Windows could have begun a newer paper while the slip was written: then the slip waits behind it, and goes.
+            if (TooLate(q, h, receipt, id, out var mine) && mine is { } m && !m.Has(SpoolNative.Printing | SpoolNative.Printed | SpoolNative.Complete))
+            {
+                _log.Warn("slip: a newer paper went first: taken back");
+                return false;
+            }
+            id = 0;
+            _log.Info($"slip: behind its receipt, {receipt.Since.ElapsedMilliseconds} ms after it was read");
+            return true;
+        }
+        catch (Win32Exception ex) { _log.Error("slip: " + ex.Message); return false; }
+        finally
+        {
+            if (id != 0) SpoolNative.Delete(h, id);
+            job?.Dispose();
+            SpoolNative.Close(h);
+        }
+    }
+
+    /// <summary>A paper sent after this receipt began to print (or is gone from the queue already).</summary>
+    static bool TooLate(PrinterQueue q, IntPtr h, SpoolJob receipt, uint slip, out SpoolNative.Job? mine)
+    {
+        for (int i = 0; ; i++)
+        {
+            var jobs = SpoolNative.Jobs(h);
+            mine = jobs.FirstOrDefault(j => j.Id == slip);
+            Note(q, jobs);
+            bool unread;
+            lock (q.Lock)
+            {
+                if (q.LastGone > receipt.Order) return true;
+                var newer = q.Jobs.Values.Where(k => !k.Ours && !k.Nothing && k.Begun && k.Order > receipt.Order).ToList();
+                if (newer.Count == 0) return false;
+                unread = newer.All(k => !k.Read);
+            }
+            // Not read yet: maybe only a drawer kick. The listener reads it within milliseconds.
+            if (!unread || i == 10) return true;
+            Thread.Sleep(10);
+        }
+    }
+
+    bool Place(PrinterQueue q, IntPtr h, SpoolJob receipt, uint slip)
+    {
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            if (TooLate(q, h, receipt, slip, out _)) { _log.Info("slip: a newer paper went first: taken back"); return false; }
+            var jobs = SpoolNative.Jobs(h);
+            var mine = jobs.FirstOrDefault(j => j.Id == slip);
+            if (mine == null) return false;
+            var me = jobs.FirstOrDefault(j => j.Id == receipt.Id && !j.Finished);
+            // Where the slip belongs: behind the receipt, or, when it printed, in front of everything that waits.
+            var waiting = jobs.Where(j => j.Id != slip && j.Id != receipt.Id && !j.Finished && !j.Ours && (me == null || j.Position > me.Position)).ToList();
+            bool behind = me == null || mine.Position > me.Position;
+            if (behind && waiting.All(j => j.Position > mine.Position)) return true;
+            uint to = me != null ? me.Position + 1 : waiting.Min(j => j.Position);
+            if (!SpoolNative.Move(h, slip, to)) _log.Warn("slip: not moved: " + new Win32Exception().Message);
+        }
+        _log.Warn("slip: Windows did not put it behind its receipt: taken back");
+        return false;
+    }
+
+    // ---------- putting the printers back ----------
+
+    /// <summary>
+    /// Every printer the program changed goes back to exactly how it was, and no job of ours or kept for us stays. True when
+    /// all are confirmed; one that did not answer stays recorded for the next try.
+    /// </summary>
+    /// <param name="save">False for the watchdog, which never writes the config.</param>
+    public static bool Disarm(ConfigStore cfg, RollingLog log, bool save = true)
+    {
+        bool all = true;
+        foreach (var l in cfg.Read(c => c.Listened.ToList()))
+        {
+            IntPtr h = IntPtr.Zero;
+            try
+            {
+                try { h = SpoolNative.Open(l.Name); }
+                catch (Win32Exception) when (Missing(l.Name)) { log.Info($"queue: «{l.Name}» was deleted from Windows"); Forget(l); continue; }
+                foreach (var j in SpoolNative.Jobs(h)) if (j.Ours && !j.Has(SpoolNative.Printing)) SpoolNative.Delete(h, j.Id);
+                uint a = SpoolNative.Attributes(h) & ~(SpoolNative.AttrKeepPrinted | SpoolNative.AttrDirect);
+                if (l.KeptJobs) a |= SpoolNative.AttrKeepPrinted;
+                if (l.Direct) a |= SpoolNative.AttrDirect;
+                if (l.RawOnly) a |= SpoolNative.AttrRawOnly;
+                Clean(h, l);
+                SpoolNative.SetAttributes(h, a);
+                Clean(h, l); // printed between the two
+                log.Info($"queue: «{l.Name}» is as it was");
+                Forget(l);
+            }
+            catch (Win32Exception ex) { all = false; log.Error($"queue: «{l.Name}» not put back: {ex.Message}"); }
+            finally { SpoolNative.Close(h); }
+        }
+        return all;
+        void Forget(ListenedPrinter l) { if (save) cfg.Update(c => c.Listened.RemoveAll(x => x.Name == l.Name)); }
+    }
+
+    /// <summary>For the watchdog while the program is not running: printed jobs Windows kept for it go.</summary>
+    public static void Clean(ConfigStore cfg, RollingLog log)
+    {
+        foreach (var l in cfg.Current.Listened)
+        {
+            IntPtr h = IntPtr.Zero;
+            try { h = SpoolNative.Open(l.Name); Clean(h, l); }
+            catch (Win32Exception ex) { log.Warn($"queue: «{l.Name}» not cleaned: {ex.Message}"); }
+            finally { SpoolNative.Close(h); }
+        }
+    }
+
+    static void Clean(IntPtr h, ListenedPrinter l)
+    {
+        foreach (var j in SpoolNative.Jobs(h)) if (j.Finished && (j.Ours || !l.KeptJobs)) SpoolNative.Delete(h, j.Id);
+    }
+
+    /// <summary>True only when Windows answers and this printer is not there.</summary>
+    static bool Missing(string name)
+    {
+        try { return SpoolNative.LocalPrinters() is { Count: > 0 } all && !all.Any(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)); }
+        catch (Win32Exception) { return false; }
+    }
+}

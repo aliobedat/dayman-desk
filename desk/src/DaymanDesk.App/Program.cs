@@ -7,6 +7,8 @@ namespace DaymanDesk.App;
 static class Program
 {
     static Mutex? _single;
+    /// <summary>Held while the program runs; the watchdog looks for it.</summary>
+    public const string SingleName = @"Global\DaymanDesk.App";
 
     /// <summary>WO-96: the old version lets the new one start (call on the main thread, the mutex owner).</summary>
     public static void ReleaseSingle() { try { _single?.ReleaseMutex(); } catch (ApplicationException) { } }
@@ -100,7 +102,7 @@ static class Program
         int from = Array.IndexOf(args, "--updated-from");
         string? updatedFrom = from >= 0 && from + 1 < args.Length ? args[from + 1] : null;
 
-        using var single = new Mutex(true, @"Global\DaymanDesk.App", out bool first);
+        using var single = new Mutex(true, SingleName, out bool first);
         // WO-96: started by the previous version, which releases the mutex just before.
         if (!first && updatedFrom != null)
         {
@@ -275,6 +277,8 @@ static class Program
             // No token protector and no Update: the watchdog never writes config.json, so it never writes the token.
             var store = new ConfigStore(cfgPath); // falls back to config.json.bak
             var cfg = store.Current;
+            try { Runtime.WatchQueues(store, () => new RollingLog(Path.Combine(Runtime.DataDir, "logs"))); }
+            catch (Exception) { } // the ports below still need their watch
             // WO-91: after a confirmed «خروج» restore the printers are on their own ports: nothing to watch, no PowerShell.
             bool printersIdle = cfg.Printers.Count == 0 || cfg.RestoredAtExit;
             var listeners = IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners();
