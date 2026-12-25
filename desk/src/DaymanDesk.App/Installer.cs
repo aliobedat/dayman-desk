@@ -37,6 +37,48 @@ static class Installer
         AddShortcut(sh, log);
     }
 
+    const string UninstallKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\DaymanDesk";
+
+    /// <summary>Desk 3: «دايماً ديسك» in Windows' list of programs, where an owner looks to remove one. Best effort.</summary>
+    public static void AddUninstallEntry(RollingLog log)
+    {
+        try
+        {
+            using var hklm = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Default);
+            using var k = hklm.CreateSubKey(UninstallKey);
+            k.SetValue("DisplayName", "دايماً ديسك");
+            k.SetValue("DisplayVersion", Runtime.Version);
+            k.SetValue("Publisher", "Dayman");
+            k.SetValue("DisplayIcon", InstalledExe);
+            k.SetValue("InstallLocation", InstallDir);
+            k.SetValue("UninstallString", $"\"{InstalledExe}\" --uninstall");
+            k.SetValue("NoModify", 1); k.SetValue("NoRepair", 1);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { log.Warn("uninstall entry: " + ex.Message); }
+    }
+
+    static void RemoveUninstallEntry()
+    {
+        try
+        {
+            using var hklm = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Default);
+            hklm.DeleteSubKeyTree(UninstallKey, throwOnMissingSubKey: false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+    }
+
+    /// <summary>
+    /// Desk 3: the end of an uninstall, after the printers, tasks and shortcut are as before Desk: the program's entry, its
+    /// folder and its data (the pairing with it) go once this process has ended (a running exe cannot delete itself).
+    /// </summary>
+    public static void RemoveFiles()
+    {
+        RemoveUninstallEntry();
+        Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+            $"/c ping -n 4 127.0.0.1 >nul & rd /s /q \"{InstallDir}\" & rd /s /q \"{Runtime.DataDir}\"")
+        { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory });
+    }
+
     public static void RemoveTasks(IShell sh)
     {
         ScheduledTasks.Remove(sh);

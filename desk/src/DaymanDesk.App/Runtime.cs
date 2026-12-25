@@ -5,7 +5,7 @@ using DaymanDesk.Core;
 namespace DaymanDesk.App;
 
 /// <summary>Owns the long-lived parts: config, log, listeners, agent, heartbeat.</summary>
-sealed class Runtime : IDisposable
+sealed partial class Runtime : IDisposable
 {
     public static string DataDir => _dataDir ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "DaymanDesk");
     static string? _dataDir;

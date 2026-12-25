@@ -33,6 +33,9 @@
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.IO.Compression.FileSystem" />
     <Reference Include="System.Security" />
+    <!-- Desk 3, the doctor: services and the antivirus names (parts of .NET Framework). -->
+    <Reference Include="System.ServiceProcess" />
+    <Reference Include="System.Management" />
   </ItemGroup>
 
   <ItemGroup>
@@ -46,8 +49,9 @@
     <EmbeddedResource Include="fonts\*.ttf" LogicalName="fonts/%(Filename)%(Extension)" />
     <EmbeddedResource Include="fonts\OFL.txt" LogicalName="fonts/OFL.txt" Condition="Exists('fonts\OFL.txt')" />
     <EmbeddedResource Include="tessdata\*.traineddata" LogicalName="ocr/tessdata/%(Filename)%(Extension)" />
-    <!-- WO-103: ISRG Root X1, added to LocalMachine\Root when missing (Program.EnsureIsrgRootX1). -->
+    <!-- WO-103: ISRG Root X1, added to LocalMachine\Root when missing (Roots, DoctorNet.cs); X2 too. -->
     <EmbeddedResource Include="..\..\setup\isrg-root-x1.der" LogicalName="certs/isrg-root-x1.der" />
+    <EmbeddedResource Include="..\..\setup\isrg-root-x2.der" LogicalName="certs/isrg-root-x2.der" />
   </ItemGroup>
 
 </Project>

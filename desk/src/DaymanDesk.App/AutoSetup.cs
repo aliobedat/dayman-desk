@@ -1,0 +1,322 @@
+using DaymanDesk.Core;
+
+namespace DaymanDesk.App;
+
+/// <summary>
+/// Desk 3: the setup without questions, behind SetupForm: installs the program, pairs with the code of the setup's file
+/// name, listens to the Windows queue, counts the two receipts, and calls the doctor when something does not move. It lives
+/// as long as the program on a PC that listens, so the server always knows the stage and what is wrong.
+/// </summary>
+sealed class AutoSetup : IDisposable
+{
+    public enum Step { Installing, InstallFailed, Pairing, NeedCode, Papers, AskQr, OtherSlip, Ready }
+
+    /// <summary>After this long without any paper the window says why (the doctor), not «please wait».</summary>
+    static readonly TimeSpan Patience = TimeSpan.FromSeconds(60), LookAgain = TimeSpan.FromSeconds(90), LookRarely = TimeSpan.FromMinutes(30);
+    /// <summary>Problems of the running program whose cause the doctor may find (and repair).</summary>
+    static readonly string[] Worth = { Problems.Offline, Problems.ClockWrong, Problems.QrPrintFailed, Problems.PrinterUnreachable, Problems.OcrUnavailable };
+
+    readonly Runtime _rt;
+    readonly DoctorHints _hints = new();
+    readonly object _lock = new();
+    PosWatch? _pos;
+    DateTimeOffset _waitingSince = DateTimeOffset.MaxValue;
+    DateTimeOffset _lastExam = DateTimeOffset.MinValue, _quietExam = DateTimeOffset.MinValue;
+    readonly DateTimeOffset _startedAt = DateTimeOffset.UtcNow;
+    readonly System.Threading.Timer? _clock;
+    string? _problem;
+    bool _problemStarted;
+    int _examining;
+    CancellationTokenSource _pairing = new();
+
+    public Step Now { get; private set; } = Step.Installing;
+    public SetupSteps Steps { get; } = new();
+    /// <summary>Why a code is asked for (null: simply none came with the file).</summary>
+    public string? CodeText { get; private set; }
+    public string? InstallError { get; private set; }
+    public IReadOnlyList<Finding> Findings { get; private set; } = Array.Empty<Finding>();
+    public bool Examining => _examining != 0;
+    /// <summary>The first real cause, shown in the window.</summary>
+    public Finding? Blocker => Doctor.First(Findings);
+    /// <summary>Raised on any thread.</summary>
+    public event Action? Changed;
+
+    /// <param name="preview">--screenshots: no clock, nothing happens by itself.</param>
+    public AutoSetup(Runtime rt, bool preview = false)
+    {
+        _rt = rt;
+        if (preview) return;
+        _rt.ReceiptProcessed += OnPaper;
+        _rt.StateChanged += OnState;
+        _clock = new System.Threading.Timer(_ => Tick(), null, 5000, 5000);
+        if (rt.Cfg.Current.Listen && rt.Cfg.Current.Paired && SetupSteps.Done(rt.Cfg.Current)) Now = Step.Ready;
+    }
+
+    /// <summary>No Desk was ever set up on this PC with its printers: it is set up to listen. A 2.x shop keeps its ways.</summary>
+    public static bool Fresh(DeskConfig c) => c.Listen || (!c.Active && c.Printers.Count == 0 && !c.Network.Enabled);
+
+    /// <summary>The whole flow, in the background. Already done parts are passed over, so it can be started again any time.</summary>
+    public void Begin(string? code) => Task.Run(async () =>
+    {
+        try { await RunAsync(code).ConfigureAwait(false); }
+        catch (Exception ex)
+        {
+            _rt.Log.Error("setup: " + ex);
+            InstallError = "حدث خطأ غير متوقع أثناء الإعداد.";
+            Go(Step.InstallFailed);
+        }
+    });
+
+    async Task RunAsync(string? code)
+    {
+        if (!Install()) return;
+        if (!_rt.Cfg.Current.Paired)
+        {
+            string? text = DeskAgent.PairCodeProblem(code) == null ? null : "";
+            if (text != null) { AskCode(null); return; }
+            if (!await PairAsync(code!).ConfigureAwait(false)) return;
+        }
+        Listen();
+    }
+
+    /// <summary>The program in Program Files with its two tasks, before anything else: a restart then goes on by itself.</summary>
+    bool Install()
+    {
+        Go(Step.Installing);
+        try
+        {
+            if (!_rt.Cfg.Current.Listen || !Installer.RunningInstalled) Installer.EnsureInstalled(_rt.Shell, _rt.Log);
+            Installer.AddUninstallEntry(_rt.Log);
+            _hints.Blocked = null;
+            return true;
+        }
+        catch (SetupException ex)
+        {
+            _rt.Log.Error("setup: install: " + ex.Message);
+            InstallError = ex.Arabic;
+            // The copy refused by Windows is most often the antivirus; a refused task is told by the tasks themselves.
+            if (!File.Exists(Installer.InstalledExe)) _hints.Blocked = "copy to program files refused";
+            Go(Step.InstallFailed);
+            _ = ExamineAsync();
+            return false;
+        }
+    }
+
+    void AskCode(string? why)
+    {
+        CodeText = why;
+        Go(Step.NeedCode);
+    }
+
+    /// <summary>A code typed in the window, or one handed over by the setup file run again.</summary>
+    public void UseCode(string code) => Task.Run(async () =>
+    {
+        _pairing.Cancel();
+        if (_rt.Cfg.Current.Paired) return;
+        if (await PairAsync(code).ConfigureAwait(false)) Listen();
+    });
+
+    /// <summary>Pairs, waiting out a slow or missing network as long as it takes; only the code's own refusal asks for another.</summary>
+    async Task<bool> PairAsync(string code)
+    {
+        var cancel = new CancellationTokenSource();
+        lock (_lock) _pairing = cancel;
+        Go(Step.Pairing);
+        for (int attempt = 1; ; attempt++)
+        {
+            var r = await _rt.Agent.PairAsync(code, Environment.MachineName).ConfigureAwait(false);
+            if (r.Ok)
+            {
+                _rt.Cfg.Update(c => { c.SetupStage = SetupSteps.Paired; c.Doctor = null; });
+                Steps.Restart();
+                return true;
+            }
+            if (cancel.IsCancellationRequested) return false;
+            if (!r.Transient)
+            {
+                AskCode(r.Error switch
+                {
+                    "CODE_EXPIRED" => "انتهت صلاحية رمز هذا الملف. نزّل ملف التثبيت من جديد من لوحة التحكم، أو اكتب هنا رمزاً جديداً.",
+                    "CODE_NOT_FOUND" => "رمز هذا الملف استُعمل من قبل أو غير صحيح. نزّل ملف التثبيت من جديد من لوحة التحكم، أو اكتب هنا رمزاً جديداً.",
+                    _ => DeskAgent.PairError(r),
+                });
+                return false;
+            }
+            // Once is a slow start of the network; twice has a cause to show (and a wrong clock or missing root to repair).
+            if (attempt % 6 == 2) await ExamineAsync().ConfigureAwait(false);
+            try { await Task.Delay(Math.Min(60, Math.Max(5, r.RetryAfterSeconds ?? 5)) * 1000, cancel.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return false; }
+        }
+    }
+
+    void Listen()
+    {
+        _rt.StartListening();
+        Findings = Array.Empty<Finding>();
+        bool done = SetupSteps.Done(_rt.Cfg.Current);
+        if (!done) { Reach(SetupSteps.Listening); WaitForPaper(); }
+        Go(done ? Step.Ready : Step.Papers);
+    }
+
+    void WaitForPaper()
+    {
+        _waitingSince = DateTimeOffset.UtcNow;
+        _pos ??= new PosWatch();
+    }
+
+    void StopWaiting()
+    {
+        _waitingSince = DateTimeOffset.MaxValue;
+        _hints.NoPaper = false;
+        _pos?.Dispose();
+        _pos = null;
+    }
+
+    /// <summary>
+    /// What brings the doctor in by itself: a minute without the first paper, a problem of the running program that has just
+    /// started, or a till that had papers yesterday and none since while the PC has been on for hours.
+    /// </summary>
+    void Tick()
+    {
+        if (Examining || !_rt.Cfg.Current.Listen) return;
+        var now = DateTimeOffset.UtcNow;
+        bool waiting = _waitingSince != DateTimeOffset.MaxValue, waited = waiting && now - _waitingSince >= Patience;
+        if (Now == Step.Papers && waited && now - _lastExam >= (now - _waitingSince < TimeSpan.FromMinutes(15) ? LookAgain : LookRarely))
+        {
+            _hints.NoPaper = true;
+            _ = ExamineAsync();
+        }
+        else if (Now == Step.Ready && _problemStarted && now - _lastExam >= LookRarely)
+        {
+            _problemStarted = false;
+            _ = ExamineAsync();
+        }
+        else if (Now == Step.Ready && now - _quietExam >= TimeSpan.FromHours(20) && Doctor.QuietTooLong(_rt.Cfg.Current.LastPaperAt, now, _startedAt))
+        {
+            if (!waiting) { WaitForPaper(); return; } // first watch for a minute whether the POS prints past Windows
+            if (!waited) return;
+            _quietExam = now;
+            _hints.NoPaper = true;
+            _ = ExamineAsync();
+        }
+    }
+
+    void OnState()
+    {
+        var p = _rt.Cfg.Current.LastProblem;
+        if (p != _problem && Worth.Contains(p)) _problemStarted = true;
+        _problem = p;
+        Changed?.Invoke();
+    }
+
+    public int WaitedSeconds => _waitingSince == DateTimeOffset.MaxValue ? 0 : (int)(DateTimeOffset.UtcNow - _waitingSince).TotalSeconds;
+
+    void OnPaper(ReceiptRecord r)
+    {
+        if (!_rt.Cfg.Current.Listen) return;
+        _rt.Cfg.Update(c => c.LastPaperAt = DateTimeOffset.UtcNow);
+        if (_waitingSince != DateTimeOffset.MaxValue)
+        {
+            StopWaiting();
+            if (Blocker != null) _ = ExamineAsync(); // the finding is gone: the server hears it too
+        }
+        Reach(Steps.Paper(r));
+        if (Now is Step.Papers or Step.AskQr or Step.OtherSlip) Go(Steps.AskQr ? Step.AskQr : Step.Papers);
+        else Changed?.Invoke();
+    }
+
+    /// <summary>«هل خرجت ورقة عليها كود QR؟»</summary>
+    public void SlipCame(bool yes)
+    {
+        Steps.Answer(yes);
+        if (yes) { _hints.SlipFailed = false; Reach(SetupSteps.QrPrinted); Go(Step.Ready); return; }
+        if (!Steps.SlipFailed)
+        {
+            Go(Step.OtherSlip);
+            Task.Run(() =>
+            {
+                bool printed = _rt.TryOtherSlip();
+                if (printed) Steps.SlipPrinted();
+                Go(printed ? Step.AskQr : Step.Papers);
+            });
+            return;
+        }
+        _hints.SlipFailed = true;
+        Go(Step.Papers);
+        _ = ExamineAsync();
+    }
+
+    /// <summary>After the owner corrected the numbers: two receipts again.</summary>
+    public void Again()
+    {
+        Steps.Restart();
+        WaitForPaper();
+        Go(Step.Papers);
+    }
+
+    /// <summary>«افحص الجهاز», and by itself when something does not move. Repairs what it can, shows and sends the rest.</summary>
+    public async Task ExamineAsync()
+    {
+        if (Interlocked.Exchange(ref _examining, 1) == 1) return;
+        Changed?.Invoke();
+        try
+        {
+            if (_rt.Cfg.Current.LastPrintKind == "image") _hints.OcrFailure = _rt.Cfg.Current.LastProblem == Problems.OcrUnavailable ? _rt.Ocr.Failure ?? "unavailable" : null;
+            _hints.NetworkPrinting = _pos?.Programs ?? new List<string>();
+            var pc = new DoctorPc(_rt.Cfg.Current, _rt.Log, _rt.Shell, () => _hints);
+            var found = await Task.Run(() => Doctor.Run(pc)).ConfigureAwait(false);
+            // A receipt that came meanwhile answered the question.
+            if (!_hints.NoPaper) found = found.Where(x => x.Id != Doctor.NoPaper).ToList();
+            Findings = found;
+            var ids = Doctor.Ids(found);
+            _rt.Log.Info("doctor: " + (ids.Count == 0 ? "all well" : string.Join(", ", found.Where(x => x.Problem).Select(x => x.Id + " (" + x.Detail + ")"))));
+            var before = _rt.Cfg.Current.Doctor;
+            _rt.Cfg.Update(c => c.Doctor = ids);
+            if (before == null || !before.SequenceEqual(ids)) Tell();
+        }
+        catch (Exception ex) { _rt.Log.Error("doctor: " + ex); }
+        finally
+        {
+            _lastExam = DateTimeOffset.UtcNow;
+            Interlocked.Exchange(ref _examining, 0);
+            Changed?.Invoke();
+        }
+    }
+
+    public string Report() => Doctor.Report(Findings, Runtime.Version, DoctorPc.WindowsName, _rt.Cfg.Current.ShopName, _rt.Cfg.Current.SetupStage, Amman.Now);
+
+    void Reach(string stage)
+    {
+        if (SetupSteps.Advance(_rt.Cfg, stage)) Tell();
+    }
+
+    /// <summary>The server hears of a new stage or finding now, not at the next heartbeat.</summary>
+    void Tell() => Task.Run(async () =>
+    {
+        try { await _rt.Agent.HeartbeatAsync().ConfigureAwait(false); }
+        catch (Exception ex) { _rt.Log.Warn("setup: heartbeat: " + ex.Message); }
+    });
+
+    void Go(Step step)
+    {
+        Now = step;
+        Changed?.Invoke();
+    }
+
+    /// <summary>--screenshots: a state without Windows, a server or a printer.</summary>
+    internal void Preview(Step step, IReadOnlyList<Finding>? findings = null, string? code = null)
+    {
+        Findings = findings ?? Array.Empty<Finding>();
+        CodeText = code;
+        Go(step);
+    }
+
+    public void Dispose()
+    {
+        _clock?.Dispose();
+        _rt.ReceiptProcessed -= OnPaper;
+        _rt.StateChanged -= OnState;
+        _pairing.Cancel();
+        StopWaiting();
+    }
+}

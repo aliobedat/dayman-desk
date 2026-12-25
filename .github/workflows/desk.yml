@@ -196,6 +196,58 @@ jobs:
           Get-Content $out
           if ($p.ExitCode -ne 0) { throw "the signature does not verify with the key built into the program (wrong DESK_UPDATE_KEY?)" }
 
+      # Desk 3: the doctor on a real Windows. Looking changes nothing; then a till is broken on purpose and repaired.
+      - name: Doctor
+        shell: powershell
+        run: |
+          $exe = Join-Path $pwd "desk/publish/DaymanDesk.exe"
+          function Examine([string[]]$more) {
+            $out = Join-Path $env:RUNNER_TEMP "doctor.json"; Remove-Item $out -ErrorAction SilentlyContinue
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            $p = Start-Process $exe -ArgumentList (@('--doctor', "`"$out`"") + $more) -PassThru
+            if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "the doctor hangs" }
+            $t = Get-Content $out -Raw -Encoding UTF8
+            Write-Host "== doctor $more ($($sw.ElapsedMilliseconds) ms)"; Write-Host $t
+            Get-Content (Join-Path $env:TEMP "dayman-doctor\desk.log") -Encoding UTF8 -Tail 12 | Write-Host
+            if ($sw.ElapsedMilliseconds -gt 30000) { throw "the doctor took more than 30 s" }
+            return ($t | ConvertFrom-Json)
+          }
+          function Has($r, $id, $state) { @($r.findings | Where-Object { $_.id -eq $id -and $_.state -eq $state }).Count -eq 1 }
+          # A runner is healthy, but it has no real printer.
+          $r = Examine @()
+          if ($r.timedOut.Count) { throw "no answer from: $($r.timedOut)" }
+          if (@($r.problems | Where-Object { $_ -notin 'only_virtual_printers', 'no_printer' }).Count) { throw "a healthy Windows has problems: $($r.problems)" }
+          # A till: a printer of its own, set to print directly, paused, and then the spooler switched off.
+          Add-PrinterDriver -Name "Generic / Text Only"
+          Add-PrinterPort -Name "TILLPORT" -PrinterHostAddress "127.0.0.1" -PortNumber 9
+          Add-Printer -Name "Till" -DriverName "Generic / Text Only" -PortName "TILLPORT"
+          $w = Get-WmiObject Win32_Printer -Filter "Name='Till'"; $w.Direct = $true; [void]$w.Put(); [void]$w.Pause()
+          $r = Examine @()
+          if (-not (Has $r 'printer_direct' 'problem')) { throw "direct printing not seen" }
+          Stop-Service Spooler -Force; Set-Service Spooler -StartupType Disabled
+          $r = Examine @('--repair')
+          foreach ($id in 'spooler_off', 'printer_direct', 'printer_paused') { if (-not (Has $r $id 'fixed')) { throw "$id was not repaired" } }
+          if ($r.problems.Count) { throw "still wrong: $($r.problems)" }
+          $w = Get-WmiObject Win32_Printer -Filter "Name='Till'"
+          if ($w.Direct -or $w.PrinterState -eq 1) { throw "Windows says direct $($w.Direct), state $($w.PrinterState)" }
+          # A POS that prints past Windows: this script holds a connection to port 9100 of another address (its own LAN one).
+          $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -ne '127.0.0.1' } | Select-Object -First 1).IPAddress
+          $l = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Any), 9100; $l.Start()
+          $c = New-Object Net.Sockets.TcpClient $ip, 9100
+          $r = Examine @('--no-paper')
+          $c.Close(); $l.Stop()
+          if ($r.problems[0] -ne 'pos_prints_to_network') { throw "the POS was not caught: $($r.problems)" }
+          # An old Desk's leftovers, on a PC that listens.
+          $r = Examine @('--no-paper')
+          if ($r.problems[0] -ne 'no_paper') { throw "expected no_paper: $($r.problems)" }
+          Add-PrinterPort -Name "DAYMAN_9100" -PrinterHostAddress "127.0.0.1" -PortNumber 9100
+          Add-Printer -Name "Dayman Raw (Till)" -DriverName "Generic / Text Only" -PortName "TILLPORT"
+          Set-Printer -Name "Till" -PortName "DAYMAN_9100"
+          $r = Examine @('--listen', '--repair')
+          if (-not (Has $r 'old_desk' 'fixed')) { throw "old desk not cleaned" }
+          if ((Get-Printer -Name "Till").PortName -ne 'TILLPORT' -or (Get-Printer -Name "Dayman Raw*") -or (Get-PrinterPort -Name "DAYMAN_*")) { throw "old desk left something" }
+          Remove-Printer -Name "Till"; Remove-PrinterPort -Name "TILLPORT"
+
       - name: Version and SHA256
         id: meta
         shell: pwsh

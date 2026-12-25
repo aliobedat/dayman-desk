@@ -95,6 +95,13 @@ static class Program
             selftest + 3 < args.Length ? args[selftest + 3] : null);
         int signtest = Array.IndexOf(args, "--sign-selftest");
         if (signtest >= 0 && signtest + 1 < args.Length) return SignSelfTest(args[signtest + 1]);
+        // Desk 3: one examination of this PC, written to a file (CI, and our support on a call).
+        int doctor = Array.IndexOf(args, "--doctor");
+        if (doctor >= 0 && doctor + 1 < args.Length)
+        {
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            return DoctorPc.Command(args[doctor + 1], args);
+        }
         int updtest = Array.IndexOf(args, "--update-selftest");
         if (updtest >= 0 && updtest + 2 < args.Length) return AutoUpdate.SelfTest(args[updtest + 1], args[updtest + 2]);
         int from = Array.IndexOf(args, "--updated-from");
@@ -107,9 +114,14 @@ static class Program
             try { first = single.WaitOne(15000); } catch (AbandonedMutexException) { first = true; }
         }
         _single = single;
+        // Desk 3: «--setup [CODE]» from DaymanDeskSetup-<CODE>.exe.
+        int setupAt = Array.IndexOf(args, "--setup");
+        string? code = setupAt >= 0 && setupAt + 1 < args.Length && DeskAgent.PairCodeProblem(args[setupAt + 1]) == null ? args[setupAt + 1].ToUpperInvariant() : null;
+        bool uninstall = args.Contains("--uninstall");
         if (!first)
         {
-            if (!args.Contains("--tray"))
+            string wish = uninstall ? "uninstall" : setupAt >= 0 ? ("setup " + code).Trim() : "show";
+            if (!args.Contains("--tray") && !HandOver.Send(wish))
                 Notice(AlreadyRunning, MessageBoxIcon.Information);
             return 0;
         }
@@ -121,7 +133,7 @@ static class Program
         ThreadPool.GetMinThreads(out int minWorkers, out int minIo);
         ThreadPool.SetMinThreads(Math.Max(minWorkers, 32), Math.Max(minIo, 32));
         ServicePointManager.DefaultConnectionLimit = 8;
-        EnsureIsrgRootX1();
+        Roots.Add(); // WO-103, best effort
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         // CI only: renders every tab and dialog to PNG files (no printer, no network, no Start), on a fresh temporary
@@ -150,9 +162,46 @@ static class Program
 
         QrReceipt.RasterText = CaptionPicture;
         QrReceipt.Log = rt.Log.Warn;
-        rt.Start(updatedFrom);
-        Application.Run(new MainForm(rt, startHidden: args.Contains("--tray")));
+        if (!uninstall) rt.Start(updatedFrom);
+        Run(rt, tray: args.Contains("--tray"), setup: setupAt >= 0, code, uninstall);
         return 0;
+    }
+
+    /// <summary>The windows: the setup window on a PC that listens, or that has no Desk yet and was started by the setup file; else as in 2.x.</summary>
+    static void Run(Runtime rt, bool tray, bool setup, string? code, bool uninstall)
+    {
+        bool listens = rt.Cfg.Current.Listen || (setup && AutoSetup.Fresh(rt.Cfg.Current));
+        using var main = new MainForm(rt, startHidden: tray || listens || uninstall);
+        using var auto = listens ? new AutoSetup(rt) : null;
+        using var window = auto != null ? new SetupForm(rt, auto, main) : null;
+        if (window != null) main.Home = window.Open;
+        void Wish(string wish)
+        {
+            if (!main.IsHandleCreated || main.IsDisposed) return;
+            string? c = wish.StartsWith("setup ", StringComparison.Ordinal) ? wish.Substring(6) : null;
+            main.BeginInvoke(new Action(() =>
+            {
+                if (wish == "uninstall") main.Uninstall(null);
+                else if (window == null) _ = main.PairFromSetup(c);
+                else
+                {
+                    window.Open();
+                    if (c != null) auto!.UseCode(c);
+                }
+            }));
+        }
+        HandOver.Listen(rt.Log, Wish);
+        main.Shown += (_, _) =>
+        {
+            if (uninstall) main.BeginInvoke(new Action(() => { main.Uninstall(null); Application.Exit(); }));
+            else if (window != null)
+            {
+                if (!tray) window.Open();
+                auto!.Begin(code);
+            }
+            else if (setup) _ = main.PairFromSetup(code);
+        };
+        Application.Run(main);
     }
 
     /// <summary>
@@ -191,33 +240,6 @@ static class Program
         catch (Exception ex) { o.AppendLine("error: " + ex); }
         File.WriteAllText(file + ".txt", o.ToString());
         return code;
-    }
-
-    /// <summary>
-    /// WO-103: an old Windows 7 store lacks ISRG Root X1, the root of the server's certificate. When elevated, add it
-    /// from the embedded file (SHA-256 checked), as DaymanDeskSetup does. Best effort: never stops the program.
-    /// </summary>
-    static void EnsureIsrgRootX1()
-    {
-        try
-        {
-            using (var id = System.Security.Principal.WindowsIdentity.GetCurrent())
-                if (!new System.Security.Principal.WindowsPrincipal(id).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator)) return;
-            using var store = new System.Security.Cryptography.X509Certificates.X509Store(
-                System.Security.Cryptography.X509Certificates.StoreName.Root, System.Security.Cryptography.X509Certificates.StoreLocation.LocalMachine);
-            store.Open(System.Security.Cryptography.X509Certificates.OpenFlags.ReadWrite);
-            if (store.Certificates.Find(System.Security.Cryptography.X509Certificates.X509FindType.FindByThumbprint,
-                    "CABD2A79A1076A31F21D253635CB039D4329A5E8", false).Count > 0) return;
-            using var s = typeof(Program).Assembly.GetManifestResourceStream("certs/isrg-root-x1.der");
-            if (s == null) return;
-            using var ms = new MemoryStream();
-            s.CopyTo(ms);
-            var der = ms.ToArray();
-            using var sha = System.Security.Cryptography.SHA256.Create();
-            if (BitConverter.ToString(sha.ComputeHash(der)).Replace("-", "") != "96BCEC06264976F37460779ACF28C5A7CFE8A3C0AAE11A8FFCEE05C0BDDF08C6") return;
-            store.Add(new System.Security.Cryptography.X509Certificates.X509Certificate2(der));
-        }
-        catch { }
     }
 
     /// <summary>.NET Framework 4.8 or later (registry Release 528040+).</summary>
