@@ -90,7 +90,7 @@ internal static class PageText
     static List<List<TextRun>> Group(IReadOnlyList<TextRun> all)
     {
         var rows = new List<List<TextRun>>();
-        foreach (var r in all.Where(r => r.Text.Any(char.IsLetterOrDigit)).OrderBy(r => r.Middle))
+        foreach (var r in all.Where(r => !Ruler(r.Text)).OrderBy(r => r.Middle))
         {
             List<TextRun>? best = null;
             double most = 0;
@@ -113,8 +113,17 @@ internal static class PageText
             if (twice) continue;
             if (best != null) best.Add(r); else rows.Add(new List<TextRun> { r });
         }
+        rows.RemoveAll(row => !row.Any(r => r.Text.Any(char.IsLetterOrDigit)));
         foreach (var row in rows) row.Sort((a, b) => a.X.CompareTo(b.X));
         return rows.OrderBy(r => r.Average(x => x.Middle)).ToList();
+    }
+
+    /// <summary>A line drawn with characters. A lone comma or minus sign is a part of a number sent in pieces.</summary>
+    static bool Ruler(string s)
+    {
+        int n = 0;
+        foreach (char c in s) { if (char.IsLetterOrDigit(c)) return false; if (c != ' ') n++; }
+        return n != 1 && n != 2;
     }
 
     /// <summary>1 when a row's letters run right to left, -1 left to right, 0 when it has none but a currency or an «x».</summary>
@@ -296,6 +305,8 @@ internal static class PageText
         {
             char c = s[i];
             if (c == '#' || c == '№') { Add(TokenKind.Mark, i, i + 1, "#"); i++; continue; }
+            if (c < 0x80 && char.IsLetterOrDigit(c) && (i == 0 || !IsWordChar(s[i - 1]) && !char.IsDigit(s[i - 1]) && s[i - 1] != '.' && s[i - 1] != ',') && Code(s, i) is var n0 && n0 > 0)
+            { Add(TokenKind.Code, i, i + n0); i += n0; continue; }
             if (IsWordChar(c))
             {
                 int b = i;
@@ -381,6 +392,37 @@ internal static class PageText
     }
 
     public static readonly char[] Seps = { '.', ',', '٬' };
+
+    static readonly Regex ChunkRx = new(@"\G[A-Za-z0-9]+(?:[-/_\\.][A-Za-z0-9]+)*", RegexOptions.Compiled);
+    static readonly Regex FactorRx = new(@"^(?:\d+[xX]|[xX]\d{1,3}|\d+(?:[.,]\d+)?[xX]\d+(?:[.,]\d+)?)$", RegexOptions.Compiled);
+    static readonly Regex AmountRx = new(@"^([A-Za-z]{0,5})(\d[\d.,]*?)([A-Za-z]{0,5})$", RegexOptions.Compiled);
+
+    /// <summary>
+    /// The length of the code that starts at i («INV-2291», «LE95P0E9», «5X27BST0»), 0 when it is a word, a number, an amount
+    /// with a currency or a tax letter («RM5.00», «80.91SR»), a weight («1.5L») or a factor («2x5.00»).
+    /// </summary>
+    static int Code(string s, int i)
+    {
+        var m = ChunkRx.Match(s, i);
+        string chunk = m.Value;
+        if (chunk.Length > 45 || !chunk.Any(char.IsDigit) || !chunk.Any(char.IsLetter) || FactorRx.IsMatch(chunk)) return 0;
+        if (chunk[0] == 'T' && TimeRx.IsMatch(s.Substring(i + 1, Math.Min(10, s.Length - i - 1))) || DateRx.IsMatch(chunk)) return 0;
+        int end = i + chunk.Length;
+        if (end < s.Length && (IsWordChar(s[end]) || s[end] == ',' && end + 1 < s.Length && char.IsDigit(s[end + 1]))) return 0;
+        var a = AmountRx.Match(chunk);
+        if (a.Success)
+        {
+            string before = a.Groups[1].Value, number = a.Groups[2].Value, after = a.Groups[3].Value;
+            bool dec = number.IndexOfAny(Seps) > 0, zero = number[0] == '0' && number.Length > 1 && char.IsDigit(number[1]);
+            if (NumberWord(before)) return 0;
+            if (dec && !zero && after.Length <= 3) return 0;
+            if (!dec && !zero && before.Length == 0 && (Lexicon.IsCurrency(after) || Units.Contains(after.ToLowerInvariant()))) return 0;
+            if (!dec && !zero && after.Length == 0 && Lexicon.CurrencyDecimals(before) is var d && d >= 0 && number.Length <= (d == 0 ? 9 : 3)) return 0;
+        }
+        // Words with a number between dots or slashes («S.No.1», «Qty/2») are no code.
+        if (chunk.Split('.', '/').Length > 1 && chunk.Split('.', '/').Count(x => x.Any(char.IsDigit)) * 2 < chunk.Split('.', '/').Length) return 0;
+        return chunk.Length;
+    }
 
     /// <summary>«No0012», «Nr12»: the word and its number («№0012» folds to it).</summary>
     static bool NumberWord(string w) => w is "No" or "NO" or "no" or "Nr" or "NR" or "Num" or "NUM" or "Nro" or "NRO";

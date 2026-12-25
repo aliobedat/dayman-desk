@@ -190,10 +190,25 @@ internal static class Money
             }
     }
 
+    /// <summary>The first row with an amount that nothing else looks like: decimals, parted thousands, a currency, or a quantity x price.</summary>
+    static int FirstSure(List<TextRow> rows, Habit h)
+    {
+        foreach (var row in rows)
+        {
+            var n = row.Tokens.Where(t => t.Kind == TokenKind.Number && !t.Unit && !t.Hash).ToList();
+            if (n.Any(t => t.Currency || Parse(t.Text, h) is { } p && (h.Decimals > 0 ? p.decimals > 0 && p.decimals <= h.Decimals : t.Text.IndexOfAny(Seps) > 0))) return row.Index;
+            if (n.Count < 3) continue;
+            var v = n.Select(t => Parse(t.Text, h)?.units ?? 0).Where(u => u > 1000).ToList();
+            foreach (long c in v) foreach (long a in v) foreach (long b in v) if (a < c && b < c && Math.Abs((double)a * b / 1000 - c) < 5) return row.Index;
+        }
+        return 0;
+    }
+
     /// <summary>Every number of the page that may be money.</summary>
     public static List<Amount> Read(List<TextRow> rows, List<Hit>[] hits, Habit h)
     {
         var r = new List<Amount>();
+        int sure = FirstSure(rows, h);
         foreach (var row in rows)
         {
             int lastNumber = row.Tokens.FindLastIndex(t => t.Kind == TokenKind.Number && !t.Unit);
@@ -209,7 +224,8 @@ internal static class Money
                     // An integer is money with a currency or parted thousands; on a page that prints integer amounts also as
                     // the last number of a row, unless its label says it is another number (an invoice, a table, a count).
                     money = separated || t.Currency && t.Text.Length <= 9;
-                    if (!money && (h.Decimals == 0 || h.Short))
+                    // Above the first sure amount stands the shop's head, with its street numbers.
+                    if (!money && (h.Decimals == 0 || h.Short) && row.Index >= sure)
                         money = t.Text.Length <= (h.Decimals == 0 ? 9 : 7) && (i == lastNumber || Labelled(hits[row.Index], i)) && !NumberLabel(hits[row.Index], i) && !(t.Text.Length == 4 && hits[row.Index].LastOrDefault(x => x.To < i).Role == Role.Card && h.Decimals > 0);
                 }
                 if (t.Unit || t.Text.Length > 1 && t.Text[0] == '0' && char.IsDigit(t.Text[1])) money = false;

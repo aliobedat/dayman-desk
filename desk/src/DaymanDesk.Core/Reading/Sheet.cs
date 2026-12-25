@@ -16,6 +16,10 @@ internal sealed class Sheet
     public List<Amount>[] ByRow = null!;
     /// <summary>The percentages printed on the paper (0.16 for «16%»).</summary>
     public List<double> Rates = new();
+    /// <summary>The first and last row of the items, and the first row after them (-1 when there is none).</summary>
+    public int FirstItem = -1, ItemsEnd = -1, Foot = -1;
+    /// <summary>Rows where quantity x price = amount, or that repeat their one price as the amount.</summary>
+    public int Lines;
     /// <summary>The smallest step of the page's money, in thousandths (10 for amounts like 80.91).</summary>
     public long Step = 1;
 
@@ -67,6 +71,7 @@ internal sealed class Sheet
             foreach (var t in row.Tokens)
                 if (t.Kind == TokenKind.Percent && Percent(t.Text) is { } p && !s.Rates.Contains(p)) s.Rates.Add(p);
         s.Label();
+        s.FindFoot();
         long g = 0;
         foreach (var a in s.Amounts) if (a.Money && a.Units != 0) g = Gcd(g, a.Units);
         s.Step = g == 0 ? 1 : g;
@@ -81,6 +86,42 @@ internal sealed class Sheet
     {
         while (b != 0) (a, b) = (b, a % b);
         return a < 0 ? -a : a;
+    }
+
+    void FindFoot()
+    {
+        for (int r = 0; r < Rows.Count; r++)
+        {
+            foreach (var a in ByRow[r])
+            {
+                if (a.Units == 0) continue;
+                if (Sum(a.Role) && FirstItem >= 0) { Foot = r; break; }
+                if (a.Role == Role.None && FirstItem < 0) FirstItem = r;
+            }
+            if (Foot >= 0) break;
+        }
+        if (Foot < 0)
+        {
+            // No total word: the first payment, tax or discount row after which nothing without a label follows.
+            for (int r = Rows.Count - 1; r >= 0; r--)
+            {
+                if (ByRow[r].Count == 0) continue;
+                if (ByRow[r][0].Role == Role.None) break;
+                Foot = r;
+            }
+        }
+        int last = Foot < 0 ? Rows.Count : Foot;
+        for (int r = 0; r < last; r++) if (ByRow[r].Any(a => a.Role == Role.None && a.Units != 0)) ItemsEnd = r;
+        for (int r = 0; r < last; r++) if (Product(Amounts.Where(a => a.Row == r).ToList())) Lines++;
+    }
+
+    /// <summary>One of the row's amounts is the product of two other numbers of it.</summary>
+    static bool Product(List<Amount> row)
+    {
+        if (row.Count is < 3 or > 8) return false;
+        for (int i = row.Count - 1; i >= 0; i--)
+            if (row[i].Money && row[i].Units > 0 && row.Any(q => q != row[i] && q.Units > 0 && row.Any(p => p != q && p != row[i] && p.Units > 0 && p.Money && Math.Abs((double)q.Units * p.Units / 1000 - row[i].Units) <= 5))) return true;
+        return false;
     }
 
     void Label()
@@ -113,10 +154,8 @@ internal sealed class Sheet
         {
             var row = Amounts.Where(a => a.Row == r).ToList();
             if (row.Any(a => a.Money && a.Units > 0 && Sum(a.Role)) && r > 0 && ByRow.Take(r).Any(b => b.Count > 0)) break;
-            if (row.Count < 3 || row.Count > 8 || row.All(a => a.Role == Role.None)) continue;
-            for (int i = row.Count - 1; i >= 0; i--)
-                if (row[i].Money && row[i].Units > 0 && row.Any(q => q != row[i] && q.Units > 0 && row.Any(p => p != q && p != row[i] && p.Units > 0 && p.Money && Math.Abs((double)q.Units * p.Units / 1000 - row[i].Units) <= 5)))
-                { foreach (var a in row) if (a.Role != Role.Discount || !a.Negative) a.Role = Role.None; break; }
+            if (row.All(a => a.Role == Role.None) || !Product(row)) continue;
+            foreach (var a in row) if (a.Role != Role.Discount || !a.Negative) a.Role = Role.None;
         }
     }
 

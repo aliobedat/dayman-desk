@@ -34,7 +34,8 @@ en SerialNo transaction no|transaction number|transaction id|transaction|trans n
 en InvoiceWord invoice|tax invoice|simplified tax invoice|sales invoice|cash invoice|bill|cash bill|cash memo|retail invoice|bill of supply|e invoice|vat invoice|sale invoice|abbreviated tax invoice
 en ReceiptWord receipts|sales receipt|cash receipt|official receipt|cash sale|sale|slip|cash sales receipt|sales slip|payment receipt
 en No no|nr|num|number|nos|n
-en Other order no|order number|order id|order|ord no|ord|table no|table number|table|tbl|tab no|cashier|cashier no|cashier id|cashier name|server|waiter|served by|staff|staff id|employee|emp no|operator|operator id|user|user id|username|clerk|salesman|salesperson|sales person|sold by|member|member no|member id|membership no|customer|customer no|customer id|cust no|customer name|customer code|cust id|cust|account no|account number|acc no|acct no|account|a c no|phone|tel|telephone|tel no|phone no|phone number|mobile|mobile no|mob|fax|fax no|contact|contact no|hotline|call|whatsapp|po box|p o box|terminal|terminal no|terminal id|term|term id|pos|pos no|pos id|till|till no|register|register no|reg|reg no|register id|counter|counter no|shift|shift no|shift id|branch|branch no|branch code|store|store no|store id|shop|shop no|station|lane|device|device id|tax no|tax id|tax number|tax reg no|tax registration no|tax registration number|tax reg|vat no|vat number|vat reg|vat reg no|vat registration|vat registration no|vat registration number|vat id|gst no|gst id|gst id no|gst reg no|gst reg|gst number|gst registration no|gstin|gstin no|gst tin|tin|tin no|tin number|trn|ntn|ntn no|strn|strn no|pan|pan no|fssai|fssai no|lic no|license no|licence no|license|cr no|c r no|cr number|commercial registration|commercial register|commercial reg|co reg no|co reg|co no|co regn no|company reg no|company registration no|company no|roc no|roc|brn|ssm|ssm no|business reg no|registration no|registration number|abn|acn|ein|crn|barcode|batch|batch no|batch id|auth|auth no|auth code|approval code|approval no|appr code|rrn|stan|merchant id|merchant no|mid|tid|aid|card no|card number|queue|queue no|queue number|token|token no|call no|room|room no|pump|pump no|driver|vehicle no|plate no|awb|tracking no|ac no|exp|expiry|valid until|po no|pickup no|pick up no|collection no|kot no|zip|postcode|floor|level|wifi|password|permit no|min no|ptu no|accreditation no|quotation no|do no|page|version|printer|national id|job no|collect no|waiting no|order ref|web order|lot|sst id|sst no|sst reg no|gst|vat tin
+en Order order no|order number|order id|order|ord no|ord|queue|queue no|queue number|token|token no|call no|pickup no|pick up no|collection no|kot no|order ref|web order|collect no|waiting no
+en Other table no|table number|table|tbl|tab no|cashier|cashier no|cashier id|cashier name|server|waiter|served by|staff|staff id|employee|emp no|operator|operator id|user|user id|username|clerk|salesman|salesperson|sales person|sold by|member|member no|member id|membership no|customer|customer no|customer id|cust no|customer name|customer code|cust id|cust|account no|account number|acc no|acct no|account|a c no|phone|tel|telephone|tel no|phone no|phone number|mobile|mobile no|mob|fax|fax no|contact|contact no|hotline|call|whatsapp|po box|p o box|terminal|terminal no|terminal id|term|term id|pos|pos no|pos id|till|till no|register|register no|reg|reg no|register id|counter|counter no|shift|shift no|shift id|branch|branch no|branch code|store|store no|store id|shop|shop no|station|lane|device|device id|tax no|tax id|tax number|tax reg no|tax registration no|tax registration number|tax reg|vat no|vat number|vat reg|vat reg no|vat registration|vat registration no|vat registration number|vat id|gst no|gst id|gst id no|gst reg no|gst reg|gst number|gst registration no|gstin|gstin no|gst tin|tin|tin no|tin number|trn|ntn|ntn no|strn|strn no|pan|pan no|fssai|fssai no|lic no|license no|licence no|license|cr no|c r no|cr number|commercial registration|commercial register|commercial reg|co reg no|co reg|co no|co regn no|company reg no|company registration no|company no|roc no|roc|brn|ssm|ssm no|business reg no|registration no|registration number|abn|acn|ein|crn|barcode|batch|batch no|batch id|auth|auth no|auth code|approval code|approval no|appr code|rrn|stan|merchant id|merchant no|mid|tid|aid|card no|card number|room|room no|pump|pump no|driver|vehicle no|plate no|awb|tracking no|ac no|exp|expiry|valid until|po no|zip|postcode|floor|level|wifi|password|permit no|min no|ptu no|accreditation no|quotation no|do no|page|version|printer|national id|job no|lot|sst id|sst no|sst reg no|gst|vat tin
 en Date date|time|invoice date|bill date|receipt date|date time|date and time|order date|order time|time in|time out|day|dated|tax date|trans date|transaction date|business date
 en PrintTime printed on|printed at|print time|print date|printed|print date time|reprinted on|reprinted at|reprint time|reprint date
 en CustomerCopy customer copy|guest copy|client copy|original copy|original|customer s copy
@@ -73,16 +74,17 @@ ar SerialNo رقم الحركة|رقم العملية|رقم المعاملة|ا
 ar InvoiceWord فاتورة|فاتورة ضريبية|فاتورة ضريبية مبسطة|فاتورة مبيعات|فاتورة نقدية|فاتورة بيع|فاتورة نقدا|فاتورة مبسطة|شيك|فاتورة كاش|فاتورة زبون|فاتورة مبيعات نقدية|فاتورة الكترونية
 ar ReceiptWord إيصال|وصل|سند|إيصال بيع|وصل بيع|كشف|قسيمة شراء
 ar No رقم
-ar Other رقم الطلب|طلب رقم|الطلب|رقم الطاولة|طاولة|طاولة رقم|الكاشير|أمين الصندوق|البائع|المستخدم|الموظف|الرقم الضريبي|رقم التسجيل الضريبي|رقم التسجيل|الرقم الموحد|تسجيل ضريبي|البطاقة الضريبية|سجل تجاري|رقم السجل|رقم السجل التجاري|س ت|هاتف|تلفون|تليفون|جوال|موبايل|رقم الهاتف|رقم الجوال|رقم الموبايل|واتساب|واتس|للتواصل|للاستفسار|للتوصيل|للطلب|للحجز|فاكس|فرع|صندوق|رقم الصندوق|نقطة البيع|الجهاز|رقم الجهاز|وردية|رقم الوردية|شفت|دور|رقم الدور|رقم الانتظار|رقمك|العميل|الزبون|رقم العميل|رقم الزبون|اسم العميل|اسم الزبون|رقم الحساب|المندوب|السائق|ص ب|الرمز البريدي|باركود|ترخيص|رقم الترخيص|رقم الرخصة|رخصة|الويتر|النادل|الجرسون|الكابتن|المحاسب|شارع|مفوض|رقم البطاقة|رقم العضوية|الصالة|القسم|الغرفة|رقم الموافقة|رمز الموافقة|المحطة|الرقم الوطني|الرقم الوطني للمنشأة|الرقم القومي|المنشأة|المستودع|الرقم اليومي|رقم اليوم|رقم الكاشير|رقم المستخدم|رقم الموظف|رقم الفرع|رقم النداء
+ar Order رقم الطلب|طلب رقم|الطلب|دور|رقم الدور|رقم الانتظار|رقمك|الرقم اليومي|رقم اليوم|رقم النداء
+ar Other رقم الطاولة|طاولة|طاولة رقم|الكاشير|أمين الصندوق|البائع|المستخدم|الموظف|الرقم الضريبي|رقم التسجيل الضريبي|رقم التسجيل|الرقم الموحد|تسجيل ضريبي|البطاقة الضريبية|سجل تجاري|رقم السجل|رقم السجل التجاري|س ت|هاتف|تلفون|تليفون|جوال|موبايل|رقم الهاتف|رقم الجوال|رقم الموبايل|واتساب|واتس|للتواصل|للاستفسار|للتوصيل|للطلب|للحجز|فاكس|فرع|صندوق|رقم الصندوق|نقطة البيع|الجهاز|رقم الجهاز|وردية|رقم الوردية|شفت|العميل|الزبون|رقم العميل|رقم الزبون|اسم العميل|اسم الزبون|رقم الحساب|المندوب|السائق|ص ب|الرمز البريدي|باركود|ترخيص|رقم الترخيص|رقم الرخصة|رخصة|الويتر|النادل|الجرسون|الكابتن|المحاسب|شارع|مفوض|رقم البطاقة|رقم العضوية|الصالة|القسم|الغرفة|رقم الموافقة|رمز الموافقة|المحطة|الرقم الوطني|الرقم الوطني للمنشأة|الرقم القومي|المنشأة|المستودع|رقم الكاشير|رقم المستخدم|رقم الموظف|رقم الفرع
 ar Date التاريخ|الوقت|الساعة|تاريخ الفاتورة|تاريخ البيع|التاريخ والوقت|اليوم|وقت الطلب|تاريخ الطلب|تاريخ الإصدار
 ar PrintTime وقت الطباعة|تاريخ الطباعة|طبع في|طبعت في|الطباعة|تاريخ ووقت الطباعة
 ar CustomerCopy نسخة العميل|نسخة الزبون|النسخة الأصلية|الأصل|نسخة المشتري|نسخة أصلية
 ar Copy نسخة مكررة|نسخة|إعادة طباعة|معاد طباعتها|مكرر|مكررة|صورة|صورة طبق الأصل|نسخة معادة|طبق الأصل|بدل فاقد|نسخة ثانية|معاد الطباعة
 ar Refund مرتجع|مردود|مردودات|مرتجعات|استرجاع|إرجاع|إشعار دائن|مسترد|فاتورة مرتجع|مرتجع مبيعات|مردودات مبيعات|استرداد|ملغي|ملغاة|إلغاء|فاتورة ملغاة|فاتورة ملغية|فاتورة إرجاع|فاتورة مرتجعات|ملغية
-ar Policy سياسة|خلال|يمكن|استبدال|غير|لا يسترد|لا ترد|لا يرد|لا تستبدل|لا يستبدل|لا يمكن|أيام|شرط|شروط|يرجى|الرجاء|البضاعة|المباعة|لا يوجد|لا|بدون فاتورة|شكرا
-ar Report تقرير|إغلاق|إغلاق الصندوق|نهاية اليوم|نهاية الوردية|من فاتورة رقم|إلى فاتورة رقم|أول فاتورة|آخر فاتورة|عدد الفواتير|كشف حساب يومي|إقفال|تقفيل|جرد|مبيعات اليوم|ملخص المبيعات|حركة الصندوق|رصيد الصندوق|تقرير المبيعات|إغلاق اليوم|إغلاق الشفت|فتح الصندوق|تسليم الصندوق|تسليم وردية|كشف مبيعات|اغلاق وردية
+ar Policy سياسة|خلال|يمكن|استبدال|غير|لا يسترد|لا ترد|لا يرد|لا تستبدل|لا يستبدل|لا يمكن|أيام|شرط|شروط|يرجى|الرجاء|لا يوجد|لا|بدون فاتورة|شكرا
+ar Report عدد الحركات|رصيد أول المدة|عدد العمليات|رصيد افتتاحي|المتوقع في الدرج|تقرير|إغلاق|إغلاق الصندوق|نهاية اليوم|نهاية الوردية|من فاتورة رقم|إلى فاتورة رقم|أول فاتورة|آخر فاتورة|عدد الفواتير|كشف حساب يومي|إقفال|تقفيل|جرد|مبيعات اليوم|ملخص المبيعات|حركة الصندوق|رصيد الصندوق|تقرير المبيعات|إغلاق اليوم|إغلاق الشفت|فتح الصندوق|تسليم الصندوق|تسليم وردية|كشف مبيعات|اغلاق وردية
 ar Kitchen مطبخ|تحضير|طلب تحضير|نسخة المطبخ|للمطبخ|طلب مطبخ|نسخة التحضير
-ar PreBill فاتورة مبدئية|مبدئية|مبدئي|غير مدفوعة|غير مدفوع|عرض سعر|عرض أسعار|فاتورة أولية|حساب مبدئي|كشف طاولة|حساب طاولة|غير مسددة|لم تدفع|مسودة|طلبية|سند تسليم|إذن تسليم|مذكرة تسليم|أمر بيع|فاتورة مؤقتة|مؤقتة|ليست فاتورة|هذه ليست فاتورة|بانتظار الدفع|شيك مبدئي|تدريب|طلب شراء
+ar PreBill تسعيرة|تسعير|فاتورة مبدئية|مبدئية|مبدئي|غير مدفوعة|غير مدفوع|عرض سعر|عرض أسعار|فاتورة أولية|حساب مبدئي|كشف طاولة|حساب طاولة|غير مسددة|لم تدفع|مسودة|طلبية|سند تسليم|إذن تسليم|مذكرة تسليم|أمر بيع|فاتورة مؤقتة|مؤقتة|ليست فاتورة|هذه ليست فاتورة|بانتظار الدفع|شيك مبدئي|تدريب|طلب شراء
 ar Slip نسخة التاجر|تمت الموافقة|عملية مقبولة|عملية ناجحة|نسخة البنك|توقيع|حامل البطاقة|رمز التفويض
 ar Voucher سند قبض|سند صرف|إيداع|سحب|سند قيد|كشف حساب|دفعة على الحساب|شحن رصيد|إيصال استلام نقدية
 tr Grand genel toplam|ödenecek tutar|ödenecek|toplam tutar|ödenecek toplam|fatura toplamı|vergiler dahil toplam|toplam ödenecek|kdv dahil toplam|genel tutar|fiş toplamı|hesap toplamı|net tutar|son tutar|toplam ödenecek tutar
@@ -110,14 +112,15 @@ tr SerialNo işlem no|seri no|referans no|işlem numarası|seri sıra no
 tr InvoiceWord fatura|e fatura|e arşiv fatura|satış faturası|bilgi fişi
 tr ReceiptWord makbuz|satış fişi|perakende satış fişi
 tr No numara|numarası
-tr Other sipariş no|sipariş|masa|masa no|garson|kasiyer|kasa|kasa no|vergi no|vergi dairesi|vergi numarası|vkn|tckn|tc no|mersis no|mersis|z no|ekü no|mf no|telefon|gsm|müşteri|müşteri no|terminal no|şube|kullanıcı|personel|kurye|adres|onay no|onay kodu|işyeri no|ticaret sicil no|tic sic no|v d|vd|ekran|vardiya
+tr Order sipariş no|sipariş
+tr Other masa|masa no|garson|kasiyer|kasa|kasa no|vergi no|vergi dairesi|vergi numarası|vkn|tckn|tc no|mersis no|mersis|z no|ekü no|mf no|telefon|gsm|müşteri|müşteri no|terminal no|şube|kullanıcı|personel|kurye|adres|onay no|onay kodu|işyeri no|ticaret sicil no|tic sic no|v d|vd|ekran|vardiya
 tr Date tarih|saat|fatura tarihi|düzenleme tarihi|tarih saat
 tr PrintTime basım tarihi|yazdırma tarihi
 tr CustomerCopy müşteri nüshası|müşteri kopyası|asıl
 tr Copy kopya|nüsha|suret|mükerrer|ikinci nüsha|tekrar baskı
 tr Refund iade|gider pusulası|iade faturası|iade fişi|iptal|iptal fişi|iptal edildi|satış iadesi
 tr Policy iade edilmez|değişim|gün içinde|içinde|yapılmaz|kabul edilmez|iade ve değişim|içerisinde
-tr Report z raporu|x raporu|gün sonu|gün sonu raporu|rapor|raporu|kasa raporu|günlük rapor|kasa kapanış
+tr Report kapanış|günlük kapanış|kasadaki nakit|açılış bakiyesi|işlem adedi|fiş sayısı|fiş adedi|işlem sayısı|satış raporu|z raporu|x raporu|gün sonu|gün sonu raporu|rapor|raporu|kasa raporu|günlük rapor|kasa kapanış
 tr Kitchen mutfak|mutfak fişi|hazırlık|mutfak siparişi
 tr PreBill ön hesap|proforma fatura|teklif|fiyat teklifi|taslak
 tr Check adisyon|hesap pusulası|hesap fişi
@@ -147,7 +150,8 @@ fr SerialNo no transaction|no de transaction|transaction n|no pièce|numéro de 
 fr InvoiceWord facture|facturette|facture client|note
 fr ReceiptWord ticket de caisse|reçu|justificatif|ticket client
 fr No numéro
-fr Other commande|no commande|commande no|n commande|no de commande|table n|serveur|serveuse|caisse|caissier|caissière|vendeur|vendeuse|no de table|siret|siren|no siret|no tva|tva intracommunautaire|tva intracom|n tva|n siret|no de tva|rcs|ape|naf|code ape|code naf|no client|client|téléphone|tél|ice|patente|if|rc|cnss|matricule fiscal|mf|identifiant fiscal|opérateur|adresse|caisse n|magasin|hôte|bipeur|no bipeur|n d appel|numéro d appel|salle
+fr Order commande|no commande|commande no|n commande|no de commande|bipeur|no bipeur|n d appel|numéro d appel
+fr Other table n|serveur|serveuse|caisse|caissier|caissière|vendeur|vendeuse|no de table|siret|siren|no siret|no tva|tva intracommunautaire|tva intracom|n tva|n siret|no de tva|rcs|ape|naf|code ape|code naf|no client|client|téléphone|tél|ice|patente|if|rc|cnss|matricule fiscal|mf|identifiant fiscal|opérateur|adresse|caisse n|magasin|hôte|salle
 fr Date date heure|heure|le|date de facture|date facture
 fr PrintTime imprimé le|édité le|date d impression|réimprimé le
 fr CustomerCopy exemplaire client|copie client
@@ -168,7 +172,7 @@ es Tax iva|i v a|igv|i g v|itbis|impuesto|impuestos|total iva|total impuestos|cu
 es Discount descuento|descuentos|dto|dcto|desc|total descuento|ahorro|usted ahorró|ha ahorrado|total descuentos|promoción|rebaja|su ahorro|ahorro total|dscto|bonificación
 es Service propina|servicio|cargo por servicio|envío|domicilio|costo de envío|cubierto|cubiertos|gastos de envío|recargo|propina voluntaria|serv
 es Round redondeo|ajuste|ajuste redondeo|ajuste al peso|ajuste sencillo
-es Paid pago|pagado|entregado|recibido|entrega|su pago|total pagado|importe entregado|importe pagado|valor recibido|valor pagado|forma de pago|transferencia|monto pagado|monto recibido|pagó con|paga con|cheque|abono|importe recibido|bizum|nequi|daviplata|yape|plin
+es Paid pago|pagado|entregado|recibido|entrega|su pago|total pagado|importe entregado|importe pagado|valor recibido|valor pagado|forma de pago|transferencia|monto pagado|monto recibido|pagó con|paga con|cheque|importe recibido|bizum|nequi|daviplata|yape|plin
 es Cash efectivo|contado|efectivo recibido|efvo|en efectivo|pago efectivo|metálico|pago en efectivo
 es Card sin contacto|tarjeta|tarjeta de crédito|tarjeta crédito|tarjeta débito|tarjeta de débito|t crédito|t débito|tarjeta bancaria|tarj|débito|crédito|tarjeta visa|datafono
 es Change cambio|vuelto|su cambio|devuelta|vueltas|su vuelto|a devolver|devuelto|vuelta|cambios|cambio efectivo
@@ -186,12 +190,13 @@ es SerialNo no transacción|transacción|número de transacción|no operación|o
 es InvoiceWord factura|boleta|boleta de venta|factura b|factura a|factura c|cuenta de cobro
 es ReceiptWord recibo|recibo de caja|nota de consumo|ticket de venta|tique de venta|comprobante de pago
 es No número|nro|núm
-es Other pedido|no pedido|pedido no|orden|no orden|orden no|no de orden|mesa|no mesa|mesa no|camarero|mesero|mesera|cajero|cajera|caja|caja no|no caja|vendedor|atendido por|le atendió|atendió|cliente|no cliente|nif|cif|dni|rfc|ruc|r u c|rut|r u t|nit|n i t|cuit|c u i t|rnc|rtn|cédula|c c|cc|ced|iibb|ing brutos|teléfono|tlf|tfno|móvil|celular|cel|sucursal|tienda|turno|comanda|usuario|empleado|autorización|no autorización|no aprobación|aprobación|resolución|resolución dian|resolución no|cae|cai|cuf|cufe|cude|timbrado|ncf|e ncf|código|código postal|c p|cp|régimen fiscal|operador|local|terminal no|llamar|dirección|afiliación|sala|salón|punto de venta|p v|pto vta|inicio de actividades|habilitación|rango|serie|lugar de expedición|registradora|domicilio fiscal|no serie|avisador
+es Order pedido|no pedido|pedido no|orden|no orden|orden no|no de orden|turno|comanda|avisador
+es Other mesa|no mesa|mesa no|camarero|mesero|mesera|cajero|cajera|caja|caja no|no caja|vendedor|atendido por|le atendió|atendió|cliente|no cliente|nif|cif|dni|rfc|ruc|r u c|rut|r u t|nit|n i t|cuit|c u i t|rnc|rtn|cédula|c c|cc|ced|iibb|ing brutos|teléfono|tlf|tfno|móvil|celular|cel|sucursal|tienda|usuario|empleado|autorización|no autorización|no aprobación|aprobación|resolución|resolución dian|resolución no|cae|cai|cuf|cufe|cude|timbrado|ncf|e ncf|código|código postal|c p|cp|régimen fiscal|operador|local|terminal no|llamar|dirección|afiliación|sala|salón|punto de venta|p v|pto vta|inicio de actividades|habilitación|rango|serie|lugar de expedición|registradora|domicilio fiscal|no serie
 es Date fecha|hora|fecha hora|fecha de emisión|fecha emisión|fecha y hora|fecha de expedición|fecha venta|fecha factura
 es PrintTime impreso el|impreso|fecha de impresión|fecha impresión|hora de impresión
 es CustomerCopy copia cliente|copia para el cliente|copia del cliente
 es Copy copia|reimpresión|duplicado|reimpreso|copia simple|copia de factura
-es Refund devolución|nota de crédito|reembolso|factura rectificativa|anulado|anulación|cancelado|anulada|ticket devolución|devoluciones|nota crédito|reintegro|cancelada
+es Refund abono|factura de abono|devolución|nota de crédito|reembolso|factura rectificativa|anulado|anulación|cancelado|anulada|ticket devolución|devoluciones|nota crédito|reintegro|cancelada
 es Policy no se aceptan|plazo|días|dentro de|no se admiten|cambios y devoluciones|admiten|presentar|para cambios|para cualquier|conserve|indispensable|imprescindible|sin ticket|no hay|válido|para devoluciones|aceptan|garantía|solo|gracias
 es Report corte z|corte x|corte de caja|cierre de caja|cierre|cierre z|cierre x|reporte|informe|informe z|informe x|informe diario|arqueo|arqueo de caja|corte|cuadre de caja|total ventas|cierre de turno|fin de día|corte parcial|reporte z|reporte x|cierre diario|resumen de ventas|ventas del día|comprobante de informe diario|fondo de caja
 es Kitchen cocina|comanda cocina|comanda de cocina|barra pedido|ticket de cocina
@@ -220,7 +225,8 @@ pt InvoiceNo fatura no|fatura n|fatura recibo|fatura recibo no|fatura simplifica
 pt ReceiptNo recibo|talão no|talão|cupom no|cupom|no cupom|ccf|coo|talão de venda|no do cupom|no talão|venda a dinheiro no|venda no|no venda|venda|no documento|documento|nr documento
 pt SerialNo nsu|no transação|transação|número da transação
 pt InvoiceWord cupom fiscal|cupom fiscal eletrônico|documento auxiliar da nota fiscal|venda a dinheiro
-pt Other nif|cnpj|cpf|contribuinte|no contribuinte|nif cliente|ie|i e|im|inscrição estadual|inscrição municipal|empregado|funcionário|caixa|no caixa|mesa|senha|no pedido|pedido|no do pedido|operador|atendente|garçom|vendedor|telefone|telemóvel|loja|chave de acesso|protocolo|protocolo de autorização|série|atcud|certificado|processado por programa certificado|programa certificado|no certificado|capital social|matrícula|cons reg com|utilizador|comanda|consumidor|consumidor não identificado|cod|código|cliente
+pt Order no pedido|pedido|no do pedido|senha|comanda
+pt Other nif|cnpj|cpf|contribuinte|no contribuinte|nif cliente|ie|i e|im|inscrição estadual|inscrição municipal|empregado|funcionário|caixa|no caixa|mesa|operador|atendente|garçom|vendedor|telefone|telemóvel|loja|chave de acesso|protocolo|protocolo de autorização|série|atcud|certificado|processado por programa certificado|programa certificado|no certificado|capital social|matrícula|cons reg com|utilizador|consumidor|consumidor não identificado|cod|código|cliente
 pt Date data|data hora|data de emissão|emissão|data emissão|hora|data e hora|data da venda
 pt PrintTime impresso em|data de impressão|reimpresso em
 pt CustomerCopy via do cliente|via consumidor|via cliente|original
@@ -254,7 +260,8 @@ de InvoiceNo rechnung nr|rechnungsnummer|rechnungs nr|rechnungsnr|rechnung no|re
 de ReceiptNo beleg nr|belegnummer|belegnr|bon nr|bonnummer|bonnr|kassenbon nr|quittung nr|quittungsnummer|beleg|kassenbon|bon|kassenbeleg nr|kassenbeleg|quittung
 de SerialNo transaktion|transaktionsnummer|ta nr|trace nr|transaktionsnr|vorgangsnummer|vorgang|vorgangs nr|tse transaktion|tse transaktionsnummer|trans nr
 de No nummer|lfd nr
-de Other bestellung|bestellnummer|bestell nr|bestellung nr|tisch|tisch nr|tischnummer|kellner|kasse|kasse nr|kassen nr|kassierer|kassiererin|bediener|es bediente sie|bedient von|verkäufer|steuernummer|steuer nr|st nr|ust id|ustid|ust idnr|ust id nr|ustidnr|uid|uid nr|hrb|kunde|kunden nr|kundennummer|telefon|filiale|markt|terminal nr|seriennummer|tse seriennummer|signaturzähler|signatur|tse|abholnummer|genehmigungs nr|gast|mitarbeiter|bedienung|hr nr|handelsregister|fn|atu|che|vu nr|autorisierungsnummer|schicht
+de Order bestellung|bestellnummer|bestell nr|bestellung nr|abholnummer
+de Other tisch|tisch nr|tischnummer|kellner|kasse|kasse nr|kassen nr|kassierer|kassiererin|bediener|es bediente sie|bedient von|verkäufer|steuernummer|steuer nr|st nr|ust id|ustid|ust idnr|ust id nr|ustidnr|uid|uid nr|hrb|kunde|kunden nr|kundennummer|telefon|filiale|markt|terminal nr|seriennummer|tse seriennummer|signaturzähler|signatur|tse|genehmigungs nr|gast|mitarbeiter|bedienung|hr nr|handelsregister|fn|atu|che|vu nr|autorisierungsnummer|schicht
 de Date datum|uhrzeit|zeit|uhr|rechnungsdatum|belegdatum|lieferdatum|datum uhrzeit|leistungsdatum
 de PrintTime gedruckt am|druckdatum|gedruckt|nachgedruckt am
 de CustomerCopy kundenbeleg|kundenkopie
@@ -287,7 +294,8 @@ it InvoiceNo fattura n|fattura no|n fattura|numero fattura|fattura numero|fattur
 it ReceiptNo scontrino n|scontrino no|scontrino|numero scontrino|ricevuta n|ricevuta no|ricevuta|ricevuta fiscale|n scontrino|scontrino nr|scontrino fiscale n|ricevuta fiscale n|n documento|n ricevuta
 it SerialNo transazione|n transazione|operazione n
 it InvoiceWord documento commerciale|fattura immediata
-it Other ordine|n ordine|ordine n|numero ordine|tavolo|tavolo n|cameriere|cassa|cassiere|operatore|p iva|partita iva|p i|c f|cod fisc|codice fiscale|telefono|cliente|negozio|rea|cassa n|punto vendita|comanda n|rt|matricola rt|codice lotteria|numero verde|cap soc|azzeramento|reg imprese|via|addetto|turno|sede legale
+it Order ordine|n ordine|ordine n|numero ordine|comanda n|turno
+it Other tavolo|tavolo n|cameriere|cassa|cassiere|operatore|p iva|partita iva|p i|c f|cod fisc|codice fiscale|telefono|cliente|negozio|rea|cassa n|punto vendita|rt|matricola rt|codice lotteria|numero verde|cap soc|azzeramento|reg imprese|via|addetto|sede legale
 it Date ora|data ora|data documento|data e ora|data
 it PrintTime stampato il|data stampa|ristampato il
 it CustomerCopy copia cliente
@@ -296,7 +304,7 @@ it Refund reso|nota di credito|rimborso|annullo|annullato|annullamento|documento
 it Policy cambio merce|entro|giorni|presentare|non si effettuano|si effettuano|conservare|esibire|grazie
 it Report chiusura giornaliera|chiusura|rapporto|chiusura cassa|chiusura fiscale|lettura giornaliera|lettura x|chiusura z|rapporto finanziario|rapporto z|incasso giornaliero|corrispettivi|fondo cassa
 it Kitchen cucina|comanda cucina|ordine cucina
-it PreBill preventivo|preconto|pre conto|proforma|estratto conto|bolla|ddt
+it PreBill offerta|preventivo|preconto|pre conto|proforma|estratto conto|bolla|ddt
 it Check conto
 fa Grand قابل پرداخت|مبلغ قابل پرداخت|جمع کل فاکتور|مبلغ نهایی|خالص پرداختی|جمع نهایی|مبلغ کل فاکتور|جمع قابل پرداخت|خالص فاکتور|مبلغ خالص|قیمت نهایی|مبلغ کل قابل پرداخت|جمع کل قابل پرداخت|خالص قابل پرداخت|مبلغ پرداختی
 fa Total جمع کل|جمع|مبلغ کل|مجموع کل|جمع فاکتور|کل مبلغ|جمع مبلغ|قیمت کل
@@ -321,7 +329,8 @@ fa SerialNo شماره تراکنش|شماره پیگیری|شماره سریا�
 fa InvoiceWord فاکتور|فاکتور فروش|صورتحساب|صورت حساب|فاکتور فروش کالا
 fa ReceiptWord رسید|رسید فروش
 fa No شماره|ش
-fa Other شماره سفارش|سفارش|سفارش شماره|میز|شماره میز|صندوق دار|صندوقدار|کاربر|فروشنده|گارسون|مشتری|نام مشتری|کد مشتری|کد اقتصادی|شماره اقتصادی|شناسه ملی|شماره ثبت|تلفن|تلفن همراه|موبایل|همراه|شعبه|ترمینال|کد پستی|شماره نوبت|نوبت|شماره پایانه|پذیرنده|آدرس|اشتراک|شماره اشتراک|کد رهگیری|شیفت
+fa Order شماره سفارش|سفارش|سفارش شماره|شماره نوبت|نوبت
+fa Other میز|شماره میز|صندوق دار|صندوقدار|کاربر|فروشنده|گارسون|مشتری|نام مشتری|کد مشتری|کد اقتصادی|شماره اقتصادی|شناسه ملی|شماره ثبت|تلفن|تلفن همراه|موبایل|همراه|شعبه|ترمینال|کد پستی|شماره پایانه|پذیرنده|آدرس|اشتراک|شماره اشتراک|کد رهگیری|شیفت
 fa Date تاریخ|ساعت|زمان|تاریخ فاکتور|تاریخ و ساعت
 fa PrintTime تاریخ چاپ|زمان چاپ|ساعت چاپ
 fa CustomerCopy نسخه مشتری
@@ -350,7 +359,8 @@ ur InvoiceNo بل نمبر|انوائس نمبر|انوائس
 ur ReceiptNo رسید نمبر|پرچی نمبر|سلپ نمبر
 ur InvoiceWord بل|کیش میمو|کیش بل
 ur No نمبر
-ur Other آرڈر نمبر|آرڈر|ٹیبل نمبر|ٹیبل|کیشیئر|کیشیر|ویٹر|گاہک|گاہک کا نام|فون|فون نمبر|موبائل|موبائل نمبر|برانچ|ٹوکن|ٹوکن نمبر|این ٹی این|کسٹمر|سیلزمین|پتہ|کاؤنٹر
+ur Order آرڈر نمبر|آرڈر|ٹوکن|ٹوکن نمبر
+ur Other ٹیبل نمبر|ٹیبل|کیشیئر|کیشیر|ویٹر|گاہک|گاہک کا نام|فون|فون نمبر|موبائل|موبائل نمبر|برانچ|این ٹی این|کسٹمر|سیلزمین|پتہ|کاؤنٹر
 ur Date تاریخ|وقت|مورخہ
 ur Copy نقل|دوبارہ پرنٹ|ڈپلیکیٹ|کاپی
 ur Refund واپسی|ریفنڈ|واپس شدہ|منسوخ|واپسی بل
@@ -374,7 +384,8 @@ ku Item کاڵا|نرخ|بابەت|ناوی کاڵا|جۆر|نرخی تاک
 ku InvoiceNo ژمارەی پسوولە|ژمارەی وەسڵ|پسوولەی ژمارە|ژ پسوولە|ژ وەسڵ|ژمارە پسوولە|ژمارە وەسڵ|وەسڵی ژمارە|پسولە ژمارە|ژمارەی پسولە|ژمارەی فاتورە
 ku InvoiceWord پسوولە|وەسڵ|پسولە|فاتوورە|وەسڵی فرۆشتن|پسوولەی فرۆشتن
 ku No ژمارە|ژمارەی|ژ
-ku Other ژمارەی داواکاری|داواکاری|مێز|ژمارەی مێز|کاشێر|کاشیەر|کڕیار|ناوی کڕیار|تەلەفۆن|مۆبایل|لق|فرۆشیار|بەکارهێنەر|ژمارەی مۆبایل|ناونیشان|ژمارەی تەلەفۆن
+ku Order ژمارەی داواکاری|داواکاری
+ku Other مێز|ژمارەی مێز|کاشێر|کاشیەر|کڕیار|ناوی کڕیار|تەلەفۆن|مۆبایل|لق|فرۆشیار|بەکارهێنەر|ژمارەی مۆبایل|ناونیشان|ژمارەی تەلەفۆن
 ku Date بەروار|کات|ڕێکەوت|ڕۆژ|کاتژمێر|بەرواری پسوولە
 ku Copy کۆپی|دووبارە چاپکراو|چاپی دووبارە
 ku Refund گەڕاندنەوە|گەڕێنراوە|گەڕاندنەوەی کاڵا|هەڵوەشاوە|پسوولەی گەڕاندنەوە
@@ -404,7 +415,8 @@ id ReceiptNo no struk|nomor struk|no nota|nomor nota|no resit|nombor resit|nota 
 id SerialNo no transaksi|nomor transaksi|no trx|id transaksi|transaksi|kode transaksi|no urut|no rujukan|no trans|nombor transaksi|no referensi|no ref
 id InvoiceWord faktur|invois|bil|invois cukai|invois cukai ringkas|faktur penjualan|faktur pajak
 id No nomor|nombor|nomer
-id Other meja|no meja|nomor meja|kasir|juruwang|pesanan|no pesanan|nomor pesanan|no order|no antrian|antrian|nomor antrian|no giliran|giliran|pelayan|pelanggan|nama pelanggan|npwp|no telp|telp|telepon|hp|no hp|cabang|cawangan|toko|kedai|no cukai|no gst|no pendaftaran|no syarikat|no sst|id kasir|mesin|no mesin|alamat|no member|jurujual|no kasir|nib|pramusaji|ref bank|no kad
+id Order pesanan|no pesanan|nomor pesanan|no order|no antrian|antrian|nomor antrian|no giliran|giliran
+id Other meja|no meja|nomor meja|kasir|juruwang|pelayan|pelanggan|nama pelanggan|npwp|no telp|telp|telepon|hp|no hp|cabang|cawangan|toko|kedai|no cukai|no gst|no pendaftaran|no syarikat|no sst|id kasir|mesin|no mesin|alamat|no member|jurujual|no kasir|nib|pramusaji|ref bank|no kad
 id Date tarikh|tanggal|tgl|jam|masa|waktu|tarikh masa|tgl jam|tanggal jam|tgl transaksi|tarikh invois|masa keluar
 id PrintTime dicetak|tanggal cetak|waktu cetak|dicetak pada|tarikh cetak|tgl cetak|cetak pada
 id CustomerCopy salinan pelanggan
@@ -435,7 +447,8 @@ hi InvoiceNo बिल नंबर|बिल नं|बिल संख्य�
 hi ReceiptNo रसीद नंबर|रसीद नं|रसीद संख्या|रसीद क्रमांक|पर्ची नंबर
 hi InvoiceWord बिल|चालान|इनवॉइस|कर बीजक|कैश मेमो|बीजक|टैक्स इनवॉइस
 hi No नंबर|नं|संख्या|क्रमांक
-hi Other ऑर्डर नंबर|ऑर्डर|ऑर्डर नं|टेबल|टेबल नंबर|टेबल नं|कैशियर|वेटर|ग्राहक|फोन|फ़ोन|मोबाइल|मोबाइल नंबर|दूरभाष|शाखा|टोकन|टोकन नंबर|जीएसटीआईएन|जीएसटी नंबर|जीएसटी नं|काउंटर|ग्राहक का नाम
+hi Order ऑर्डर नंबर|ऑर्डर|ऑर्डर नं|टोकन|टोकन नंबर
+hi Other टेबल|टेबल नंबर|टेबल नं|कैशियर|वेटर|ग्राहक|फोन|फ़ोन|मोबाइल|मोबाइल नंबर|दूरभाष|शाखा|जीएसटीआईएन|जीएसटी नंबर|जीएसटी नं|काउंटर|ग्राहक का नाम
 hi Date तारीख|दिनांक|समय|तिथि|बिल दिनांक
 hi Copy प्रतिलिपि|डुप्लिकेट|दूसरी प्रति
 hi Refund वापसी|धनवापसी|रिफंड|रद्द|क्रेडिट नोट
@@ -466,7 +479,8 @@ ru ReceiptNo документ no|номер документа|док no|кви�
 ru SerialNo операция no|номер операции|транзакция|no операции
 ru InvoiceWord кассовый чек|товарный чек|счет|кассовый чек приход
 ru No номер
-ru Other заказ no|заказ|номер заказа|стол|стол no|официант|кассир|касса|касса no|смена|смена no|инн|кпп|огрн|огрнип|зн ккт|рн ккт|фн|фпд|фп|ф п|ккт|зн|рн|фн no|телефон|тел|клиент|магазин|терминал|код авторизации|эл адр отправителя|место расчетов|адрес|оператор|продавец|сайт фнс|сно|менеджер|зал
+ru Order заказ no|заказ|номер заказа
+ru Other стол|стол no|официант|кассир|касса|касса no|смена|смена no|инн|кпп|огрн|огрнип|зн ккт|рн ккт|фн|фпд|фп|ф п|ккт|зн|рн|фн no|телефон|тел|клиент|магазин|терминал|код авторизации|эл адр отправителя|место расчетов|адрес|оператор|продавец|сайт фнс|сно|менеджер|зал
 ru Date дата|время|дата время|дата и время|дата чека|открыт|закрыт
 ru PrintTime напечатан|дата печати|время печати|распечатан
 ru CustomerCopy экземпляр клиента|копия покупателя

@@ -48,7 +48,8 @@ internal sealed class Arithmetic
     public Arithmetic(Sheet s)
     {
         _s = s;
-        FindFoot();
+        ItemsEnd = s.ItemsEnd;
+        Foot = s.Foot;
         foreach (var a in s.Amounts)
             if (a.Money && a.Units > 0 && !a.Negative && Payable(a.Role))
             {
@@ -91,35 +92,6 @@ internal sealed class Arithmetic
     {
         long usual = _s.Habit.Decimals switch { 2 => 1000, 3 => 250, _ => v >= 10_000_000 ? 500_000 : 50_000 };
         return Math.Log10(Math.Max(1.0, (double)v / Math.Max(1, Math.Min(g, usual)))) - Math.Log10(Math.Max(1, tries));
-    }
-
-    // ---- Where the items end ----
-
-    void FindFoot()
-    {
-        bool item = false;
-        for (int r = 0; r < _s.Rows.Count; r++)
-        {
-            foreach (var a in _s.ByRow[r])
-            {
-                if (a.Units == 0) continue;
-                if (SumRole(a.Role) && item) { Foot = r; break; }
-                if (a.Role == Role.None) item = true;
-            }
-            if (Foot >= 0) break;
-        }
-        if (Foot < 0)
-        {
-            // No total word: the first payment, tax or discount row after which nothing without a label follows.
-            for (int r = _s.Rows.Count - 1; r >= 0; r--)
-            {
-                if (_s.ByRow[r].Count == 0) continue;
-                if (_s.ByRow[r][0].Role == Role.None) break;
-                Foot = r;
-            }
-        }
-        int last = Foot < 0 ? _s.Rows.Count : Foot;
-        for (int r = 0; r < last; r++) if (_s.ByRow[r].Any(a => a.Role == Role.None && a.Units != 0)) ItemsEnd = r;
     }
 
     // ---- Items ----
@@ -244,7 +216,12 @@ internal sealed class Arithmetic
             for (int sign = 0; sign < (round == null || round.Negative ? 1 : 2); sign++)
             {
                 long v = round == null ? sum : sum + (sign == 0 ? round.Signed : -round.Units);
-                if (v == b.V) continue;
+                if (v == b.V)
+                {
+                    // «-1.50» and «+1.50»: the charges cancel out, and the total is the items' own sum again.
+                    if (_targets.TryGetValue(v, out var again) && again.Any(a => a.Row > lowest && a.Role is Role.Grand or Role.Total)) Add(kind, v, Luck(v, g, b.Tries * 4), name + " and charges that cancel out");
+                    continue;
+                }
                 if (!_targets.TryGetValue(v, out var at))
                 {
                     // Rounded without a word: 364999.68 printed as 365000.00. (OCR: it would hide a misread digit.)
@@ -261,7 +238,8 @@ internal sealed class Arithmetic
                 double luck = Luck(v, g, b.Tries * (1 << left) * (sign + 1));
                 for (int i = 0; i < n; i++) if ((mask >> i & 1) != 0) Used.Add((v, mods[i].Units));
                 Add(kind, v, luck, name + " with " + string.Join(", ", Enumerable.Range(0, n).Where(i => (mask >> i & 1) != 0).Select(i => mods[i].Role.ToString().ToLowerInvariant())), b.Tries <= 1 && left == 0 && sign == 0);
-                Step(b.V, v, luck);
+                // The base printed again as the total below those charges is no step to anything.
+                if (!(lowest >= 0 && _targets.TryGetValue(b.V, out var bases) && bases.Any(a => a.Row > lowest && !a.Borrowed && a.Role is Role.Grand or Role.Total))) Step(b.V, v, luck);
             }
         }
     }
@@ -534,6 +512,21 @@ internal sealed class Arithmetic
             if (!Free(p) && !PayRole(p.Role) || !Free(c) && c.Role != Role.Change || !Free(p) && !Free(c)) continue;
             if (c.Units > 0 && c.Units != v.Units && v.Units + c.Units == p.Units && Payable(v.Role)) Add(ProofKind.Pay, v.Units, Luck(v.Units, _s.Step, last.Count), "paid and change below");
         }
+    }
+
+    /// <summary>
+    /// What the paper says was paid cannot be for this total: a card or cash amount that neither is it, nor covers it with the
+    /// change, nor adds up to it.
+    /// </summary>
+    public bool PaidOther(long v)
+    {
+        var paid = _s.Amounts.Where(a => a.Money && PayRole(a.Role) && a.Units > 0 && !(a.Role == Role.Card && a.Decimals == 0 && a.Token.Text.Length == 4)).GroupBy(a => a.Units).Select(g => g.First()).Take(6).ToList();
+        if (paid.Count == 0 || paid.Any(p => Math.Abs(p.Units - v) <= _s.Grid)) return false;
+        var change = _s.Amounts.Where(a => a.Money && a.Role == Role.Change).Select(a => a.Units).Concat(new long[] { 0 }).Distinct().ToList();
+        long sum = paid.Sum(p => p.Units);
+        if (change.Any(c => Math.Abs(sum - c - v) <= _s.Grid || paid.Any(p => Math.Abs(p.Units - c - v) <= _s.Grid))) return false;
+        // Cash above the total with no change printed is usual; a card pays exactly.
+        return !(change.All(c => c == 0) && paid.Any(p => p.Role != Role.Card && p.Units > v));
     }
 
     /// <summary>

@@ -9,7 +9,7 @@ internal enum Role
     // Around amounts.
     Qty, Item, Incl, Excl, Summary,
     // Numbers of papers, and other numbers.
-    InvoiceNo, ReceiptNo, SerialNo, InvoiceWord, ReceiptWord, No, Other, Date, PrintTime,
+    InvoiceNo, ReceiptNo, SerialNo, InvoiceWord, ReceiptWord, No, Order, Other, Date, PrintTime,
     // The kind of paper.
     Copy, CustomerCopy, Refund, Policy, Report, Kitchen, PreBill, Check, Slip, Voucher,
 }

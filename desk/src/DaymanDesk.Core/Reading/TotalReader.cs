@@ -139,7 +139,11 @@ internal static class TotalReader
         if (!word && best.Word >= 1.4 && plain >= 1 && !order.Any(c => c != best && !c.Step && c.At.Any(a => a.Row > math.ItemsEnd && a.Role is Role.Grand or Role.Total or Role.Net or Role.Amount or Role.Sub))) word = true;
         if (!(best.Solid >= 1 && (word || best.Learned) || word && plain >= 2 || best.Solid >= 2 && best.Proven >= 2.2)) return false;
         bool paid = best.Proofs.TryGetValue(ProofKind.Pay, out var pay) && (pay.Strength >= Enough || pay.Plain);
-        if (!paid && (math.Bare.Contains(best.Value) || math.Loose(best.Value))) return false;
+        if (!paid && (math.Bare.Contains(best.Value) || math.Loose(best.Value) || math.PaidOther(best.Value))) return false;
+        // Without a word, a payment under its own word must agree.
+        if (!word && best.Word < 1.4 && !paid && s.Amounts.Any(a => a.Money && a.Units > 0 && a.Role is Role.Paid or Role.Cash or Role.Card)) return false;
+        // «OFFER 100% -4.000, BALANCE DUE 0.000»: nothing is payable.
+        if (s.Amounts.Any(a => a.Units == 0 && a.Role is Role.Grand or Role.Total && !a.Borrowed && a.Row > best.At.Min(x => x.Row)) && s.Amounts.Any(a => a.Role == Role.Discount && a.Units == best.Value)) return false;
         int row = best.At.Where(a => Word(a) >= 2.4).Select(a => a.Row).DefaultIfEmpty(best.At.Min(a => a.Row)).Min();
         foreach (var c in order)
         {

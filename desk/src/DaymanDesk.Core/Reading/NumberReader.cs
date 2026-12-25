@@ -13,6 +13,8 @@ internal sealed class NumberCandidate
     public string Key = "";
     /// <summary>Printed again elsewhere on the paper, or held by a barcode or a tax QR.</summary>
     public bool Twice;
+    /// <summary>The number of an order, a table's or a counter's: a human reads it as such.</summary>
+    public bool Order;
     /// <summary>A barcode or a tax QR holds it too.</summary>
     public bool Coded;
     public LearnedNumber? Learned;
@@ -81,12 +83,14 @@ internal static class NumberReader
         }
 
         // No label: the number that grew by small steps over the last papers, at one place.
-        var grown = all.Where(c => c.Rank > -1 && c.Learned is { Same: 0, Grew: >= 1 } l && (l.Grew >= 3 ? c.Text != l.Last : NumberCandidate.Growth(l.Last, c.Text) is > 0 and <= MaxStep))
+        // One or two digits may be anything (a count, a table). A place known well also gives the number of a reprint.
+        var grown = all.Where(c => c.Rank > -1 && c.Text.Count(char.IsDigit) >= 3 && c.Learned is { Same: 0, Grew: >= 1 } l
+                && (l.Grew >= 3 ? c.Text != l.Last || memory.Seen.Any(p => p.No == c.Text) : NumberCandidate.Growth(l.Last, c.Text) is > 0 and <= MaxStep || memory.Seen.Any(p => p.No == c.Text && !p.Made)))
             .OrderByDescending(c => c.Twice).ThenByDescending(c => c.Text.Count(char.IsDigit)).ThenByDescending(c => c.Learned!.Grew).ToList();
         if (grown.Count > 0) return Found(grown[0], s.Exact || Expected(grown[0], memory) || grown[0].Twice, "grows from paper to paper");
 
         // A barcode or a tax code that is also printed.
-        if (all.Where(c => c.Rank > -1 && c.Coded).OrderByDescending(c => c.Rank).FirstOrDefault() is { } coded) return Found(coded, true, "printed and in a code");
+        if (!all.Any(c => c.Order) && all.Where(c => c.Rank > -1 && c.Coded).OrderByDescending(c => c.Rank).FirstOrDefault() is { } coded) return Found(coded, true, "printed and in a code");
         return Made(content, "no number printed", s, total, day, memory.Numbered >= 3);
     }
 
@@ -116,7 +120,8 @@ internal static class NumberReader
             var row = s.Rows[i];
             string own = row.Static, above = wordy;
             if (own.Count(char.IsLetter) >= 2) wordy = own;
-            if (s.ByRow[i].Any(a => a.Decimals > 0 || a.Token.Text.IndexOfAny(PageText.Seps) > 0 || a.Role != Role.None)) continue; // an item, a total
+            // An item, a total.
+            if (i >= s.FirstItem && i <= s.ItemsEnd && s.FirstItem >= 0 || s.ByRow[i].Any(a => a.Decimals > 0 || a.Token.Text.IndexOfAny(PageText.Seps) > 0 || a.Role != Role.None)) continue;
             int nth = 0;
             for (int k = 0; k < row.Tokens.Count; k++)
             {
@@ -128,6 +133,7 @@ internal static class NumberReader
                 var c = new NumberCandidate { Token = t };
                 bool fromAbove;
                 (c.Rank, fromAbove) = Rank(s, i, k);
+                c.Order = s.Hits[i].LastOrDefault(h => h.To < k).Role == Role.Order;
                 if (codes.Seller != null && Plain(c.Text) == codes.Seller || c.Rank == 3 && fromAbove && c.Text.Length >= 13 && c.Text.All(char.IsDigit)) c.Rank = -1;
                 string at = fromAbove ? "^" + s.Rows[i - 1].Static + "|" + ColumnOf(s, i, k) : own.Count(char.IsLetter) >= 2 ? own + "|" + nth : own + "^" + above + "|" + nth;
                 int o = ordinals.TryGetValue(at, out int n) ? n : 0;
@@ -168,18 +174,20 @@ internal static class NumberReader
                 if (tokens[i].Kind is TokenKind.Number or TokenKind.Code or TokenKind.Date or TokenKind.Time) { words = 9; break; }
                 if (tokens[i].Kind == TokenKind.Word) words++;
             }
-            if (words <= 1) return (Worth(s, r, hits, l, tokens[k].Hash), false);
-            return (0, false);
+            // «Keep this receipt for 30 days» is no number.
+            if (hits.Any(h => h.Role == Role.Policy)) return (0, false);
+            double w = Worth(s, r, hits, l, tokens[k].Hash);
+            return words <= (l.Role is Role.InvoiceNo or Role.No || w < 0 ? 1 : 0) ? (w, false) : (0, false);
         }
         if (tokens[k].Hash) return (Title(s, r) > 0 ? 3 : 1, false);
         if (hits.Count > 0 && hits[0].From > k && !tokens.Skip(k + 1).Take(hits[0].From - k - 1).Any(t => t.Kind != TokenKind.Mark))
         {
             // «10432  Invoice No»: the label after its number.
-            double w = Worth(s, r, hits, hits[0], false);
-            if (w >= 2.5) return (w - 0.5, false);
+            double after = Worth(s, r, hits, hits[0], false);
+            if (after >= 2.5) return (after - 0.5, false);
         }
         // The row above holds the labels.
-        if (r > 0 && !tokens.Any(t => t.Kind == TokenKind.Word && t.Canon.Length > 1 && s.Hits[r].Count > 0) && s.Hits[r - 1].Count > 0 && !s.Rows[r - 1].Tokens.Any(t => t.Kind is TokenKind.Number or TokenKind.Code or TokenKind.Date)
+        if (r > 0 && hits.Count == 0 && (s.Hits[r - 1].Count >= 2 || !tokens.Any(t => t.Kind == TokenKind.Word && t.Canon.Length > 1)) && s.Hits[r - 1].Count > 0 && !s.Rows[r - 1].Tokens.Any(t => t.Kind is TokenKind.Number or TokenKind.Code or TokenKind.Date)
             && s.Rows[r - 1].Top + 3.5 * s.Rows[r - 1].Height >= s.Rows[r].Top)
         {
             int c = ColumnOf(s, r, k);
@@ -223,7 +231,10 @@ internal static class NumberReader
                 for (int i = hits.Count - 1; i >= 0; i--)
                     if (hits[i].To < l.From) return hits[i].Role is Role.InvoiceNo or Role.InvoiceWord or Role.Check ? 4 : hits[i].Role is Role.ReceiptWord or Role.ReceiptNo ? 3 : hits[i].Role is Role.Other or Role.Date ? -1 : 1;
                 double t = Title(s, r);
-                return t > 0 ? t : 1;
+                if (t > 0) return t;
+                // «NO. 009399/SARI/01» alone on its row, or beside the date: not a street's number.
+                return hits.All(h => h.Role is Role.No or Role.Date) && s.Rows[r].Tokens.Count(x => x.Kind is TokenKind.Number or TokenKind.Code) == 1
+                    && s.Rows[r].Tokens.All(x => x.Kind != TokenKind.Word || x.Canon.Length <= 2 || hits.Any(h => s.Rows[r].Tokens.IndexOf(x) >= h.From && s.Rows[r].Tokens.IndexOf(x) <= h.To)) ? 2.2 : 1;
             case Role.Refund or Role.Policy or Role.Copy or Role.CustomerCopy or Role.Incl or Role.Excl or Role.None: return 0;
             default: return -1;
         }
