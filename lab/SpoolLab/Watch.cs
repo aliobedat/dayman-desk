@@ -17,7 +17,8 @@ static class Watch
         var def = new P.PRINTER_DEFAULTS { DesiredAccess = 0x000F000C };
         if (!P.OpenPrinter(printer, out var h, ref def)) { Console.WriteLine("open: " + new Win32Exception().Message); return 1; }
         var ch = FindFirstPrinterChangeNotification(h, 0x0000FF00, 0, IntPtr.Zero);
-        Console.WriteLine($"watching {printer}, notification {ch}");
+        Console.WriteLine($"watching {printer}, notification {ch}, mode {mode}");
+        bool prio = mode == "slip99"; if (prio) mode = "slip";
         var sw = Stopwatch.StartNew(); var seen = new HashSet<uint>(); int order = 0; var first = new Dictionary<uint, double>();
         while (sw.Elapsed.TotalSeconds < seconds)
         {
@@ -38,7 +39,7 @@ static class Watch
                         var b = Encoding.ASCII.GetBytes($"QR for {j.pDocument} #{++order}\n");
                         P.OpenPrinter0(printer, out var hp, IntPtr.Zero);
                         int id = P.StartDocPrinter(hp, 1, new P.DOC_INFO_1 { pDocName = "Dayman QR " + j.JobId, pDataType = "RAW" });
-                        P.SetJob(hp, (uint)id, 0, IntPtr.Zero, 0);
+                        if (prio) Raise(hp, (uint)id);
                         P.StartPagePrinter(hp); P.WritePrinter(hp, b, b.Length, out _); P.EndPagePrinter(hp); P.EndDocPrinter(hp); P.ClosePrinter(hp);
                         Console.WriteLine($"[{sw.Elapsed.TotalMilliseconds:0}] slip job {id} queued");
                     }
@@ -52,6 +53,20 @@ static class Watch
         }
         Console.WriteLine($"left in the queue: {Jobs(h).Count}");
         return 0;
+    }
+
+    [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool GetJob(IntPtr h, uint id, uint level, IntPtr p, uint cb, out uint need);
+    static void Raise(IntPtr h, uint id)
+    {
+        GetJob(h, id, 1, IntPtr.Zero, 0, out uint need);
+        var mem = Marshal.AllocHGlobal((int)need + 512);
+        if (GetJob(h, id, 1, mem, need + 512, out _))
+        {
+            var j = (P.JOB_INFO_1)Marshal.PtrToStructure(mem, typeof(P.JOB_INFO_1)); j.Priority = 99; j.Position = 0;
+            var m2 = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(P.JOB_INFO_1))); Marshal.StructureToPtr(j, m2, false);
+            if (!P.SetJob(h, id, 1, m2, 0)) Console.WriteLine("raise: " + new Win32Exception().Message);
+        }
+        else Console.WriteLine("getjob: " + new Win32Exception().Message);
     }
 
     static List<P.JOB_INFO_1> Jobs(IntPtr h)
@@ -99,6 +114,39 @@ static class Sniff
         try { using var c = new TcpClient(); c.Connect(ip, port); var d = Encoding.ASCII.GetBytes("GET / HTTP/1.0\r\nX-Receipt: TOTAL 12.750\r\n\r\n"); c.GetStream().Write(d, 0, d.Length); c.GetStream().Read(new byte[1000], 0, 1000); } catch (Exception ex) { Console.WriteLine("connect: " + ex.Message); }
         Thread.Sleep(1500); stop = true; th.Join();
         Console.WriteLine($"sniff {local} -> {ip}:{port}: outgoing {outPk} packets, incoming {inPk}; saw the payload: {got.ToString().Contains("TOTAL 12.750")}");
+        return 0;
+    }
+}
+
+// Lab only: a network receipt printer that takes bytes slowly, as paper does, and says in which order things came out.
+static class SlowPrinter
+{
+    public static int Run(int port, int bytesPerSecond, int seconds)
+    {
+        var l = new TcpListener(IPAddress.Loopback, port); l.Server.ReceiveBufferSize = 4096; l.Start();
+        var sw = Stopwatch.StartNew(); var all = new StringBuilder();
+        while (sw.Elapsed.TotalSeconds < seconds)
+        {
+            if (!l.Pending()) { Thread.Sleep(20); continue; }
+            using var c = l.AcceptTcpClient(); c.ReceiveBufferSize = 4096; var s = c.GetStream(); s.ReadTimeout = 15000;
+            var b = new byte[Math.Max(256, bytesPerSecond / 20)]; int n, total = 0; var one = new StringBuilder();
+            try { while ((n = s.Read(b, 0, b.Length)) > 0) { one.Append(Encoding.ASCII.GetString(b, 0, n)); total += n; Thread.Sleep(1000 * n / bytesPerSecond); } } catch (Exception ex) { Console.WriteLine("printer read: " + ex.GetType().Name); }
+            var names = System.Text.RegularExpressions.Regex.Matches(one.ToString(), @"<<(.*?)>>|QR for (\S+)").Cast<System.Text.RegularExpressions.Match>().Select(m => m.Value);
+            Console.WriteLine($"   PAPER [{sw.Elapsed.TotalMilliseconds:0}] {total} B: {string.Join(" ", names)}");
+        }
+        return 0;
+    }
+
+    public static int Burst(string printer, int count, int size, int gapMs)
+    {
+        for (int i = 1; i <= count; i++)
+        {
+            var b = Encoding.ASCII.GetBytes($"<<RECEIPT{i}>>" + new string('x', size) + "\n");
+            P.OpenPrinter0(printer, out var h, IntPtr.Zero);
+            P.StartDocPrinter(h, 1, new P.DOC_INFO_1 { pDocName = "RECEIPT" + i, pDataType = "RAW" });
+            P.StartPagePrinter(h); P.WritePrinter(h, b, b.Length, out _); P.EndPagePrinter(h); P.EndDocPrinter(h); P.ClosePrinter(h);
+            if (gapMs > 0) Thread.Sleep(gapMs);
+        }
         return 0;
     }
 }

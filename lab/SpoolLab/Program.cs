@@ -72,6 +72,9 @@ static partial class Program
             case "html": Html(printer); break;
             case "watch": return Watch.Run(printer, a[2], int.Parse(a[3]));
             case "sniff": return Sniff.Run(a[1], int.Parse(a[2]));
+            case "slowprinter": return SlowPrinter.Run(int.Parse(a[1]), int.Parse(a[2]), int.Parse(a[3]));
+            case "burst": return SlowPrinter.Burst(printer, int.Parse(a[2]), int.Parse(a[3]), int.Parse(a[4]));
+            case "dump": return Dump(printer);
             case "read": return Read(printer, a[2]);
         }
         return 0;
@@ -127,6 +130,23 @@ static partial class Program
         if (!P.OpenPrinter0(printer, out var h, IntPtr.Zero)) throw new Win32Exception();
         P.StartDocPrinter(h, 1, new P.DOC_INFO_1 { pDocName = "raw", pDataType = "RAW" });
         P.StartPagePrinter(h); P.WritePrinter(h, data, data.Length, out _); P.EndPagePrinter(h); P.EndDocPrinter(h); P.ClosePrinter(h);
+    }
+
+    // The newest job as gzip + base64 in the log, to study it on another machine.
+    static int Dump(string printer)
+    {
+        P.OpenPrinter0(printer, out var h, IntPtr.Zero);
+        P.EnumJobs(h, 0, 200, 1, IntPtr.Zero, 0, out uint need, out _);
+        if (need == 0) { Console.WriteLine("no job"); return 1; }
+        var mem = Marshal.AllocHGlobal((int)need + 4096); P.EnumJobs(h, 0, 200, 1, mem, need + 4096, out _, out uint n);
+        var j = (P.JOB_INFO_1)Marshal.PtrToStructure(mem + ((int)n - 1) * Marshal.SizeOf(typeof(P.JOB_INFO_1)), typeof(P.JOB_INFO_1));
+        var d = ReadJob(printer, j.JobId, out _);
+        using var ms = new MemoryStream(); using (var gz = new System.IO.Compression.GZipStream(ms, System.IO.Compression.CompressionLevel.Optimal)) gz.Write(d, 0, d.Length);
+        var b64 = Convert.ToBase64String(ms.ToArray());
+        Console.WriteLine($"DUMP {j.pDocument} {d.Length}");
+        for (int i = 0; i < b64.Length; i += 2000) Console.WriteLine("D64 " + b64.Substring(i, Math.Min(2000, b64.Length - i)));
+        Console.WriteLine("DUMPEND");
+        return 0;
     }
 
     // The usual way an RDLC report prints silently: the page is an EMF, played on the printer.

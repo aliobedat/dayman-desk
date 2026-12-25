@@ -3,49 +3,37 @@ $ErrorActionPreference = 'Continue'
 Set-Service Spooler -StartupType Automatic; Start-Service Spooler
 New-Item -ItemType Directory -Force C:\lab | Out-Null
 $lab = (Resolve-Path lab/out/SpoolLab.exe).Path
-$want = @{ 'LAB V3' = 'MS Publisher Imagesetter'; 'LAB TEXT' = 'Generic / Text Only'; 'LAB V4' = 'Microsoft PCL6 Class Driver' }
-foreach ($n in $want.Keys) {
-  Add-PrinterDriver -Name $want[$n]; $port = "C:\lab\$($n -replace ' ','_').prn"; Add-PrinterPort -Name $port
-  Add-Printer -Name $n -DriverName $want[$n] -PortName $port; Set-Printer -Name $n -KeepPrintedJobs $true
+Add-PrinterDriver -Name 'Generic / Text Only'; Add-PrinterDriver -Name 'MS Publisher Imagesetter'
+Add-PrinterPort -Name 'SLOW' -PrinterHostAddress 127.0.0.1 -PortNumber 9155
+Add-Printer -Name 'LAB SLOW' -DriverName 'Generic / Text Only' -PortName 'SLOW'; Set-Printer -Name 'LAB SLOW' -KeepPrintedJobs $true
+Add-PrinterPort -Name 'C:\lab\v3.prn'; Add-Printer -Name 'LAB V3' -DriverName 'MS Publisher Imagesetter' -PortName 'C:\lab\v3.prn'; Set-Printer -Name 'LAB V3' -KeepPrintedJobs $true
+foreach ($mode in 'slip', 'slip99') {
+  foreach ($gap in 0, 40) {
+    Write-Host "===== SLOW PRINTER, 5 receipts of 6 KB, $gap ms apart, $mode"
+    $prn = Start-Process $lab -ArgumentList 'slowprinter', '9155', '6000', '20' -PassThru -NoNewWindow
+    $w = Start-Process $lab -ArgumentList 'watch', '"LAB SLOW"', $mode, '18' -PassThru -NoNewWindow
+    Start-Sleep 3
+    & $lab burst 'LAB SLOW' 5 6000 $gap
+    $w.WaitForExit(); $prn.WaitForExit()
+    Get-PrintJob -PrinterName 'LAB SLOW' | Remove-PrintJob
+  }
 }
-javac -encoding UTF-8 -d C:\lab lab/Receipt.java
+Write-Host "===== WATCHER DEAD: the attribute is on and nobody reads"
+$prn = Start-Process $lab -ArgumentList 'slowprinter', '9155', '60000', '8' -PassThru -NoNewWindow
+Start-Sleep 1; & $lab burst 'LAB SLOW' 3 2000 0; $prn.WaitForExit()
+Get-PrintJob -PrinterName 'LAB SLOW' | Format-Table Id, DocumentName, JobStatus, Size | Out-String | Write-Host
+Get-PrintJob -PrinterName 'LAB SLOW' | Remove-PrintJob
+Write-Host "===== PRINT DIRECTLY"
+$wmi = Get-WmiObject Win32_Printer | Where-Object Name -eq 'LAB SLOW'
+$wmi.Direct = $true; try { $wmi.Put() | Out-Null } catch { Write-Host "direct: $_" }
+$wmi = Get-WmiObject Win32_Printer | Where-Object Name -eq 'LAB SLOW'; Write-Host "direct $($wmi.Direct) keep $($wmi.KeepPrintedJobs) attributes $($wmi.Attributes)"
+$prn = Start-Process $lab -ArgumentList 'slowprinter', '9155', '60000', '8' -PassThru -NoNewWindow
+Start-Sleep 1; & $lab burst 'LAB SLOW' 1 2000 0; $prn.WaitForExit()
+Get-PrintJob -PrinterName 'LAB SLOW' | Format-Table Id, DocumentName, JobStatus, Size | Out-String | Write-Host
+Write-Host "===== BROWSER DUMP"
 Copy-Item lab/r.html C:\lab\r.html
-foreach ($n in 'LAB V3', 'LAB V4') {
-  Write-Host "===== $n"
-  foreach ($c in 'metafile', 'ansi1256', 'html') {
-    $pr = Start-Process $lab -ArgumentList $c, "`"$n`"" -PassThru -NoNewWindow -RedirectStandardError "C:\lab\err.txt"
-    if (-not $pr.WaitForExit(40000)) { $pr.Kill(); Write-Host "  $c : timeout" } elseif ($pr.ExitCode -ne 0) { Write-Host "  $c : exit $($pr.ExitCode)"; Get-Content C:\lab\err.txt | Select-Object -First 5 | Write-Host }
-  }
-  java -cp C:\lab Receipt $n
-  (New-Object -ComObject WScript.Network).SetDefaultPrinter($n)
-  foreach ($b in "$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe") {
-    if (-not (Test-Path $b)) { Write-Host "no $b"; continue }
-    $u = "C:\lab\u$(Get-Random)"
-    $pr = Start-Process $b -ArgumentList '--kiosk-printing', '--no-first-run', '--no-default-browser-check', "--user-data-dir=$u", 'file:///C:/lab/r.html' -PassThru
-    Start-Sleep 14; Get-Process chrome, msedge -ErrorAction SilentlyContinue | Stop-Process -Force
-  }
-  Start-Sleep 2
-  & $lab read $n "C:\lab\spl\$($n -replace ' ','_')"
-}
-foreach ($n in 'LAB V3', 'LAB TEXT', 'LAB V4') {
-  Write-Host "===== WATCH $n"
-  Get-PrintJob -PrinterName $n | Remove-PrintJob
-  $w = Start-Process $lab -ArgumentList 'watch', "`"$n`"", 'slip', '16' -PassThru -NoNewWindow
-  Start-Sleep 3
-  # three receipts back to back, as in a rush
-  1..3 | ForEach-Object { & $lab ($(if ($n -eq 'LAB TEXT') { 'raw' } else { 'gdiplus' })) $n }
-  $w.WaitForExit()
-  Get-ChildItem "C:\lab\$($n -replace ' ','_').prn" | Format-Table Length | Out-String | Write-Host
-}
-Write-Host "===== SNIFF"
-& $lab sniff example.com 80
-Write-Host "===== ATTRIBUTES"
-foreach ($n in 'LAB V3', 'LAB V4') {
-  $p = Get-WmiObject Win32_Printer | Where-Object Name -eq $n
-  Write-Host "$n attributes $($p.Attributes) rawonly $($p.RawOnly) direct $($p.Direct) keep $($p.KeepPrintedJobs)"
-  $p.RawOnly = $true; try { $p.Put() | Out-Null } catch { Write-Host "rawonly: $_" }
-  Get-PrintJob -PrinterName $n | Remove-PrintJob
-  & $lab gdiplus $n; Start-Sleep 2; Write-Host "with RawOnly:"; & $lab read $n C:\lab\spl\rawonly | Select-Object -First 8
-  $p.RawOnly = $false; $p.Put() | Out-Null
-}
+(New-Object -ComObject WScript.Network).SetDefaultPrinter('LAB V3')
+Start-Process "$env:ProgramFiles\Google\Chrome\Application\chrome.exe" -ArgumentList '--kiosk-printing', '--no-first-run', '--no-default-browser-check', '--user-data-dir=C:\lab\u1', 'file:///C:/lab/r.html'
+Start-Sleep 14; Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force
+& $lab dump 'LAB V3'
 exit 0
