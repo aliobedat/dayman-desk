@@ -39,15 +39,30 @@ internal sealed class Sheet
                 if (n <= words + 1) continue;
                 (rows, words, repair) = (fixedRows, n, fix);
             }
+        if (page.Exact) Once(rows);
         Money.SplitItems(rows);
         var r = new List<Sheet> { Make(page, rows, shopDecimals) };
         if (rows.Any(x => x.Tokens.Any(t => t.Spaced)))
         {
             var split = PageText.Read(page, repair);
+            if (page.Exact) Once(split);
             Money.SplitSpaced(split);
             r.Add(Make(page, split, shopDecimals));
         }
         return r;
+    }
+
+    /// <summary>The customer's copy and the shop's in one job: the second one is left out.</summary>
+    static void Once(List<TextRow> rows)
+    {
+        int n = rows.Count;
+        for (int k = Math.Max(4, n / 2 - 2); k <= n / 2 + 2 && k < n; k++)
+        {
+            int all = Math.Min(k, n - k);
+            if (Enumerable.Range(0, all).Count(i => rows[i].Text == rows[k + i].Text) * 10 < all * 9) continue;
+            rows.RemoveRange(k, n - k);
+            return;
+        }
     }
 
     /// <summary>How many phrases of the lexicon the rows show (words of 3 letters or more).</summary>
@@ -141,7 +156,8 @@ internal sealed class Sheet
         foreach (var a in Amounts)
         {
             if (a.Role == Role.Round && a.Units > RoundLimit(top)) a.Role = a.Units * 2 >= top ? Role.Grand : Role.None;
-            else if (a.Role == Role.None && a.Money && a.Row > first && ByRow[a.Row].Count == 1 && a.Units > 0 && a.Units < Grid && !Rows[a.Row].HasWords) a.Role = Role.Round;
+            else if (a.Role == Role.None && a.Money && a.Row > first && ByRow[a.Row].Count == 1 && a.Units > 0 && a.Units < Grid && !Rows[a.Row].HasWords
+                && ByRow.Skip(a.Row + 1).FirstOrDefault(b => b.Count > 0) is { } next && (Sum(next[0].Role) || next[0].Role is Role.Paid or Role.Cash or Role.Card)) a.Role = Role.Round;
         }
     }
 
