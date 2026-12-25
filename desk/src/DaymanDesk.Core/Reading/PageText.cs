@@ -51,13 +51,14 @@ internal sealed class TextRow
 /// <summary>Cuts a page into words and numbers, whatever its alphabet and digits.</summary>
 internal static class PageText
 {
-    public static List<TextRow> Read(ReceiptPage page)
+    /// <summary>repair: puts right what a print path did to the letters (TextRepair), null to read them as they came.</summary>
+    public static List<TextRow> Read(ReceiptPage page, Func<string, string>? repair = null)
     {
         var from = new Dictionary<TextRun, int>();
         for (int i = 0; i < page.Rows.Count; i++) foreach (var r in page.Rows[i]) from[r] = i;
         var groups = Group(page.Runs);
         var rows = new List<TextRow>(groups.Count);
-        int[] lean = groups.Select(Lean).ToArray();
+        int[] lean = groups.Select(g => Lean(g, repair)).ToArray();
         // A row of numbers only runs the way the page does: in an Arabic table the line's total is its leftmost number.
         bool rtlPage = lean.Count(l => l > 0) > lean.Count(l => l < 0);
         for (int i = 0; i < groups.Count; i++)
@@ -66,16 +67,14 @@ internal static class PageText
             var row = new TextRow { Index = i, Top = runs.Min(r => r.Y), Height = runs.Max(r => r.Height) };
             row.Rtl = lean[i] > 0 || lean[i] == 0 && rtlPage;
             var texts = new List<string>();
-            foreach (var r in row.Rtl ? Enumerable.Reverse(runs) : runs)
+            var pieces = Join(runs, repair, from);
+            if (row.Rtl) pieces.Reverse();
+            foreach (var piece in pieces)
             {
-                string s = Fold(r.Text);
-                if (s.Length > 400) s = s.Substring(0, 400); // no receipt has such a piece: garbage
-                int at = row.Tokens.Count;
-                Cut(s, r, row);
-                for (; at < row.Tokens.Count; at++) row.Tokens[at].PageRow = from.TryGetValue(r, out int pr) ? pr : 0;
-                texts.Add(s);
+                Cut(piece, row);
+                texts.Add(piece.Text);
             }
-            Join(row);
+            Neighbours(row);
             row.Text = string.Join("  ", texts);
             row.Static = StaticKey(row.Text);
             rows.Add(row);
@@ -119,16 +118,84 @@ internal static class PageText
     }
 
     /// <summary>1 when a row's letters run right to left, -1 left to right, 0 when it has none but a currency or an «x».</summary>
-    static int Lean(List<TextRun> runs)
+    static int Lean(List<TextRun> runs, Func<string, string>? repair)
     {
         int rtl = 0, ltr = 0;
         foreach (var r in runs)
         {
-            int a = r.Text.Count(IsRtl), b = r.Text.Count(c => char.IsLetter(c) && !IsRtl(c));
+            string t = repair == null ? r.Text : repair(r.Text);
+            int a = t.Count(IsRtl), b = t.Count(c => char.IsLetter(c) && !IsRtl(c));
             rtl += a;
-            if (b > 3 || b > 0 && !Lexicon.IsCurrency(new string(r.Text.Where(char.IsLetter).ToArray())) && b > 1) ltr += b;
+            if (b > 3 || b > 1 && !Lexicon.IsCurrency(new string(t.Where(char.IsLetter).ToArray()))) ltr += b;
         }
         return rtl > ltr ? 1 : ltr > 0 ? -1 : 0;
+    }
+
+    /// <summary>Folded text with the place of each of its letters.</summary>
+    sealed class Piece
+    {
+        public string Text = "";
+        public double[] Left = Array.Empty<double>(), Right = Array.Empty<double>();
+        public double Height;
+        public bool Bold, HasRtl, HasLtr;
+        public int PageRow;
+        public double X => Left.Length == 0 ? 0 : Left.Min();
+        public double End => Right.Length == 0 ? 0 : Right.Max();
+
+        public static Piece Of(TextRun r, string text, int pageRow)
+        {
+            var p = new Piece { Text = text, Height = r.Height, Bold = r.Bold, PageRow = pageRow, HasRtl = text.Any(IsRtl), HasLtr = text.Any(c => char.IsLetterOrDigit(c) && !IsRtl(c)) };
+            int rtl = text.Count(IsRtl), ltr = text.Count(c => char.IsLetter(c) && !IsRtl(c)), n = text.Length;
+            double step = n == 0 ? 0 : r.Width / n;
+            p.Left = new double[n];
+            p.Right = new double[n];
+            for (int i = 0; i < n; i++)
+            {
+                p.Left[i] = rtl > ltr ? r.Right - (i + 1) * step : r.X + i * step;
+                p.Right[i] = p.Left[i] + step;
+            }
+            return p;
+        }
+
+        /// <summary>a, then b, in reading order.</summary>
+        public static Piece Add(Piece a, Piece b, string between) => new()
+        {
+            Text = a.Text + between + b.Text,
+            Left = a.Left.Concat(between.Select(_ => Math.Min(a.End, b.End))).Concat(b.Left).ToArray(),
+            Right = a.Right.Concat(between.Select(_ => Math.Max(a.X, b.X))).Concat(b.Right).ToArray(),
+            Height = Math.Max(a.Height, b.Height), Bold = a.Bold && b.Bold, HasRtl = a.HasRtl || b.HasRtl, HasLtr = a.HasLtr || b.HasLtr, PageRow = a.PageRow,
+        };
+    }
+
+    /// <summary>
+    /// The pieces of a row, left to right. A print path may send a word letter by letter: what touches is one piece, the
+    /// parts of a number in the order of their places, Arabic ones from right to left. Digits a blank apart stay in one piece
+    /// too («1 234,50»).
+    /// </summary>
+    static List<Piece> Join(List<TextRun> runs, Func<string, string>? repair, Dictionary<TextRun, int> from)
+    {
+        var all = new List<Piece>(runs.Count);
+        foreach (var r in runs)
+        {
+            string t = Fold(repair == null ? r.Text : repair(r.Text));
+            if (t.Length > 400) t = t.Substring(0, 400); // no receipt has such a piece: garbage
+            all.Add(Piece.Of(r, t, from.TryGetValue(r, out int pr) ? pr : 0));
+        }
+        if (all.Count < 2) return all;
+        // Numbers and Latin first, then what touches an Arabic piece.
+        foreach (bool arabic in new[] { false, true })
+            for (int i = 0; i + 1 < all.Count;)
+            {
+                Piece a = all[i], b = all[i + 1];
+                double gap = b.X - a.End, h = Math.Min(a.Height, b.Height);
+                bool touch = gap < 0.13 * h && gap > -0.35 * h && Math.Max(a.Height, b.Height) < 1.6 * h && a.Text.Length > 0 && b.Text.Length > 0;
+                bool digits = gap >= 0.13 * h && gap < 0.5 * h && a.Text.Length is > 0 and <= 7 && a.Text.Length > 0 && char.IsDigit(a.Text[a.Text.Length - 1]) && b.Text.Length >= 3 && b.Text.Take(3).All(char.IsDigit);
+                bool mixed = a.HasRtl || b.HasRtl;
+                if (!(mixed ? arabic && touch : touch || digits)) { i++; continue; }
+                all[i] = mixed ? Piece.Add(b, a, "") : Piece.Add(a, b, touch ? "" : " ");
+                all.RemoveAt(i + 1);
+            }
+        return all;
     }
 
     static bool IsRtl(char c) => (c >= '\u0590' && c <= '\u08FF') || (c >= '\uFB1D' && c <= '\uFEFC');
@@ -212,16 +279,15 @@ internal static class PageText
         "كغ", "كغم", "كجم", "غم", "مل", "لتر", "سم", "مم", "ملم", "كيلو", "غرام", "جرام", "كلغ",
     };
 
-    static void Cut(string s, TextRun run, TextRow row)
+    static void Cut(Piece piece, TextRow row)
     {
-        int rtl = 0, ltr = 0;
-        foreach (char c in s) if (IsRtl(c)) rtl++; else if (char.IsLetter(c)) ltr++;
-        double step = s.Length == 0 ? 0 : run.Width / s.Length;
+        string s = piece.Text;
         int i = 0;
         Token Add(TokenKind kind, int a, int b, string? text = null)
         {
-            double x = rtl > ltr ? run.Right - b * step : run.X + a * step;
-            var t = new Token { Kind = kind, Text = text ?? s.Substring(a, b - a), Row = row.Index, X = x, Right = x + (b - a) * step, Height = run.Height, Bold = run.Bold };
+            double x = double.MaxValue, right = double.MinValue;
+            for (int k = a; k < b; k++) { x = Math.Min(x, piece.Left[k]); right = Math.Max(right, piece.Right[k]); }
+            var t = new Token { Kind = kind, Text = text ?? s.Substring(a, b - a), Row = row.Index, PageRow = piece.PageRow, X = x, Right = right, Height = piece.Height, Bold = piece.Bold };
             if (kind == TokenKind.Word) t.Canon = Canon(t.Text);
             row.Tokens.Add(t);
             return t;
@@ -373,7 +439,7 @@ internal static class PageText
     }
 
     /// <summary>What only the neighbours tell: a currency or a unit standing apart, «2 x 5.00», «12 31 00».</summary>
-    static void Join(TextRow row)
+    static void Neighbours(TextRow row)
     {
         var t = row.Tokens;
         for (int i = 0; i < t.Count; i++)

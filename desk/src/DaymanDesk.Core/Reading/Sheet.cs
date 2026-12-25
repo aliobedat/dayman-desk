@@ -25,14 +25,33 @@ internal sealed class Sheet
     public static List<Sheet> Read(ReceiptPage page, int? shopDecimals)
     {
         var rows = PageText.Read(page);
+        Func<string, string>? repair = null;
+        int words = Words(rows, page.Exact);
+        if (words < 4)
+            foreach (var fix in TextRepair.For(page))
+            {
+                var fixedRows = PageText.Read(page, fix);
+                int n = Words(fixedRows, page.Exact);
+                if (n <= words + 1) continue;
+                (rows, words, repair) = (fixedRows, n, fix);
+            }
         var r = new List<Sheet> { Make(page, rows, shopDecimals) };
         if (rows.Any(x => x.Tokens.Any(t => t.Spaced)))
         {
-            var split = PageText.Read(page);
+            var split = PageText.Read(page, repair);
             Money.SplitSpaced(split);
             r.Add(Make(page, split, shopDecimals));
         }
         return r;
+    }
+
+    /// <summary>How many phrases of the lexicon the rows show (words of 3 letters or more).</summary>
+    static int Words(List<TextRow> rows, bool exact)
+    {
+        int n = 0;
+        var hits = Lexicon.Find(rows, !exact, out _);
+        for (int r = 0; r < hits.Length; r++) n += hits[r].Count(h => rows[r].Tokens.Skip(h.From).Take(h.To - h.From + 1).Sum(t => t.Canon.Length) >= 3);
+        return n;
     }
 
     static Sheet Make(ReceiptPage page, List<TextRow> rows, int? shopDecimals)
