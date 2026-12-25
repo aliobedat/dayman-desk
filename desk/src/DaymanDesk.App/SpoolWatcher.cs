@@ -36,7 +36,7 @@ sealed class SpoolWatcher : IDisposable
         public bool Begun;
         /// <summary>
         /// Which paper of this printer it was to begin (0: not yet). Not the order they were sent in: Windows itself may print a later
-        /// document first (HeldSlip).
+        /// document first (QueuedSlip).
         /// </summary>
         public long Went;
         public bool Ours, Read;
@@ -64,27 +64,34 @@ sealed class SpoolWatcher : IDisposable
         public long Next;
         /// <summary>How many papers began to print, and the last of them (Known.Went) that left the queue.</summary>
         public long Went, LastGone;
-        /// <summary>The slips begun, by number (known before Windows shows their name), and whose they are.</summary>
-        public readonly Dictionary<uint, SpoolJob> Slips = new();
-        /// <summary>Drawn slips that have their place and are still empty: each is drawn when its receipt begins to print.</summary>
-        public readonly List<HeldSlip> Held = new();
+        /// <summary>The slips begun, by number (known before Windows shows their name).</summary>
+        public readonly Dictionary<uint, QueuedSlip> Slips = new();
+        /// <summary>A slip could not be decided on now: look again at once, not in a second.</summary>
+        public volatile bool Soon;
         /// <summary>The jobs handed on (number and time sent), newest last: a paper is read once, whatever Windows' lists say later.</summary>
         public readonly List<(uint Id, long Submitted)> Handed = new();
     }
 
     /// <summary>
-    /// Windows prints a drawn document whose page is written and that is not closed yet before everything that waits, when the
-    /// printer becomes free in that moment («start printing immediately»; desk/tests/SpoolE2E/Probe.cs shows it without Desk, on
-    /// Server 2022, 2025 and Windows 11). An empty document never jumps. So a drawn slip takes its place empty and is drawn only
-    /// when nothing but its own receipt is before it. Slips of ESC/POS bytes never jump and are written at once.
+    /// A slip waits paused in the queue, written to its end, and is let go only when nothing can come between it and its receipt
+    /// (Decide). Windows passes a paused job over at once, so it holds nobody up, and it can always be taken back: that is why a
+    /// slip that would be too late never comes out under another receipt.
+    /// Its place in the queue alone is not enough: when the printer becomes free, Windows prints a drawn document whose page is
+    /// written and that is not closed yet before everything that waits («start printing immediately»; desk/tests/SpoolE2E/Probe.cs
+    /// shows it without Desk, on Server 2022, 2025 and Windows 11). Jobs of bytes never jump.
     /// </summary>
-    sealed class HeldSlip
+    sealed class QueuedSlip
     {
-        public SlipJob Job = null!;
         public uint Id;
         public SpoolJob Receipt = null!;
         public Known Of = null!;
-        public int Taken;
+        /// <summary>Written and closed; let go; and whether PlaceSlip said yes to it already.</summary>
+        public bool Ready, Free, Told;
+        /// <summary>It came out under another paper after all.</summary>
+        public bool Wrong;
+        /// <summary>Why it was taken back.</summary>
+        public string? Lost;
+        public int Moves;
     }
 
     readonly ConfigStore _cfg;
@@ -156,7 +163,7 @@ sealed class SpoolWatcher : IDisposable
                 // The first 60 printers wake the thread at once, any other within a second.
                 var waiting = queues.Where(q => q.Change != IntPtr.Zero).Take(60).ToList();
                 var handles = new[] { _stop.SafeWaitHandle.DangerousGetHandle() }.Concat(waiting.Select(q => q.Change)).ToArray();
-                int hit = SpoolNative.Wait(handles, 1000);
+                int hit = SpoolNative.Wait(handles, queues.Any(q => q.Soon) ? 10u : 1000u);
                 if (hit == 0) break;
                 if (hit > 0) SpoolNative.NotifyAgain(waiting[hit - 1].Change); // asked again before looking: nothing is missed
             }
@@ -171,9 +178,7 @@ sealed class SpoolWatcher : IDisposable
         }
         foreach (var q in _queues.Values.ToList())
         {
-            List<HeldSlip> held;
-            lock (q.Lock) { held = q.Held.ToList(); q.Held.Clear(); }
-            foreach (var s in held) Lose(q, s, "the program stops");
+            TakeBack(q);
             Drop(q);
         }
         _queues.Clear();
@@ -354,93 +359,150 @@ sealed class SpoolWatcher : IDisposable
             WatchSwitch(q, j, k);
             if (j.Finished && (k.Ours || (k.Read && !q.KeptJobs))) SpoolNative.Delete(q.Handle, j.Id);
         }
-        WatchSlips(q, jobs);
+        try { foreach (var s in Tend(q, q.Handle)) Lost(s); }
+        catch (Win32Exception ex) { Once($"queue: «{q.Name}»: {ex.Message}"); return false; }
         return true;
     }
 
-    /// <summary>Slips whose receipt began to print are drawn; one that waits behind a newer paper is taken back before it comes out there.</summary>
-    void WatchSlips(PrinterQueue q, List<SpoolNative.Job> jobs)
+    /// <summary>
+    /// Lets slips go, holds them again or takes them back, by one look at the queue that is no older than a few milliseconds
+    /// (an older one is asked for again). Both threads come here; the lock is held, nothing prints under it. The slips taken back
+    /// that PlaceSlip had said yes to.
+    /// </summary>
+    List<SpoolJob> Tend(PrinterQueue q, IntPtr h)
     {
-        List<HeldSlip> now, gone;
-        var late = new List<(uint Id, SpoolJob Receipt)>();
-        lock (q.Lock)
-        {
-            now = q.Held.Where(s => s.Of.Begun).ToList();
-            // It left the queue and was never seen on the printer: cancelled there.
-            gone = q.Held.Where(s => !s.Of.Begun && !q.Jobs.Values.Contains(s.Of)).ToList();
-            q.Held.RemoveAll(s => now.Contains(s) || gone.Contains(s));
-            // (Slips that are written and wait.)
-            foreach (var j in jobs.Where(j => q.Slips.ContainsKey(j.Id) && !j.Has(SpoolNative.Printing | SpoolNative.Printed | SpoolNative.Complete | SpoolNative.Spooling | SpoolNative.Deleting)))
-            {
-                var receipt = q.Slips[j.Id];
-                if (AnotherWent(q, receipt)) { late.Add((j.Id, receipt)); continue; }
-                // Its receipt was printed before its turn: the slip goes to the front as well.
-                if (receipt.Of is Known { Went: > 0 } && jobs.Where(o => Paper(q, o)).Select(o => o.Position).DefaultIfEmpty(uint.MaxValue).Min() is var first && first < j.Position) SpoolNative.Move(q.Handle, j.Id, first);
-            }
-        }
-        foreach (var s in now) _ = Task.Run(() => Draw(q, s));
-        foreach (var s in gone) Lose(q, s, "its receipt was cancelled");
-        foreach (var (id, receipt) in late)
-        {
-            if (!SpoolNative.Delete(q.Handle, id)) continue;
-            lock (q.Lock) q.Slips.Remove(id);
-            _log.Warn($"slip: Windows printed another paper before slip {id}: taken back");
-            Lost(receipt);
-        }
+        // Between the look and the word to Windows nothing else should get this processor.
+        var me = Thread.CurrentThread;
+        var usual = me.Priority;
+        me.Priority = ThreadPriority.Highest;
+        try { return TendNow(q, h); }
+        finally { me.Priority = usual; }
     }
 
-    /// <summary>Another paper began after this receipt did. Under the queue's lock.</summary>
-    static bool AnotherWent(PrinterQueue q, SpoolJob receipt) =>
-        receipt.Of is Known { Went: > 0 and var went } && (q.LastGone > went || q.Jobs.Values.Any(k => !k.Ours && !k.Nothing && k.Read && k.Went > went));
+    List<SpoolJob> TendNow(PrinterQueue q, IntPtr h)
+    {
+        var lost = new List<SpoolJob>();
+        var said = new List<string>();
+        lock (q.Lock)
+        {
+            q.Soon = false;
+            for (int look = 0; q.Slips.Values.Any(s => s.Ready); look++)
+            {
+                if (look == 8) { q.Soon = true; break; } // a busy PC: the slips wait
+                var asked = System.Diagnostics.Stopwatch.StartNew();
+                var jobs = Listed(q, h);
+                bool again = false;
+                foreach (var s in q.Slips.Values.Where(s => s.Ready).ToList())
+                {
+                    if (jobs.FirstOrDefault(j => j.Id == s.Id) is not { } mine) continue;
+                    if (mine.Has(SpoolNative.Printed | SpoolNative.Complete)) continue;
+                    if (mine.Has(SpoolNative.Printing))
+                    {
+                        // One printer prints one job at a time: whatever began after the receipt began before this slip.
+                        if (!s.Wrong && Decide(q, jobs, s).Late != null)
+                        {
+                            s.Wrong = true;
+                            said.Add($"slip: {s.Id} for job {s.Receipt.Id} not printed: IT CAME OUT UNDER ANOTHER PAPER");
+                            SpoolNative.Delete(h, s.Id); // what is not on the paper yet
+                            if (s.Told) lost.Add(s.Receipt); else s.Lost = "under another paper";
+                            continue;
+                        }
+                        // Held again in the moment it began: a job paused on the printer would stop it.
+                        if (mine.Has(SpoolNative.Paused)) SpoolNative.Resume(h, s.Id);
+                        continue;
+                    }
+                    var (go, why) = Decide(q, jobs, s);
+                    if (why == null && go && !InPlace(q, jobs, s, mine, out uint to))
+                    {
+                        if (asked.ElapsedMilliseconds > Fresh) { again = true; break; }
+                        if (++s.Moves > 5) why = "Windows did not put it behind its receipt";
+                        else { SpoolNative.Move(h, s.Id, to); again = true; break; }
+                    }
+                    if (why != null)
+                    {
+                        SpoolNative.Delete(h, s.Id);
+                        q.Slips.Remove(s.Id);
+                        s.Lost = why;
+                        said.Add($"slip: {s.Id} for job {s.Receipt.Id} not printed: {why}");
+                        if (s.Told) lost.Add(s.Receipt);
+                    }
+                    else if (go != s.Free)
+                    {
+                        if (asked.ElapsedMilliseconds > Fresh) { again = true; break; }
+                        if (go ? SpoolNative.Resume(h, s.Id) : SpoolNative.Pause(h, s.Id)) s.Free = go;
+                        if (go) said.Add($"slip: behind its receipt, {s.Receipt.Since.ElapsedMilliseconds} ms after it was read (job {s.Receipt.Id}, slip {s.Id} at place {mine.Position})");
+                        again = true; // seen once more: what came in that moment
+                        break;
+                    }
+                }
+                if (!again) break;
+            }
+        }
+        foreach (var m in said) if (m.Contains(" not printed: ")) _log.Warn(m); else _log.Info(m);
+        return lost;
+    }
+
+    /// <summary>A look at the queue older than this is not acted on, in milliseconds.</summary>
+    const int Fresh = 8;
+
+    /// <summary>
+    /// Whether nothing can print between this slip and its receipt now, or why it is too late for good. Not sure: it waits.
+    /// Under the queue's lock.
+    /// </summary>
+    static (bool Go, string? Late) Decide(PrinterQueue q, List<SpoolNative.Job> jobs, QueuedSlip s)
+    {
+        var of = s.Of;
+        if (!of.Begun && of.Went == 0 && !q.Jobs.Values.Contains(of)) return (false, "its receipt was cancelled");
+        if (of.Went > 0)
+        {
+            var after = q.Jobs.Values.Where(k => !k.Ours && !k.Nothing && k.Went > of.Went).ToList();
+            if (q.LastGone > of.Went || after.Any(k => k.Read)) return (false, "a newer paper went first");
+            if (after.Count > 0) return (false, null); // not read yet: maybe only a drawer kick
+        }
+        var receipt = jobs.FirstOrDefault(j => q.Jobs.TryGetValue(j.Id, out var k) && k == of);
+        bool printed = of.Went > 0 && (receipt == null || receipt.Has(SpoolNative.Printed | SpoolNative.Complete));
+        var others = jobs.Where(j => Paper(q, j)).ToList();
+        // Its receipt has printed: a paper that waits complete goes in this moment, one that is still empty does not.
+        if (printed) return (others.All(j => j.Has(SpoolNative.Spooling | SpoolNative.Paused)), null);
+        // It prints, or waits: only a drawn document that is still open can come between.
+        return (others.All(j => !j.Has(SpoolNative.Spooling) || Bytes(j)) && (of.Went > 0 || Bytes(receipt)), null);
+    }
+
+    static bool Bytes(SpoolNative.Job? j) => j != null && j.Datatype.StartsWith("RAW", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>A paper that waits to be printed. Under the queue's lock.</summary>
     static bool Paper(PrinterQueue q, SpoolNative.Job j) =>
-        !j.Ours && !j.Has(SpoolNative.Printing | SpoolNative.Printed | SpoolNative.Complete) && q.Jobs.TryGetValue(j.Id, out var k) && !k.Ours && !k.Nothing;
+        !j.Ours && !j.Has(SpoolNative.Printing | SpoolNative.Printed | SpoolNative.Complete | SpoolNative.Deleting) && q.Jobs.TryGetValue(j.Id, out var k) && !k.Ours && !k.Nothing;
 
-    void Lose(PrinterQueue q, HeldSlip s, string why)
+    /// <summary>
+    /// Behind its receipt and before everything that waits after it. A receipt that Windows printed before its turn leaves older
+    /// ones waiting: then the slip goes before them too.
+    /// </summary>
+    static bool InPlace(PrinterQueue q, List<SpoolNative.Job> jobs, QueuedSlip s, SpoolNative.Job mine, out uint to)
     {
-        if (Interlocked.Exchange(ref s.Taken, 1) == 1) return;
-        s.Job.Dispose(); // (empty: nothing of it is printed)
-        try
+        var me = jobs.FirstOrDefault(j => q.Jobs.TryGetValue(j.Id, out var k) && k == s.Of && !j.Finished);
+        bool went = s.Of.Went > 0 || me == null;
+        var waiting = jobs.Where(j => Paper(q, j) && j != me && (went || j.Position > me!.Position)).ToList();
+        to = waiting.Count > 0 && went ? waiting.Min(j => j.Position) : me != null ? me.Position + 1 : mine.Position;
+        return (went || mine.Position > me!.Position) && waiting.All(j => j.Position > mine.Position);
+    }
+
+    /// <summary>The program stops: the slips that wait would wait for ever.</summary>
+    void TakeBack(PrinterQueue q)
+    {
+        List<QueuedSlip> waiting;
+        lock (q.Lock)
         {
-            var h = SpoolNative.Open(q.Name);
-            try { SpoolNative.Delete(h, s.Id); }
-            finally { SpoolNative.Close(h); }
+            waiting = q.Slips.Values.Where(s => !s.Free).ToList();
+            foreach (var s in waiting) { q.Slips.Remove(s.Id); s.Lost = "the program stops"; if (q.Handle != IntPtr.Zero) SpoolNative.Delete(q.Handle, s.Id); }
         }
-        catch (Win32Exception) { }
-        _log.Warn($"slip: {s.Id} for job {s.Receipt.Id} not printed: {why}");
-        Lost(s.Receipt);
+        foreach (var s in waiting) if (s.Told) Lost(s.Receipt);
     }
 
     void Lost(SpoolJob receipt)
     {
         try { SlipLost?.Invoke(receipt); }
         catch (Exception ex) { _log.Error("slip lost handler: " + ex.Message); }
-    }
-
-    /// <summary>Its receipt is on the printer: the slip that holds the place after it is drawn now.</summary>
-    void Draw(PrinterQueue q, HeldSlip s)
-    {
-        IntPtr h = IntPtr.Zero;
-        string? why = null;
-        try
-        {
-            h = SpoolNative.Open(q.Name);
-            if (!Place(q, h, s.Receipt, s.Id)) why = "a newer paper went first";
-            else if (!s.Job.Print()) why = "not written";
-            else if (TooLate(q, h, s.Receipt, s.Id, out var mine)) why = "a newer paper went while it was drawn";
-            else if (Interlocked.Exchange(ref s.Taken, 1) == 0)
-            {
-                s.Job.End();
-                s.Job.Dispose();
-                _log.Info($"slip: behind its receipt, {s.Receipt.Since.ElapsedMilliseconds} ms after it was read, drawn when it began to print (job {s.Receipt.Id}, slip {s.Id} at place {mine?.Position})");
-                q.SlipRaw = false;
-                return;
-            }
-        }
-        catch (Exception ex) when (ex is Win32Exception or ObjectDisposedException) { why = ex.Message; }
-        finally { SpoolNative.Close(h); }
-        Lose(q, s, why ?? "stopped");
     }
 
     void ReadJob(PrinterQueue q, SpoolNative.Job j, Known k)
@@ -467,6 +529,8 @@ sealed class SpoolWatcher : IDisposable
     /// </summary>
     static void SkipOld(PrinterQueue q, List<SpoolNative.Job> jobs)
     {
+        // A slip that still waited when the program was killed: its receipt gets it again below, if it is not printed yet.
+        foreach (var old in jobs.Where(j => j.Ours && j.Has(SpoolNative.Paused)).ToList()) { SpoolNative.Delete(q.Handle, old.Id); jobs.Remove(old); }
         lock (q.Lock)
             for (int i = 0; i < jobs.Count; i++)
                 if (q.Jobs.TryGetValue(jobs[i].Id, out var k) && (jobs[i].Finished || (i + 1 < jobs.Count && jobs[i + 1].Ours))) k.Read = true;
@@ -599,61 +663,46 @@ sealed class SpoolWatcher : IDisposable
     PrinterQueue? Find(string printer) => _live.FirstOrDefault(q => q.Name == printer);
 
     /// <summary>
-    /// Prints a slip right behind its receipt: the slip's job is moved to the place after the receipt before it holds
-    /// anything to print. False, with nothing of ours left in the queue, when a newer paper is on the printer already or
-    /// Windows did not put the slip there.
+    /// Puts a slip in the queue behind its receipt, where it waits until nothing can come between them (QueuedSlip). False, with
+    /// nothing of ours left in the queue, when a newer paper went already. One that is taken back later is told by SlipLost.
     /// </summary>
     public bool PlaceSlip(SpoolJob receipt, Slip slip)
     {
         var q = Find(receipt.Printer);
-        if (q == null) return false;
+        if (q == null || receipt.Of is not Known of) return false;
         IntPtr h = IntPtr.Zero;
-        uint id = 0;
         SlipJob? job = null;
+        var mine = new QueuedSlip { Receipt = receipt, Of = of };
         try
         {
             h = SpoolNative.Open(receipt.Printer);
+            lock (q.Lock)
+            {
+                var jobs = Listed(q, h);
+                if (Decide(q, jobs, mine).Late is { } late) { _log.Info($"slip: for job {receipt.Id} not printed: {late}"); return false; }
+            }
             bool raw = GoesRaw(q, slip);
-            if (TooLate(q, h, receipt, 0, out _)) { _log.Info("slip: a newer paper is on the printer: not printed"); return false; }
             job = raw ? new RawSlipJob(receipt.Printer, slip) : _slips.Drawn(receipt.Printer, slip);
-            id = job.Begin();
+            uint id = job.Begin();
             if (id == 0) { _log.Warn("slip: the printer did not take it"); return false; }
-            lock (q.Lock) q.Slips[id] = receipt;
-            if (!Place(q, h, receipt, id)) return false;
-            if (!raw)
-            {
-                var held = new HeldSlip { Job = job, Id = id, Receipt = receipt };
-                bool waits;
-                lock (q.Lock)
-                {
-                    waits = q.Jobs.TryGetValue(receipt.Id, out var of) && of.Order == receipt.Order && !of.Begun;
-                    if (waits) { held.Of = of!; q.Held.Add(held); }
-                }
-                if (waits)
-                {
-                    _log.Info($"slip: {id} has its place behind job {receipt.Id}, drawn when that prints");
-                    (id, job) = (0, null);
-                    return true;
-                }
-            }
+            lock (q.Lock) { mine.Id = id; q.Slips[id] = mine; }
+            // Paused while it is still empty: from its first page on it could be printed at any moment.
+            if (!SpoolNative.Pause(h, id)) { _log.Warn("slip: could not wait in the queue: " + new Win32Exception().Message); return false; }
             if (!job.Print()) { _log.Warn("slip: not written"); return false; }
-            if (TooLate(q, h, receipt, id, out _)) { _log.Info("slip: a newer paper went while it was written: not printed"); return false; }
             job.End();
-            // Windows could have begun a newer paper while the slip was written: then the slip waits behind it, and goes.
-            if (TooLate(q, h, receipt, id, out var mine) && mine is { } m && !m.Has(SpoolNative.Printing | SpoolNative.Printed | SpoolNative.Complete))
-            {
-                _log.Warn("slip: a newer paper went first: taken back");
-                return false;
-            }
-            id = 0;
             q.SlipRaw = raw;
-            _log.Info($"slip: behind its receipt, {receipt.Since.ElapsedMilliseconds} ms after it was read (job {receipt.Id}, slip {mine?.Id} at place {mine?.Position})");
-            return true;
+            lock (q.Lock) mine.Ready = true;
+            foreach (var other in Tend(q, h)) Lost(other);
+            lock (q.Lock) return mine.Told = mine.Lost == null;
         }
         catch (Win32Exception ex) { _log.Error("slip: " + ex.Message); return false; }
         finally
         {
-            if (id != 0) SpoolNative.Delete(h, id);
+            if (mine.Id != 0 && !mine.Told && mine.Lost == null)
+            {
+                lock (q.Lock) { q.Slips.Remove(mine.Id); mine.Lost = "not written"; }
+                SpoolNative.Delete(h, mine.Id);
+            }
             job?.Dispose();
             SpoolNative.Close(h);
         }
@@ -691,58 +740,6 @@ sealed class SpoolWatcher : IDisposable
         if (job.Begin() == 0 || !job.Print()) return false;
         job.End();
         return true;
-    }
-
-    /// <summary>Another paper began to print after this receipt did (or is gone from the queue already).</summary>
-    static bool TooLate(PrinterQueue q, IntPtr h, SpoolJob receipt, uint slip, out SpoolNative.Job? mine)
-    {
-        for (int i = 0; ; i++)
-        {
-            // An answer that took long is old news on a busy PC, and a slip under another receipt is the worst thing: asked again.
-            var asked = System.Diagnostics.Stopwatch.StartNew();
-            var jobs = Listed(q, h);
-            for (int again = 0; again < 3 && asked.ElapsedMilliseconds > 8; again++)
-            {
-                asked.Restart();
-                jobs = Listed(q, h);
-            }
-            mine = jobs.FirstOrDefault(j => j.Id == slip);
-            bool unread;
-            lock (q.Lock)
-            {
-                if (receipt.Of is not Known { Went: > 0 and var went }) return false; // not printed yet: its slip waits behind it, whatever else goes first
-                if (q.LastGone > went) return true;
-                var newer = q.Jobs.Values.Where(k => !k.Ours && !k.Nothing && k.Went > went).ToList();
-                if (newer.Count == 0) return false;
-                unread = newer.All(k => !k.Read);
-            }
-            // Not read yet: maybe only a drawer kick. The listener reads it within milliseconds.
-            if (!unread || i == 10) return true;
-            Thread.Sleep(10);
-        }
-    }
-
-    bool Place(PrinterQueue q, IntPtr h, SpoolJob receipt, uint slip)
-    {
-        for (int attempt = 0; attempt < 3; attempt++)
-        {
-            if (TooLate(q, h, receipt, slip, out _)) { _log.Info("slip: a newer paper went first: taken back"); return false; }
-            var jobs = SpoolNative.Jobs(h);
-            var mine = jobs.FirstOrDefault(j => j.Id == slip);
-            if (mine == null) return false;
-            var me = jobs.FirstOrDefault(j => j.Id == receipt.Id && !j.Finished);
-            // Where the slip belongs: behind the receipt, or, when it printed, in front of everything that waits.
-            // (A receipt that Windows printed before its turn leaves older ones waiting before the slip.)
-            bool went;
-            lock (q.Lock) went = receipt.Of is Known { Went: > 0 };
-            var waiting = jobs.Where(j => j.Id != slip && j.Id != receipt.Id && !j.Finished && !j.Ours && !j.Has(SpoolNative.Printing) && (went || me == null || j.Position > me.Position)).ToList();
-            bool behind = me == null || mine.Position > me.Position;
-            if ((behind || went) && waiting.All(j => j.Position > mine.Position)) return true;
-            uint to = waiting.Count > 0 && (went || me == null) ? waiting.Min(j => j.Position) : me != null ? me.Position + 1 : mine.Position;
-            if (!SpoolNative.Move(h, slip, to)) _log.Warn("slip: not moved: " + new Win32Exception().Message);
-        }
-        _log.Warn("slip: Windows did not put it behind its receipt: taken back");
-        return false;
     }
 
     // ---------- putting the printers back ----------
@@ -795,7 +792,7 @@ sealed class SpoolWatcher : IDisposable
 
     static void Clean(IntPtr h, ListenedPrinter l)
     {
-        foreach (var j in SpoolNative.Jobs(h)) if (j.Finished && (j.Ours || !l.KeptJobs)) SpoolNative.Delete(h, j.Id);
+        foreach (var j in SpoolNative.Jobs(h)) if ((j.Finished && (j.Ours || !l.KeptJobs)) || (j.Ours && j.Has(SpoolNative.Paused) && !j.Has(SpoolNative.Printing))) SpoolNative.Delete(h, j.Id);
     }
 
     /// <summary>True only when Windows answers and this printer is not there.</summary>

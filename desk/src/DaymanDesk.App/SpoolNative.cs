@@ -9,7 +9,7 @@ static class SpoolNative
     public const uint AttrDirect = 0x2, AttrKeepPrinted = 0x100, AttrRawOnly = 0x1000;
     public const uint Paused = 0x1, Error = 0x2, Deleting = 0x4, Spooling = 0x8, Printing = 0x10, Offline = 0x20, PaperOut = 0x40, Printed = 0x80,
         Deleted = 0x100, Blocked = 0x200, UserIntervention = 0x400, Restart = 0x800, Complete = 0x1000;
-    const uint AllAccess = 0x000F000C, ChangeJob = 0x0000FF00, ControlDelete = 5, EnumLocal = 2, EnumConnections = 4;
+    const uint AllAccess = 0x000F000C, ChangeJob = 0x0000FF00, ControlPause = 1, ControlResume = 2, ControlDelete = 5, EnumLocal = 2, EnumConnections = 4;
     /// <summary>A bigger job is no receipt: it is left alone.</summary>
     public const int MaxJob = 32 << 20;
     /// <summary>Of a shop that keeps its printed documents, this many are looked through for new ones.</summary>
@@ -151,6 +151,10 @@ static class SpoolNative
     }
 
     public static bool Delete(IntPtr h, uint job) => SetJob(h, job, 0, IntPtr.Zero, ControlDelete);
+
+    /// <summary>A paused job is passed over: the next one prints at once (measured: Probe.cs, «hold»).</summary>
+    public static bool Pause(IntPtr h, uint job) => SetJob(h, job, 0, IntPtr.Zero, ControlPause);
+    public static bool Resume(IntPtr h, uint job) => SetJob(h, job, 0, IntPtr.Zero, ControlResume);
 
     /// <summary>Moves a job in the queue: everything else of it stays.</summary>
     public static bool Move(IntPtr h, uint job, uint position)

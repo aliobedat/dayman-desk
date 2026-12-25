@@ -196,10 +196,12 @@ static partial class Program
         Shot("e2e-lines");
         Press("حفظ");
         Check("the server gets the numbers he showed", Until(40, () => _server.Of("/receipt").Any(r => r.GetProperty("invoiceNo").GetString() == "5002" && r.GetProperty("amount").GetString() == "20.000")));
+        // (The check slip comes right after his slip: its digits are read before the paper is torn off.)
+        string? digits = null;
+        Check("then it asks for the digits of the check slip", Until(30, () => Button(NoSlip) != IntPtr.Zero) && Until(30, () => (digits = Eyes.CheckOf(paper)) != null));
         Settle(paper);
         Expect("no slip on a guess, and the newest receipt's slip once he has shown it", Till, paper, "R5001 R5002 Q5002");
-        Check("then it asks for the digits of the check slip", Until(20, () => Button(NoSlip) != IntPtr.Zero) && Until(20, () => Eyes.CheckOf(paper) != null));
-        Type(Eyes.CheckOf(paper) ?? "");
+        Type(digits ?? "");
         paper.Tear();
         Press("تأكيد");
         Check("and is ready", Until(20, () => Stages().Contains("qr_printed")));

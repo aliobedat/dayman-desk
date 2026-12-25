@@ -50,8 +50,8 @@ static partial class Program
                 int slips = order.Count(x => x[0] == 'Q'), under = Enumerable.Range(0, order.Count).Count(i => order[i][0] == 'Q' && (i == 0 || order[i - 1] != "R" + order[i][1..]));
                 int registered = _server.Sold.Skip(calls).Select(s => s.Invoice).Distinct().Count(no => sent.Contains(int.Parse(no)));
                 bool all = sent.All(no => order.Contains("R" + no));
-                var why = Regex.Matches(DeskLog()[Math.Min(log.Length, DeskLog().Length)..], @"slip: (a newer paper[^\r\n:]*|Windows printed a newer paper|\d+ for job \d+ not printed: [^\r\n]*|Windows did not put it[^\r\n:]*|not written)")
-                    .Select(m => Regex.Replace(m.Groups[1].Value, @"\d+ for job \d+ ", "")).GroupBy(x => x).Select(g => $"{g.Key} x{g.Count()}");
+                var why = Regex.Matches(DeskLog()[Math.Min(log.Length, DeskLog().Length)..], @"slip: (?:\d+ )?for job \d+ not printed: ([^\r\n]*)")
+                    .Select(m => m.Groups[1].Value).GroupBy(x => x).Select(g => $"{g.Key} x{g.Count()}");
                 Say($"COVERAGE | {t.Speed} | {gap} ms apart | {count} receipts | registered {registered} | slips {slips} ({100.0 * slips / count:0.0}%) | under another receipt {under} | {string.Join("; ", why)}");
                 Check($"{t.Speed}, {gap} ms: every receipt came out, no slip under another one", under == 0 && all, string.Join(" ", order.Take(80)));
                 wrong += under;
