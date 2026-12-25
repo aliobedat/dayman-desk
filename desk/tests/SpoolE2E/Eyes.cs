@@ -72,7 +72,7 @@ static class Eyes
                         var reader = new ZXing.BarcodeReaderGeneric { Options = { TryHarder = true, PossibleFormats = new[] { ZXing.BarcodeFormat.QR_CODE } } };
                         url ??= reader.Decode(new ZXing.RGBLuminanceSource(b, picture.Width, picture.Height, ZXing.RGBLuminanceSource.BitmapFormat.BGRA32))?.Text;
                     }
-                if (url == null) return $"?({c.Kind} {c.Why}, {c.Metafiles.Count} emf, {c.Outlines.Count} shapes: {string.Join(" ", c.Outlines.Take(400).Select(o => $"{o.X:0.#},{o.Y:0.#},{o.Width:0.#},{o.Height:0.#}"))})";
+                if (url == null) return $"?({c.Kind} {c.Why}, {c.Metafiles.Count} emf, {c.Outlines.Count} shapes, {c.Outlines.Count(o => o.EvenOdd)} even-odd: {Grid(c)})";
             }
             if (System.Text.RegularExpressions.Regex.Match(url, @"/k/([\w-]+\.[\w-]+)") is { Success: true } k) { Check = DeskSigner.CheckNumber(k.Groups[1].Value); return "check"; }
             Last = url;
@@ -80,6 +80,18 @@ static class Eyes
             return m.Success ? FakePrinter.InvoiceOf(m.Groups[1].Value) : "?(" + url + ")";
         }
         catch (Exception ex) { return "?(" + ex.GetType().Name + " " + ex.Message + ")"; }
+    }
+
+    /// <summary>A QR nobody could scan, square by square, one hexadecimal number a row: to tell a broken slip from a test that sees badly.</summary>
+    static string Grid(SpoolContent c)
+    {
+        if (c.Outlines.Count == 0) return "";
+        double side = c.Outlines.Min(o => o.Height), left = c.Outlines.Min(o => o.X), top = c.Outlines.Min(o => o.Y), w = c.Outlines.Max(o => o.X + o.Width) - left;
+        int n = (int)Math.Round(w / side);
+        if (n is < 21 or > 177) return $"no grid ({w:0.#} by {side:0.#})";
+        using var all = Paint(c, n * 10).Single();
+        return n + ": " + string.Join(" ", Enumerable.Range(0, n).Select(y =>
+            Enumerable.Range(0, n).Aggregate(System.Numerics.BigInteger.Zero, (bits, x) => bits * 2 + (all.GetPixel(105 + x * 10, 105 + y * 10).R < 128 ? 1 : 0)).ToString("x")));
     }
 
     static IEnumerable<Bitmap> Paint(SpoolContent c, int size)
@@ -101,7 +113,7 @@ static class Eyes
             g.Clear(Color.White);
             foreach (var o in c.Outlines)
             {
-                using var path = new GraphicsPath(FillMode.Alternate);
+                using var path = new GraphicsPath(o.EvenOdd ? FillMode.Alternate : FillMode.Winding); // as the file says it
                 foreach (var contour in o.Contours.Where(p => p.Count >= 3)) path.AddPolygon(contour.Select(p => new PointF(100 + (float)(p.X - left) * k, 100 + (float)(p.Y - top) * k)).ToArray());
                 g.FillPath(Brushes.Black, path);
             }

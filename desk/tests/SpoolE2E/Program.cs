@@ -16,7 +16,7 @@ namespace DaymanDesk.E2E;
 /// </summary>
 static partial class Program
 {
-    const string Slow = "E2E SLOW", Direct = "E2E DIRECT", New = "E2E NEW", ArabicRaw = "E2E ARABIC", Office = "E2E OFFICE";
+    const string Slow = "E2E SLOW", Direct = "E2E DIRECT", New = "E2E NEW", Renamed = "E2E NEW NAME", ArabicRaw = "E2E ARABIC", Office = "E2E OFFICE";
     const string TextDriver = "Generic / Text Only", V3 = "MS Publisher Imagesetter", V4 = "Microsoft PCL6 Class Driver";
     /// <summary>A shop's first papers: the reader may still be unsure of them, never wrong.</summary>
     const int Learning = 2;
@@ -202,6 +202,19 @@ static partial class Program
         int onNew = Print(New);
         Settle(fresh);
         Expect("a receipt on it", New, fresh, $"R{onNew} Q{onNew}");
+
+        // The owner gives the printer another name in Windows: it stays his receipt printer.
+        if (_raw)
+        {
+            Ps($"Rename-Printer -Name '{New}' -NewName '{Renamed}'");
+            Check("the printer is read under its new name", Until(20, () => Attributes().TryGetValue(Renamed, out var a) && (a & 0x102) == 0x100));
+            int after = Print(Renamed, onNew + 1);
+            Settle(fresh);
+            Expect("a receipt on the renamed printer", Renamed, fresh, $"R{after} Q{after}");
+            Ps($"Rename-Printer -Name '{Renamed}' -NewName '{New}'");
+            Check("and under the old one again", Until(20, () => Attributes().TryGetValue(New, out var a) && (a & 0x102) == 0x100));
+            Thread.Sleep(6000);
+        }
 
         foreach (var t in tills) DrawnSales(t, 6);
 
