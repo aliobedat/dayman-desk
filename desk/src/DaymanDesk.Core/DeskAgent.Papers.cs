@@ -138,9 +138,13 @@ public sealed partial class DeskAgent
                 var placed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 var work = HandlePaperAsync(p, p.Read, result, printer, lane, placed);
                 await Task.WhenAny(work, placed.Task).ConfigureAwait(false);
-                if (p.Read.Page is { } page) Learn(printer, m => SmartReader.Remember(page, result, m, TillTime));
+                // (Another document teaches nothing: a second one like it would then pass for the shop's own.)
+                if (p.Read.Page is { } page && !result.Unlike) Learn(printer, m => SmartReader.Remember(page, result, m, TillTime));
                 if (p.Read.Outlines is { } letters && result.Certain)
-                    _cfg.UpdateSoon(c => { if (c.Shapes.TryGetValue(printer, out var s)) s.Learn(letters, new[] { result.Total!.Value }); });
+                {
+                    if (Trusted(printer)) _cfg.UpdateSoon(c => { if (c.Shapes.TryGetValue(printer, out var s)) s.Learn(letters, new[] { result.Total!.Value }); });
+                    else lock (_reader) if (_triedShapes.TryGetValue(printer, out var s)) s.Learn(letters, new[] { result.Total!.Value });
+                }
             }
             catch (Exception ex)
             {
@@ -235,8 +239,13 @@ public sealed partial class DeskAgent
         var watch = Stopwatch.StartNew();
         var fonts = Fonts();
         fonts.Prepare(TimeSpan.FromSeconds(8)); // once: later pages find it done
-        var shapes = _cfg.Read(x => x.Shapes.TryGetValue(printer, out var m) ? m : null);
-        if (shapes == null) _cfg.UpdateSoon(x => x.Shapes[printer] = shapes = new OutlineMemory());
+        OutlineMemory? shapes;
+        if (Trusted(printer))
+        {
+            shapes = _cfg.Read(x => x.Shapes.TryGetValue(printer, out var m) ? m : null);
+            if (shapes == null) _cfg.UpdateSoon(x => x.Shapes[printer] = shapes = new OutlineMemory());
+        }
+        else lock (_reader) if (!_triedShapes.TryGetValue(printer, out shapes)) _triedShapes[printer] = shapes = new OutlineMemory();
         var read = OutlineReader.Read(c, fonts, shapes);
         r.Why += ", " + read.Why;
         bool text = read.Exact && !read.Letters.Any(l => l.Font == OutlineReader.ByAgreement && (char.IsDigit(l.Char) || ".,:-".Contains(l.Char)));
@@ -313,13 +322,69 @@ public sealed partial class DeskAgent
     /// <summary>What the clock of this PC shows, right or wrong: the POS on it prints the same. It tells a new paper from an old one's reprint.</summary>
     DateTime TillTime => _clock().LocalDateTime;
 
-    /// <summary>What the reader says of a paper now, with what this printer's earlier papers taught it.</summary>
-    ReadResult Judge(PaperRead r, string printer)
+    // ---------- whose papers these are ----------
+
+    /// <summary>What was learned of printers the owner has not confirmed: in memory only, moved to the config when he does. Guarded by _reader.</summary>
+    readonly Dictionary<string, ReaderMemory> _tried = new();
+    readonly Dictionary<string, OutlineMemory> _triedShapes = new();
+    /// <summary>Less of the shop's own rows than this: another document. (The lab: its receipts have nearly all, others under half.)</summary>
+    public const double LooksLikeOurs = 0.5;
+
+    /// <summary>The owner said that this printer prints his receipts.</summary>
+    public bool IsReceiptPrinter(string? printer) => printer != null && _cfg.Read(c => c.ReceiptPrinters.Contains(printer));
+
+    /// <summary>A confirmed printer, or a shop on ports, whose printers the owner chose himself.</summary>
+    bool Trusted(string printer) => !_cfg.Current.Listen || IsReceiptPrinter(printer);
+
+    /// <summary>From now on this printer's receipts get their slips. What was learned while the owner looked is kept.</summary>
+    public void ConfirmPrinter(string? printer)
+    {
+        if (string.IsNullOrEmpty(printer) || IsReceiptPrinter(printer)) return;
+        lock (_reader)
+        {
+            _tried.TryGetValue(printer!, out var memory);
+            _triedShapes.TryGetValue(printer!, out var shapes);
+            _cfg.Update(c =>
+            {
+                c.ReceiptPrinters.Add(printer!);
+                if (memory != null) c.Memories[printer!] = memory;
+                if (shapes != null) c.Shapes[printer!] = shapes;
+                c.SalePrinters.RemoveAll(p => !c.ReceiptPrinters.Contains(p)); // an office printer seen during the setup
+            });
+            _tried.Remove(printer!);
+            _triedShapes.Remove(printer!);
+        }
+        _log.Info($"the owner confirmed «{printer}» as a receipt printer");
+    }
+
+    /// <summary>What is known of a printer's papers, null when nothing is. Under _reader.</summary>
+    ReaderMemory? MemoryOf(string printer) => Trusted(printer) ? _cfg.Read(c => c.Memories.TryGetValue(printer, out var m) ? m : null) : _tried.TryGetValue(printer, out var t) ? t : null;
+
+    /// <summary>
+    /// What the reader says of a paper now, with what this printer's earlier papers taught it. On a confirmed printer a paper
+    /// that does not look like the receipts the owner saw is never certain, however well its numbers add up.
+    /// </summary>
+    ReadResult Judge(PaperRead read, string printer)
+    {
+        var r = JudgeNumbers(read, printer);
+        if (read.Page == null || !SaleLike(r) || !_cfg.Current.Listen || !IsReceiptPrinter(printer)) return r;
+        double alike;
+        lock (_reader) alike = MemoryOf(printer) is { } memory ? SmartReader.Alike(read.Page, memory) : 1;
+        if (alike >= LooksLikeOurs) return r;
+        return new ReadResult
+        {
+            Unlike = true, Kind = r.Kind, Total = r.Total, TotalCertain = r.TotalCertain, TotalWhy = r.TotalWhy, TotalRow = r.TotalRow, InvoiceNo = r.InvoiceNo,
+            InvoiceWhy = $"not like this printer's receipts ({alike.ToString("0.00", CultureInfo.InvariantCulture)})", InvoiceRow = r.InvoiceRow, InvoiceMade = r.InvoiceMade,
+            PrintedTime = r.PrintedTime, Old = r.Old,
+        };
+    }
+
+    ReadResult JudgeNumbers(PaperRead r, string printer)
     {
         if (r.Page == null) return new ReadResult();
         lock (_reader)
         {
-            var memory = _cfg.Read(c => c.Memories.TryGetValue(printer, out var m) ? m : null) ?? NewMemory();
+            var memory = MemoryOf(printer) ?? NewMemory();
             var now = TillTime;
             var first = ReadPage(r.Page, memory, now);
             if (r.Page.Exact) return first;
@@ -341,17 +406,25 @@ public sealed partial class DeskAgent
     /// <summary>The server counts in dinars (contract v1): money that a paper leaves open («1,500») has three decimals, until a paper shows another habit.</summary>
     static ReaderMemory NewMemory() => new() { Decimals = 3 };
 
-    /// <summary>Changes what the reader knows of this printer; saved with the config.</summary>
+    /// <summary>Changes what the reader knows of this printer; saved with the config once the owner confirmed the printer.</summary>
     void Learn(string printer, Action<ReaderMemory> change)
     {
         try
         {
             lock (_reader)
+            {
+                if (!Trusted(printer))
+                {
+                    if (!_tried.TryGetValue(printer, out var mine)) _tried[printer] = mine = NewMemory();
+                    change(mine);
+                    return;
+                }
                 _cfg.UpdateSoon(c =>
                 {
                     if (!c.Memories.TryGetValue(printer, out var m)) c.Memories[printer] = m = NewMemory();
                     change(m);
                 });
+            }
         }
         catch (Exception ex) { _log.Warn("reader memory: " + ex.GetType().Name); }
     }
@@ -410,7 +483,7 @@ public sealed partial class DeskAgent
         finally { placed.TrySetResult(true); }
         _log.Info($"paper: {PaperSummary(read, r)}: {(rec.QrPrinted ? "qr" : "no qr")}");
         bool paired = _cfg.Current.Paired;
-        if (!rec.NonReceipt) Count(c =>
+        if (!rec.NonReceipt && !rec.Unconfirmed) Count(c =>
         {
             c.TodayReceipts++;
             if (rec.Registered) c.TodayRegistered++;
@@ -427,6 +500,17 @@ public sealed partial class DeskAgent
     {
         if (read.Nothing) { rec.Status = StatusCommand; return; }
         var cfg = _cfg.Current;
+        if (!Trusted(printer))
+        {
+            // Maybe the shop's receipt, maybe a pay slip of the office: the owner is shown it, and nothing of it leaves this method.
+            placed.TrySetResult(true);
+            rec.Unconfirmed = true;
+            rec.Unsure = read.Page != null && !rec.NonReceipt && !r.Certain;
+            rec.Status = rec.NonReceipt ? KindStatus(r.Kind) : read.Page == null ? read.Status : "لم يؤكد صاحب المحل هذه الطابعة بعد: بلا QR";
+            if (read.NoEngine) SetProblem(Problems.OcrUnavailable, _ocr?.Failure);
+            if (cfg.LastPrintKind != read.Wire && read.Page != null && SaleLike(r)) _cfg.UpdateSoon(c => c.LastPrintKind = read.Wire);
+            return;
+        }
         if (cfg.LastPrintKind != read.Wire && read.Page != null && SaleLike(r)) _cfg.UpdateSoon(c => c.LastPrintKind = read.Wire);
         if (!r.Certain) placed.TrySetResult(true); // nothing will print: the next paper goes on
         if (!cfg.Paired) { rec.Status = "الجهاز غير مربوط بالمحل"; return; }
@@ -444,14 +528,15 @@ public sealed partial class DeskAgent
         if (read.Kind == ReceiptKind.Image) ClearProblem(Problems.OcrUnavailable);
         if (rec.NonReceipt)
         {
-            rec.Status = r.Kind switch
-            {
-                PaperKind.Refund => StatusRefund,
-                PaperKind.Report => StatusReport,
-                PaperKind.PreBill => StatusPreBill,
-                PaperKind.Kitchen => StatusKitchen,
-                _ => "ليست فاتورة بيع: بلا QR",
-            };
+            rec.Status = KindStatus(r.Kind);
+            return;
+        }
+        if (r.Unlike)
+        {
+            // We hear that it happened (a shop may have changed its receipt), never what stands on it.
+            rec.Status = "لا تشبه فواتير المحل: بلا QR";
+            rec.Unsure = true;
+            await ReportAsync("info", "other", "a paper unlike the shop's receipts: " + PaperSummary(read, r)).ConfigureAwait(false);
             return;
         }
         // The first papers that look like a sale, as rows with places (never another document of this PC).
@@ -489,6 +574,15 @@ public sealed partial class DeskAgent
         }
         if (rows != null) await ReportAsync("info", "sample", PaperSummary(read, r), rows, force: true).ConfigureAwait(false);
     }
+
+    static string KindStatus(PaperKind kind) => kind switch
+    {
+        PaperKind.Refund => StatusRefund,
+        PaperKind.Report => StatusReport,
+        PaperKind.PreBill => StatusPreBill,
+        PaperKind.Kitchen => StatusKitchen,
+        _ => "ليست فاتورة بيع: بلا QR",
+    };
 
     static string PaperSummary(PaperRead read, ReadResult r)
     {

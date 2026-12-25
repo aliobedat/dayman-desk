@@ -31,6 +31,9 @@ public sealed class SetupSteps
 
     /// <summary>Replaced, never changed: the window reads it from its own thread.</summary>
     List<ReceiptRecord> _sales = new();
+    /// <summary>The printer of the two sales shown, and what came from others meanwhile: two papers of two printers never stand side by side.</summary>
+    string _printer = "";
+    readonly Dictionary<string, List<ReceiptRecord>> _others = new();
     bool _slip, _accepted, _answered;
     int _refused, _slips;
 
@@ -48,8 +51,13 @@ public sealed class SetupSteps
     public bool SalesDone => _sales.Count >= SalesWanted;
     /// <summary>The last paper has rows but no total was found on it, and nothing says that it is another document: the owner shows the rows.</summary>
     public ReceiptRecord? Unread => !SalesDone && LastPaper is { Page.Lines.Count: >= 3, Total: not > 0, Result.Kind: PaperKind.Unknown or PaperKind.Sale or PaperKind.Other } p ? p : null;
-    /// <summary>Two sales read, no slip came out because the reader is not sure of one: the owner says whether the numbers are right.</summary>
-    public bool AskNumbers => SalesDone && !_slip && !_accepted && !_answered && _refused == 0 && _sales.Any(Unsure);
+    /// <summary>
+    /// Two sales read, no slip came out because the owner has not said that this printer prints his receipts, or because the reader is
+    /// not sure of one: he says whether they are his and the numbers right.
+    /// </summary>
+    public bool AskNumbers => SalesDone && !_slip && !_accepted && !_answered && _refused == 0 && _sales.Any(s => s.Unconfirmed || Unsure(s));
+    /// <summary>The printer the two sales came from.</summary>
+    public string Printer => _printer;
     /// <summary>The numbers are settled, but no slip could go behind a receipt yet: the next one brings it.</summary>
     public bool OneMore => SalesDone && !_slip && !AskNumbers && _refused == 0 && !_answered;
     public static bool Unsure(ReceiptRecord r) => r.Result is { Certain: false };
@@ -73,8 +81,22 @@ public sealed class SetupSteps
             BadSlip = false;
             if (++_slips >= Silence && _refused == 0) _answered = Finished = true;
         }
+        string from = r.Printer ?? "";
+        if (_sales.Count == 0) _printer = from;
+        else if (from != _printer)
+        {
+            var own = _others.TryGetValue(from, out var before) ? before : new List<ReceiptRecord>();
+            _others[from] = own;
+            // What he is looking at stays until the other printer has two sales as well, and for good once he said yes.
+            if (SalesDone && (_accepted || own.Count + 1 < SalesWanted || Same(own, r) >= 0))
+            {
+                if (Same(own, r) < 0) own.Add(r);
+                return FirstSale;
+            }
+            (_others[_printer], _sales, _printer) = (_sales, own, from);
+        }
         // The same number and total: the same receipt again. The same number on another total is a number read wrong, and both are shown.
-        int same = r.InvoiceNo == null ? -1 : _sales.FindIndex(s => s.InvoiceNo == r.InvoiceNo && s.Total == r.Total);
+        int same = Same(_sales, r);
         if (same >= 0)
         {
             Repeated = !SalesDone;
@@ -84,6 +106,8 @@ public sealed class SetupSteps
         _sales = _sales.Skip(_sales.Count + 1 - SalesWanted).Append(r).ToList();
         return FirstSale;
     }
+
+    static int Same(List<ReceiptRecord> sales, ReceiptRecord r) => r.InvoiceNo == null ? -1 : sales.FindIndex(s => s.InvoiceNo == r.InvoiceNo && s.Total == r.Total);
 
     void Put(int at, ReceiptRecord r) => _sales = _sales.Select((s, i) => i == at ? r : s).ToList();
 
@@ -133,6 +157,8 @@ public sealed class SetupSteps
     public void Restart()
     {
         _sales = new List<ReceiptRecord>();
+        _others.Clear();
+        _printer = "";
         LastPaper = null;
         Repeated = BadSlip = _slip = _accepted = _answered = Finished = false;
         _slips = _refused = NotSales = 0;

@@ -285,6 +285,7 @@ sealed class AutoSetup : IDisposable
             c.SalePrinters.Insert(0, r.Printer);
             if (c.SalePrinters.Count > 3) c.SalePrinters.RemoveAt(3);
         });
+        if (Adding && !r.Unconfirmed) return; // the till goes on selling while another printer is added
         bool waited = _waitingSince != DateTimeOffset.MaxValue;
         if (waited) StopWaiting();
         if (Blocker != null && (waited || DateTimeOffset.UtcNow - _lastExam > TimeSpan.FromMinutes(1))) _ = ExamineAsync(); // it may be gone: the server hears that too
@@ -319,7 +320,32 @@ sealed class AutoSetup : IDisposable
         Changed?.Invoke();
     }
 
-    /// <summary>«نعم، صحيحة»: the reader was not sure of the numbers, a person is.</summary>
+    /// <summary>The owner adds a second receipt printer: two receipts from it and his yes, as in the setup. The first one goes on meanwhile.</summary>
+    public bool Adding { get; private set; }
+
+    public void AddPrinter()
+    {
+        if (Now != Step.Ready || Adding || !_rt.Cfg.Current.Listen) return;
+        Adding = true;
+        Steps.Restart();
+        Offer = null;
+        _hints.Unread = _hints.NotSales = 0;
+        _rt.Queues.All = true;
+        WaitForPaper();
+        Go(Step.Papers);
+    }
+
+    /// <summary>He closed the window, or the printer is confirmed: only confirmed printers are read again.</summary>
+    public void StopAdding()
+    {
+        if (!Adding) return;
+        Adding = false;
+        _rt.Queues.All = false;
+        StopWaiting();
+        if (Now != Step.Ready) { Steps.Restart(); Go(Step.Ready); }
+    }
+
+    /// <summary>«نعم، صحيحة»: they are his receipts, and their numbers are right.</summary>
     public void NumbersRight() => InBackground(async () =>
     {
         _rt.Agent.ConfirmPapers(Steps.Sales);
@@ -425,6 +451,7 @@ sealed class AutoSetup : IDisposable
     void Go(Step step)
     {
         Now = step;
+        if (step == Step.Ready) StopAdding();
         Changed?.Invoke();
     }
 

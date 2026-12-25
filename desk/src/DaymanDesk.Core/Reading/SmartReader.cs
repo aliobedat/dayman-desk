@@ -25,6 +25,8 @@ public sealed class ReadResult
     public DateTime? PrintedTime { get; init; }
     /// <summary>A reprint of an older sale (its printed day is not today): no QR.</summary>
     public bool Old { get; init; }
+    /// <summary>Set by the agent: the paper does not look like the sales the owner confirmed (a pay slip, a supplier's invoice): never a QR, its rows go nowhere.</summary>
+    public bool Unlike { get; init; }
     public bool Certain => Kind == PaperKind.Sale && TotalCertain && InvoiceCertain && !Old;
 }
 
@@ -155,6 +157,16 @@ public static class SmartReader
             // Never a reason to stop the program: an unread paper is reported, as any other.
             return new ReadResult { TotalWhy = "reader error " + ex.GetType().Name };
         }
+    }
+
+    /// <summary>
+    /// How much this paper looks like the sales this printer is known by: 1 the same rows around the numbers (or nothing is known yet),
+    /// 0 another document. A right sum and a number do not make a paper a sale of this shop.
+    /// </summary>
+    public static double Alike(ReceiptPage page, ReaderMemory memory)
+    {
+        try { return page.Runs.Count == 0 ? 0 : Sheet.Read(page, memory.Decimals, memory.Cells).Max(s => Places.Alike(s, memory)); }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { return 0; }
     }
 
     static Reading? Reason(ReceiptPage page, ReaderMemory memory, DateTime now)

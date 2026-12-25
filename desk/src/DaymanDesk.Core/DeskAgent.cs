@@ -22,6 +22,8 @@ public sealed class ReceiptRecord
     public string? Printer { get; init; }
     /// <summary>Desk 3: a sale whose total or number the reader is not sure of (no QR).</summary>
     public bool Unsure { get; set; }
+    /// <summary>Desk 3: it came from a printer the owner has not confirmed: only shown to him, nothing of it is kept or sent.</summary>
+    public bool Unconfirmed { get; set; }
     /// <summary>Desk 3: the paper's text with places and what the reader said of it, while this record lives (never stored).</summary>
     public ReceiptPage? Page { get; init; }
     public ReadResult? Result { get; init; }
@@ -1652,7 +1654,7 @@ public sealed partial class DeskAgent
         _cfg.Update(c =>
         {
             c.ShopName = null; c.PairedCode = null; c.SetupCode = code; c.SetupStage = null; c.Doctor = null;
-            c.Shapes.Clear(); c.SalePrinters.Clear(); c.LastPaperAt = null; c.CodePage = null; c.CodeTable = null; c.LastPrintKind = "unknown";
+            c.Shapes.Clear(); c.SalePrinters.Clear(); c.ReceiptPrinters.Clear(); c.LastPaperAt = null; c.CodePage = null; c.CodeTable = null; c.LastPrintKind = "unknown";
             c.StatsDay = null; c.TodayReceipts = c.TodayRegistered = c.TodayQr = c.TodayNotRegistered = 0;
             c.LastProblem = null; c.LastProblemDetail = null; c.LastProblemAt = null;
         });

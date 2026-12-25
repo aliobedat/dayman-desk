@@ -162,12 +162,21 @@ sealed class SpoolWatcher : IDisposable
         if (_told.Add(message)) _log.Warn(message);
     }
 
-    /// <summary>Every printer on this PC that prints paper is read, a newly plugged one too.</summary>
+    /// <summary>While the owner adds a printer: all are read again until he confirmed it. Nothing of the others is kept or sent.</summary>
+    public bool All { get => _all; set => _all = value; }
+    volatile bool _all;
+
+    /// <summary>
+    /// The printers the owner confirmed are read, and no other: an office printer is as it was before Desk. Until he confirmed one
+    /// (the setup), every printer on this PC that prints paper, a newly plugged one too.
+    /// </summary>
     void FindPrinters()
     {
         var all = SpoolNative.LocalPrinters();
+        var receipts = _cfg.Read(c => c.ReceiptPrinters.ToList());
         foreach (var p in all)
         {
+            if (receipts.Count > 0 && !_all && !receipts.Contains(p.Name, StringComparer.OrdinalIgnoreCase)) { LetGo(p.Name); continue; }
             if (QueueFilter.Skip(p.Name, p.Port, p.Driver) is { } why) { Once($"queue: «{p.Name}» not read: {why}"); continue; }
             _queues.TryGetValue(p.Name, out var q);
             const uint need = SpoolNative.AttrKeepPrinted;
@@ -212,6 +221,18 @@ sealed class SpoolWatcher : IDisposable
         foreach (var pc in shared.Except(_shared)) _log.Info("queue: a printer shared from PC " + pc + ": the program must run there");
         (_names, _shared) = (names, shared);
         Changed?.Invoke();
+    }
+
+    /// <summary>A printer that is not (or no longer) read goes back to how it was; one that does not answer is tried again at the next look.</summary>
+    void LetGo(string printer)
+    {
+        if (_queues.TryGetValue(printer, out var q))
+        {
+            Drop(q);
+            _queues.Remove(printer);
+            _log.Info($"queue: «{printer}» prints no receipts: not read");
+        }
+        if (_cfg.Read(c => c.Listened.Any(x => x.Name.Equals(printer, StringComparison.OrdinalIgnoreCase)))) Disarm(_cfg, _log, only: printer);
     }
 
     /// <summary>
@@ -560,10 +581,11 @@ sealed class SpoolWatcher : IDisposable
     /// all are confirmed; one that did not answer stays recorded for the next try.
     /// </summary>
     /// <param name="save">False for the watchdog, which never writes the config.</param>
-    public static bool Disarm(ConfigStore cfg, RollingLog log, bool save = true)
+    /// <param name="only">One printer, not all.</param>
+    public static bool Disarm(ConfigStore cfg, RollingLog log, bool save = true, string? only = null)
     {
         bool all = true;
-        foreach (var l in cfg.Read(c => c.Listened.ToList()))
+        foreach (var l in cfg.Read(c => c.Listened.Where(x => only == null || x.Name.Equals(only, StringComparison.OrdinalIgnoreCase)).ToList()))
         {
             IntPtr h = IntPtr.Zero;
             try

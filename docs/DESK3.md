@@ -72,8 +72,14 @@ total word in any of the lexicon's languages. Against: words for subtotal, tax, 
 ## D3-2 Capture
 - `DeskConfig.Listen` switches a shop from ports to listening; `Runtime.Listen()` moves it (its printers go back to their own
   ports first). Off by default: a shop on ports keeps the old path, unchanged.
-- `SpoolWatcher` (App): every local printer that puts ink on paper (`QueueFilter`), also one plugged in later; a printer of
-  another PC is only named («shared from PC X»). How a printer was is saved in the config (`Listened`) before it is changed, and
+- Only receipt printers (`DeskConfig.ReceiptPrinters`): the owner says in the setup, or later with «إضافة طابعة فواتير أخرى», that
+  two papers of a printer are his receipts. Until then they are only shown to him: no slip, no registration, no sample, no
+  report, and what the reader learns stays in memory. Afterwards no other printer is read and its settings go back.
+- On a receipt printer a right sum is not enough: a paper that shares less than half of the rows known from the owner's sales
+  (`SmartReader.Alike`) is another document (a pay slip, a supplier's invoice). It is never certain, teaches nothing, and we
+  hear only that it happened. Cost in the lab (300 invented shops, owner looks at 2): 1.1% fewer receipts read.
+- `SpoolWatcher` (App): every local printer that puts ink on paper (`QueueFilter`), also one plugged in later, until the first
+  is confirmed; a printer of another PC is only named («shared from PC X»). How a printer was is saved in the config (`Listened`) before it is changed, and
   `Disarm` puts back exactly that on «إيقاف», «خروج», uninstall and Windows shutdown. One thread: change notifications and a 1 s
   poll; it reopens its handles after a spooler restart. It reads `"<printer>,Job <id>"` once the job is spooled and hands jobs on
   in print order; it removes only jobs that printed with nothing wrong. A shop that keeps its printed documents itself keeps them.
@@ -109,13 +115,17 @@ total word in any of the lexicon's languages. Against: words for subtotal, tax, 
 - Next, not built: a POS that sends receipts straight to a printer's IP from this PC (`App/PrinterTap.cs`: a raw socket with
   `SIO_RCVALL` rebuilds each TCP stream to port 9100-9109 as one job, and the slip goes to the same IP before the next stream).
   The lab saw such bytes on Windows Server.
-- Known limits: a picture inside an XPS job (a v4 driver) is not read; a printer faster than the program (a receipt of a few
+- A job is read once (`Listed`: the list is asked for and noted under one lock; `Handed`: number and time sent). A slip is let go
+  only after one more look that no newer paper went, and an answer that took over 8 ms is asked again.
+- Known limits: when Windows begins a newer paper in the same moment a slip is let go, the slip may lie under it (its invoice
+  number and amount are printed on it). A picture inside an XPS job (a v4 driver) is not read; a printer faster than the program (a receipt of a few
   hundred bytes with the next one right behind it) may leave a receipt without its slip.
 
 ## D3-4 Setup and doctor
 - The owner downloads `DaymanDeskSetup-<CODE>.exe` from his dashboard. The code in the name pairs the till: nothing to
   type (`setup.cpp` finds it in renamed copies too). It lives 7 days and works once; without one the window asks for a code.
-- One window (`SetupForm`, `AutoSetup`, `SetupSteps`): the shop's name, two receipts, «هل خرجت ورقة عليها كود QR؟», ready. No
+- One window (`SetupForm`, `AutoSetup`, `SetupSteps`): the shop's name, two receipts of one printer, «هل هما فاتورتا بيع
+  لزبائنك؟» (this confirms the printer, and the newest receipt gets its slip), «هل خرجت ورقة عليها كود QR؟», ready. No
   printer list, no field confirmation; both stay behind «تفاصيل». A restart in the middle goes on where it was.
 - The two receipts are where a person sees the numbers. He goes on: `SmartReader.Confirm`. «الأرقام غير صحيحة», or a paper
   without a total: its lines (`PickRowsForm`), he taps the two lines or says there is no number: `SmartReader.Teach`, the other paper

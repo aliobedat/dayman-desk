@@ -87,6 +87,11 @@ public sealed class DeskConfig
     /// <summary>The printers whose settings were changed for Listen; put back exactly, then removed from here.</summary>
     public List<ListenedPrinter> Listened { get; set; } = new();
     /// <summary>
+    /// The printers whose papers the owner said are his receipts (in the setup, or added later). Only they are read, get slips and
+    /// are spoken of to the server. Empty: the setup is not over, every printer's papers are shown to him and go nowhere.
+    /// </summary>
+    public List<string> ReceiptPrinters { get; set; } = new();
+    /// <summary>
     /// For a printer that came with «advanced printing features» off: its driver makes the printer's bytes before the queue, and
     /// the text is lost. True: switched on, a drawn job kept its text and printed, so it is switched on at every start. False: it
     /// did not help, or the POS sends its text itself: never touched again. Kept when the printers are put back.
@@ -255,6 +260,7 @@ public sealed class DeskConfig
         SpeaksEscPos ??= new();
         Memories ??= new();
         SalePrinters ??= new();
+        ReceiptPrinters ??= new();
         SlipWay ??= new();
         Shapes ??= new();
         if (Printers.Count == 0 && !string.IsNullOrEmpty(PrinterName))

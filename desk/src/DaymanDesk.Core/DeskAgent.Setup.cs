@@ -30,7 +30,7 @@ public sealed partial class DeskAgent
         if (paper.Kept is not KeptPaper { Read.Page: { } page } k) return new ReadResult();
         lock (_reader)
         {
-            string? json = _cfg.Read(c => c.Memories.TryGetValue(k.Printer, out var m) ? JsonSerializer.Serialize(m, DeskApiClient.Json) : null);
+            string? json = MemoryOf(k.Printer) is { } known ? _cfg.Read(_ => JsonSerializer.Serialize(known, DeskApiClient.Json)) : null;
             var copy = (json == null ? null : JsonSerializer.Deserialize<ReaderMemory>(json, DeskApiClient.Json)) ?? NewMemory();
             if (!SmartReader.Teach(page, invoiceRow, totalRow, copy, TillTime)) return new ReadResult();
             copy.Seen.Clear();
@@ -44,6 +44,7 @@ public sealed partial class DeskAgent
         if (paper.Kept is not KeptPaper { Read.Page: { } page } k) return "لم تعد هذه الفاتورة في ذاكرة البرنامج. اطبع فاتورة أخرى.";
         var was = paper.Result ?? new ReadResult();
         if (ConfirmFields(Confirmation(k.Read, was, k.Printer), invoiceRow, totalRow) is { } reason) return reason;
+        ConfirmPrinter(k.Printer); // he showed the numbers of his receipt on its paper
         Forget(k.Printer);
         if (was.Certain && (was.TotalRow != totalRow || was.InvoiceRow != invoiceRow))
         {
@@ -58,6 +59,8 @@ public sealed partial class DeskAgent
     /// <summary>The owner saw these numbers beside the papers and went on: their places count as confirmed by a person.</summary>
     public void ConfirmPapers(IEnumerable<ReceiptRecord> papers)
     {
+        papers = papers.ToList();
+        foreach (var printer in papers.Select(p => p.Printer).Distinct()) ConfirmPrinter(printer);
         foreach (var p in papers.Where(p => p.Page != null && p.Result?.Total != null).ToList())
         {
             Learn(p.Printer ?? "", m =>
@@ -81,9 +84,9 @@ public sealed partial class DeskAgent
         }
     }
 
-    /// <summary>The setup's papers all say that they are no sale: we look at the last one's rows (kept only when the shop helps to improve Desk).</summary>
+    /// <summary>The setup's papers all say that they are no sale: we hear why, and see the last one's rows only from a confirmed printer.</summary>
     public Task ReportNoSaleAsync(ReceiptRecord paper) => paper.Kept is KeptPaper { Read.Page: { } page } k
-        ? ReportAsync("warn", "parse_failed", "setup: no paper is a sale, the last one: " + PaperSummary(k.Read, paper.Result ?? new ReadResult()), SampleOf(page), force: true) : Task.CompletedTask;
+        ? ReportAsync("warn", "parse_failed", "setup: no paper is a sale, the last one: " + PaperSummary(k.Read, paper.Result ?? new ReadResult()), Trusted(k.Printer) ? SampleOf(page) : null, force: true) : Task.CompletedTask;
 
     /// <summary>
     /// The reader gives a paper it knows the number it gave it then. After a person said what is right, that is over: every paper
@@ -99,6 +102,7 @@ public sealed partial class DeskAgent
         again.Status = paper.Status;
         again.QrPrinted = paper.QrPrinted;
         again.Registered = paper.Registered;
+        again.Unconfirmed = !Trusted(k.Printer);
         again.Unsure = !again.Result!.Certain && !again.NonReceipt;
         return again;
     }
@@ -116,8 +120,9 @@ public sealed partial class DeskAgent
         _log.Info($"paper settled by the owner: {(rec.QrPrinted ? "qr" : "no qr")}");
         if (rec.Registered) Count(c =>
         {
+            if (paper.Unconfirmed) c.TodayReceipts++;
             c.TodayRegistered++;
-            c.TodayNotRegistered = Math.Max(0, c.TodayNotRegistered - 1);
+            if (!paper.Unconfirmed) c.TodayNotRegistered = Math.Max(0, c.TodayNotRegistered - 1);
             if (rec.QrPrinted) c.TodayQr++;
         });
         return rec;

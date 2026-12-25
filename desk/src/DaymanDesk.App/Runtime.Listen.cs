@@ -35,7 +35,8 @@ sealed partial class Runtime
         {
             lock (_ports) Setup.Uninstall(Cfg);
             foreach (var r in Cfg.Current.Printers.ToList()) Server.Stop(r.Id);
-            Cfg.Update(c => c.Printers.Clear());
+            // The printers he chose for the ports are his receipt printers.
+            Cfg.Update(c => { c.ReceiptPrinters = c.ReceiptPrinters.Union(c.Printers.Select(p => p.PrinterName).OfType<string>()).ToList(); c.Printers.Clear(); });
         }
         Cfg.Update(c => c.Listen = true);
         StartListening();
@@ -67,13 +68,15 @@ sealed partial class Runtime
     void OnQueueJob(SpoolJob j)
     {
         var at = Amman.Now;
-        _ = Agent.ProcessPaperAsync(j.Printer, () => ReadSpool(j), slip => Place(j, slip), form => Queues.Seen(j, form));
+        var read = Agent.ProcessPaperAsync(j.Printer, () => ReadSpool(j), slip => Place(j, slip), form => Queues.Seen(j, form));
         if (j.Data.Length > MaxSample) return;
-        _ = Task.Run(() =>
+        // Only what looks like this shop's own receipts, from a printer the owner confirmed: no other document stays on the disk.
+        _ = read.ContinueWith(t =>
         {
+            if (t.Result is not { NonReceipt: false, Unconfirmed: false, Result: { Total: not null, Unlike: false } }) return;
             try { Samples.Save(j.Data, at); }
             catch (Exception ex) { Log.Warn("sample save: " + ex.Message); }
-        });
+        }, CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
     }
 
     /// <summary>A RAW job holds the printer's own bytes, except an XPS document (a zip) on its way to a newer driver.</summary>

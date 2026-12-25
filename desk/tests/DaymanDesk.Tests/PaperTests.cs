@@ -29,7 +29,7 @@ public static class PaperTests
         };
     }
 
-    sealed class Rig
+    internal sealed class Rig
     {
         public readonly FakeHandler Http = new();
         public readonly List<(string Url, string? Invoice, string After)> Slips = new();
@@ -37,15 +37,19 @@ public static class PaperTests
         public readonly DeskAgent Agent;
         public readonly OfflineQueue Queue;
         public bool Offline, TooLate;
+        public readonly string Folder;
         public DateTimeOffset Now = DateTimeOffset.Parse("2026-12-25T18:00:00+03:00");
 
-        public Rig(IOcr? ocr = null, bool key = true)
+        /// <param name="confirmed">The owner has said that XP-80 prints his receipts.</param>
+        public Rig(IOcr? ocr = null, bool key = true, bool confirmed = true, string? folder = null)
         {
-            var dir = Tmp.Dir();
+            // (An existing folder: the program started again.)
+            var dir = Folder = folder ?? Tmp.Dir();
             Cfg = new ConfigStore(Path.Combine(dir, "config.json"));
-            Cfg.Update(c =>
+            if (folder == null) Cfg.Update(c =>
             {
                 c.DeviceToken = "tok"; c.SamplesSent = DeskAgent.FirstSamples; c.ClaimBase = Base; c.Listen = true;
+                if (confirmed) c.ReceiptPrinters.Add("XP-80");
                 if (key) { c.SignKeyProtected = DeskSigner.CreateKey().Item1; c.DeviceNumber = 3; c.KeyRegistered = true; }
             });
             Queue = new OfflineQueue(Path.Combine(dir, "queue.json"), () => Now);
@@ -70,8 +74,8 @@ public static class PaperTests
         }
     }
 
-    static SpoolContent Page(params string[] lines) => new() { Kind = SpoolKind.Page, Page = ReceiptPage.FromLines(lines, "emf"), Why = "emf 1 page" };
-    static SpoolContent Raw(byte[] b) => new() { Kind = SpoolKind.Raw, Raw = b };
+    internal static SpoolContent Page(params string[] lines) => new() { Kind = SpoolKind.Page, Page = ReceiptPage.FromLines(lines, "emf"), Why = "emf 1 page" };
+    internal static SpoolContent Raw(byte[] b) => new() { Kind = SpoolKind.Raw, Raw = b };
 
     public static async Task TestCertainPaperGetsASignedSlipAndIsRegistered()
     {

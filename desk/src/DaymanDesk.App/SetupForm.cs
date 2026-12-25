@@ -23,7 +23,7 @@ sealed class SetupForm : Form
     readonly LatinTextBox _code = new() { Width = Ui.Px(260), MaxLength = 14, RightToLeft = RightToLeft.No, CharacterCasing = CharacterCasing.Upper, Font = new Font("Consolas", 16f), Margin = new Padding(4, 8, 4, 4), TextAlign = HorizontalAlignment.Center };
     readonly RoundButton _usecode = Ui.Primary("ربط"), _retry = Ui.Primary("إعادة المحاولة"), _yes = Ui.Primary("نعم، خرجت"), _no = Ui.Secondary("لا، لم تخرج"), _again = Ui.Secondary("أعد الفحص"), _show = Ui.Secondary("حدّد السطرين"), _ok = Ui.Primary("تمام"), _start = Ui.Primary("تشغيل"),
         _right = Ui.Primary("نعم، صحيحة"), _notRight = Ui.Secondary("لا، غير صحيحة");
-    readonly LinkLabel _otherShop = Link("ليس محلك؟"), _wrong = Link("الأرقام غير صحيحة"), _wrongLater = Link("الأرقام غير صحيحة"), _examine = Link("افحص الجهاز"), _copy = Link("انسخ التقرير"), _details = Link("تفاصيل"), _remove = Link("إزالة البرنامج");
+    readonly LinkLabel _otherShop = Link("ليس محلك؟"), _wrong = Link("الأرقام غير صحيحة"), _wrongLater = Link("الأرقام غير صحيحة"), _add = Link("إضافة طابعة فواتير أخرى"), _examine = Link("افحص الجهاز"), _copy = Link("انسخ التقرير"), _details = Link("تفاصيل"), _remove = Link("إزالة البرنامج");
     readonly FlowLayoutPanel _codeRow, _question, _numbers, _slots, _stack;
     readonly SaleSlot _first = new("الفاتورة 1"), _second = new("الفاتورة 2");
     readonly System.Windows.Forms.Timer _hide = new() { Interval = 12_000 };
@@ -80,7 +80,7 @@ sealed class SetupForm : Form
         _ok.Font = Ui.Heading;
         _ok.MinimumSize = new Size(Ui.Px(130), Ui.Px(46));
         _ready.Add(big, Ui.Text("تُطبع الفواتير كالمعتاد، وتخرج بعد كل فاتورة ورقة عليها كود QR يمسحه الزبون فتصله نقاطه.", Ui.Large, Ui.Ink, W - 60),
-            Ui.Text("يبقى دايماً ديسك يعمل بجانب الساعة، ويبدأ وحده مع تشغيل الجهاز.", Ui.Large, Ui.Muted, W - 60), _today, _wrongLater, _ok);
+            Ui.Text("يبقى دايماً ديسك يعمل بجانب الساعة، ويبدأ وحده مع تشغيل الجهاز.", Ui.Large, Ui.Muted, W - 60), _today, Ui.Row(_wrongLater, _add), _ok);
 
         _start.Font = Ui.Heading;
         _start.MinimumSize = _ok.MinimumSize;
@@ -103,6 +103,7 @@ sealed class SetupForm : Form
         _otherShop.LinkClicked += (_, _) => OtherShop();
         _wrong.LinkClicked += (_, _) => ShowLines(_auto.Steps.ToCorrect);
         _wrongLater.LinkClicked += (_, _) => ShowLines(_auto.Steps.ToCorrect);
+        _add.LinkClicked += (_, _) => _auto.AddPrinter();
         _notRight.Click += (_, _) => ShowLines(_auto.Steps.ToCorrect);
         _right.Click += (_, _) => { _right.Enabled = false; _auto.NumbersRight(); };
         // The owner knows which of the two is wrong: a tap on it opens its lines.
@@ -161,6 +162,7 @@ sealed class SetupForm : Form
         if (e.CloseReason == CloseReason.UserClosing)
         {
             e.Cancel = true;
+            _auto.StopAdding();
             Hide();
             _main?.Balloon(_auto.Now == AutoSetup.Step.Ready ? "البرنامج يعمل في الخلفية بجانب الساعة." : "لم يكتمل الإعداد بعد. افتح دايماً ديسك من الأيقونة بجانب الساعة لإكماله.");
             return;
@@ -179,8 +181,8 @@ sealed class SetupForm : Form
         // «إيقاف» in the details window: this one says it and starts it again.
         bool stopped = paired && !c.Listen && !_auto.IsPreview, ready = now == AutoSetup.Step.Ready && !stopped;
         SuspendLayout();
-        _heading.Text = stopped ? "دايماً ديسك متوقف" : ready ? "كل شيء جاهز" : "إعداد دايماً ديسك";
-        _sub.Text = ready || stopped ? c.ShopName ?? "" : "ثلاث خطوات، ثم يعمل وحده.";
+        _heading.Text = stopped ? "دايماً ديسك متوقف" : _auto.Adding ? "إضافة طابعة فواتير" : ready ? "كل شيء جاهز" : "إعداد دايماً ديسك";
+        _sub.Text = ready || stopped ? c.ShopName ?? "" : _auto.Adding ? "اطبع عليها فاتورتين. تبقى الطابعة الأولى تعمل كالمعتاد." : "ثلاث خطوات، ثم يعمل وحده.";
         _pair.Visible = _print.Visible = _qr.Visible = !ready && !stopped;
         _ready.Visible = ready;
         _stopped.Visible = stopped;
@@ -209,7 +211,7 @@ sealed class SetupForm : Form
         _wrong.Visible = paired && !ask && steps.ToCorrect != null;
         _wrong.Text = unread ? "حدّد السطرين" : "الأرقام غير صحيحة";
         string print = !paired ? "أي فاتورتين حقيقيتين، كما تطبع كل يوم."
-            : ask ? "قارن بالورق: هل المجموع ورقم الفاتورة صحيحان؟"
+            : ask ? (steps.Printer.Length > 0 ? $"خرجتا من الطابعة «{steps.Printer}». " : "") + "هل هما فاتورتا بيع لزبائنك، والمجموع ورقم الفاتورة صحيحان؟ إن كانتا أوراقاً أخرى فاطبع فاتورتين من برنامج الكاشير."
             : steps.BadSlip ? "حفظنا التصحيح. ارمِ ورقة QR التي خرجت مع هذه الفاتورة، واطبع فاتورة أخرى."
             : steps.OneMore ? "اطبع فاتورة أخرى لتخرج معها ورقة QR."
             : steps.SalesDone ? steps.Sales.Any(s => s.Result?.InvoiceMade == true)

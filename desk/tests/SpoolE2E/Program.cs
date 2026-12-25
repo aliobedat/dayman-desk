@@ -16,7 +16,7 @@ namespace DaymanDesk.E2E;
 /// </summary>
 static partial class Program
 {
-    const string Slow = "E2E SLOW", Direct = "E2E DIRECT", New = "E2E NEW", ArabicRaw = "E2E ARABIC";
+    const string Slow = "E2E SLOW", Direct = "E2E DIRECT", New = "E2E NEW", ArabicRaw = "E2E ARABIC", Office = "E2E OFFICE";
     const string TextDriver = "Generic / Text Only", V3 = "MS Publisher Imagesetter", V4 = "Microsoft PCL6 Class Driver";
     /// <summary>A shop's first papers: the reader may still be unsure of them, never wrong.</summary>
     const int Learning = 2;
@@ -65,12 +65,14 @@ static partial class Program
         var fast = new FakePrinter(9156, 200_000);
         var fresh = new FakePrinter(9157, 20_000);
         var arabic = new FakePrinter(9158, 20_000);
+        var office = new FakePrinter(9159, 200_000);
         bool generic = Ps($"Add-PrinterDriver -Name '{TextDriver}'") == 0, v3 = Ps($"Add-PrinterDriver -Name '{V3}'") == 0, v4 = Ps($"Add-PrinterDriver -Name '{V4}'") == 0;
         string text = generic ? TextDriver : V4;
         Say($"{Environment.OSVersion.Version} {RuntimeInformation.OSArchitecture}; drivers: text only {generic}, v3 {v3}, v4 {v4}");
         AddPrinter(Slow, text, 9155);
         AddPrinter(Direct, text, 9156);
         AddPrinter(ArabicRaw, text, 9158);
+        AddPrinter(Office, text, 9159);
         // How the tills that draw print, each on its own printer: way, driver, language, and whether «advanced printing features» are off.
         var tills = new List<DrawnTill>();
         void Till(string way, string driver, bool ar, bool rawOnly = false)
@@ -101,7 +103,7 @@ static partial class Program
         {
             Skip("everything printed as RAW text", "this Windows refuses a RAW job on this driver, and Desk is not running yet. The same tills print by drawing instead");
             Diagnose(Slow);
-            foreach (var p in new[] { slow, fast, fresh, arabic }) p.BytesPerSecond = 60_000; // a drawn page is 40 KB
+            foreach (var p in new[] { slow, fast, fresh, arabic, office }) p.BytesPerSecond = 60_000; // a drawn page is 40 KB
             Draw(Slow, "gdiplus", false, "probe", Shops.English(1, DateTime.Now).Rows);
             Check("the test's printer prints a drawn page", Until(30, () => slow.Bytes.Length > 0));
         }
@@ -110,9 +112,10 @@ static partial class Program
         Say($"print log: {string.Join(", ", Documents(Slow))}");
 
         Directory.CreateDirectory(Data);
-        File.WriteAllText(Path.Combine(Data, "config.json"), JsonSerializer.Serialize(new { serverUrl = _server.Url, deviceToken = "e2e", deviceName = "E2E", shopName = "E2E", listen = true }));
+        File.WriteAllText(Path.Combine(Data, "config.json"), JsonSerializer.Serialize(new { serverUrl = _server.Url, deviceToken = "e2e", deviceName = "E2E", shopName = "E2E", listen = true,
+            receiptPrinters = new[] { Slow, Direct, ArabicRaw, New }.Concat(tills.Select(t => t.Name)).ToArray() })); // all but the office's: the owner confirmed them
         StartDesk();
-        Check("the listener reads every printer", Until(40, () => Attributes().Where(a => a.Key.StartsWith("E2E")).All(a => (a.Value & 0x102) == 0x100)), Show(Attributes()));
+        Check("the listener reads every receipt printer", Until(40, () => Attributes().Where(a => a.Key.StartsWith("E2E") && a.Key != Office).All(a => (a.Value & 0x102) == 0x100)), Show(Attributes()));
         Check("the program paired itself with its key and codes", Until(60, () => _server.Of("/key").Count > 0 && _server.Of("/codes").Count > 0));
         Thread.Sleep(2000);
 
@@ -148,6 +151,27 @@ static partial class Program
         int after1 = Print(Slow);
         Settle(slow);
         Expect("a kitchen ticket between two receipts", Slow, slow, $"R{before1} Q{before1} K R{after1} Q{after1}");
+
+        // Another document whose numbers add up, with a number of its own, on the receipt printer: it prints, and that is all.
+        var slip = new[] { "CORNER GRILL HOUSE", "Pay slip No: 77", "Omar Naser", "Basic salary          300.000", "Overtime               50.000", "Total                 350.000" };
+        void PaySlip(string printer) { if (_raw) Raw(printer, "payslip", Lines(slip)); else Draw(printer, "gdiplus", false, "payslip", slip.Select(l => new[] { (0, l) })); }
+        int calls = _server.Calls.Count;
+        int before2 = Print(Slow);
+        PaySlip(Slow);
+        int after2 = Print(Slow);
+        Settle(slow);
+        Expect("a pay slip between two receipts", Slow, slow, $"R{before2} Q{before2} R{after2} Q{after2}");
+        Check("nothing of the pay slip went to the server", !_server.Calls.Skip(calls).Any(c => Spoken(c.Body).Contains("350.0") || Spoken(c.Body).Contains("Omar")));
+
+        // The office's printer: not touched, not read, nothing kept or sent.
+        calls = _server.Calls.Count;
+        int kept = Samples();
+        for (int i = 0; i < 2; i++) { PaySlip(Office); Thread.Sleep(2500); }
+        Until(30, () => office.Bytes.Length > 0);
+        Settle(office);
+        Check("the office printer's papers came out without a slip", office.Bytes.Length > 0 && !Encoding.ASCII.GetString(office.Bytes).Contains("/c/e2e"));
+        Check("its settings were never touched", Attributes()[Office] == before[Office], Show(Attributes()));
+        Check("nothing of them was sent or kept", Samples() == kept && !_server.Calls.Skip(calls).Any(c => c.Path is "/receipt" or "/report" or "/fields"), string.Join(" ", _server.Calls.Skip(calls).Select(c => c.Path)));
 
         // The two halves of one receipt as two jobs.
         var halves = NewSale(Slow);
@@ -210,6 +234,10 @@ static partial class Program
         var wrong = got.Where(r => !int.TryParse(r.No, out int no) || !Printed.TryGetValue(no, out var total) || total.ToString("0.000") != r.Amount).ToList();
         Check($"the server got only right totals and numbers ({got.Count} receipts)", wrong.Count == 0 && got.Count > 20, "wrong: " + string.Join(" ", wrong));
     }
+
+    /// <summary>A call's body with the rows it carries.</summary>
+    static string Spoken(JsonElement body) => body.ToString() + (body.ValueKind == JsonValueKind.Object && body.TryGetProperty("sample", out var s) && s.GetString() is { } b ? Encoding.UTF8.GetString(Convert.FromBase64String(b)) : "");
+    static int Samples() => Directory.Exists(Path.Combine(Data, "samples")) ? Directory.GetFiles(Path.Combine(Data, "samples")).Length : 0;
 
     // ---------- sales ----------
 

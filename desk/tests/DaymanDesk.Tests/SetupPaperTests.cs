@@ -14,7 +14,7 @@ public static class SetupPaperTests
     /// <summary>And a number without a word: on a first paper it could be anything.</summary>
     static string[] Bare(int no, string total) => new[] { "محل خياطة النور", "كاشير 3", $"{no}", "تفصيل ثوب", "الثمن " + total, "شكرا لكم" };
 
-    sealed class Rig
+    internal sealed class Rig
     {
         const string Base = "https://daymanjo.com/c/shop/s/";
         public readonly FakeHandler Http = new();
@@ -25,13 +25,15 @@ public static class SetupPaperTests
         public readonly SetupSteps Steps = new();
         public bool TooLate;
 
-        public Rig()
+        /// <param name="confirmed">False: the setup of a new shop, the owner has said nothing of this printer yet.</param>
+        public Rig(bool confirmed = true)
         {
             var dir = Tmp.Dir();
             Cfg = new ConfigStore(Path.Combine(dir, "config.json"));
             Cfg.Update(c =>
             {
                 c.DeviceToken = "tok"; c.SamplesSent = DeskAgent.FirstSamples; c.ClaimBase = Base; c.Listen = true;
+                if (confirmed) c.ReceiptPrinters.Add("XP-80");
                 c.SignKeyProtected = DeskSigner.CreateKey().Item1; c.DeviceNumber = 3; c.KeyRegistered = true;
             });
             Agent = new DeskAgent(Cfg, new DeskApiClient(new HttpClient(Http), "https://t/api/desk"), Queue = new OfflineQueue(Path.Combine(dir, "q.json")),
@@ -41,12 +43,14 @@ public static class SetupPaperTests
                 : r.RequestUri.AbsolutePath.EndsWith("/codes") ? FakeHandler.Json(404, "{}") : new HttpResponseMessage(System.Net.HttpStatusCode.NoContent);
         }
 
-        public async Task<ReceiptRecord> Paper(params string[] lines)
+        public Task<ReceiptRecord> Paper(params string[] lines) => PaperOn("XP-80", lines);
+
+        public async Task<ReceiptRecord> PaperOn(string printer, params string[] lines)
         {
             var content = new SpoolContent { Kind = SpoolKind.Page, Page = ReceiptPage.FromLines(lines, "emf"), Why = "emf" };
-            var paper = Agent.ProcessPaperAsync("XP-80", () => content, s => { if (TooLate) return false; Slips.Add(s.InvoiceNo ?? "made"); return true; });
+            var paper = Agent.ProcessPaperAsync(printer, () => content, s => { if (TooLate) return false; Slips.Add(s.InvoiceNo ?? "made"); return true; });
             // The till opens its drawer right after: an unsure paper then waits no 3 s for a second half.
-            var drawer = Agent.ProcessPaperAsync("XP-80", () => new SpoolContent { Kind = SpoolKind.Raw, Raw = new byte[] { 0x1B, 0x70, 0, 25, 250 } }, _ => false);
+            var drawer = Agent.ProcessPaperAsync(printer, () => new SpoolContent { Kind = SpoolKind.Raw, Raw = new byte[] { 0x1B, 0x70, 0, 25, 250 } }, _ => false);
             var rec = await paper;
             Steps.Paper(rec);
             await drawer;
@@ -249,6 +253,8 @@ public static class SetupPaperTests
         Assert.True((await rig.Agent.PairAsync("b7q2m-9xp2t", "PC")).Ok, "paired with the second");
         Assert.True(c.PairedCode == "B7Q2M9XP2T" && rig.Queue.Count == 0, "its code is remembered, the late receipt is gone");
         await rig.Agent.FlushQueueAsync();
+        Assert.True(!rig.Agent.IsReceiptPrinter("XP-80"), "the second shop says for itself which printer is its");
+        rig.Agent.ConfirmPrinter("XP-80");
         await rig.Paper("OTHER", "Invoice No: 41", "Tea 2.000", "Coffee 2.000", "TOTAL 4.000");
         lock (rig.Http.Calls)
             Assert.True(rig.Http.Calls.Skip(before).Where(x => x.req.RequestUri!.AbsolutePath.EndsWith("/receipt")).All(x => x.body.Contains("\"41\"")), "only the second shop's receipt");
