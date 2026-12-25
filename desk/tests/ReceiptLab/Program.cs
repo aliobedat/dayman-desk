@@ -1,0 +1,71 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using DaymanDesk.ReceiptLab;
+
+// D3-3, the receipt lab: invented shops against SmartReader.
+//   ReceiptLab [shops] [papers] [switches]
+//   -seed N        first shop (a shop is its seed: -shop N prints it)
+//   -limit P       exit code 1 when more than P percent of the QRs are wrong (default 100: never)
+//   -show N        print N wrong papers (8); -unsure N prints N unsure sales
+//   -way W, -country XX, -family F   only such shops
+//   -noise X       OCR: mistakes per digit (0.004)
+//   -hidden, -hidden-only            the families of a build with -p:Hidden=<file>
+//   -print N       print N papers as text with their truth, no reading
+//   -shop N        one shop's day with what the reader said
+//   -fake K        a pretended reader: honest unsure total number cut notsale old clash split throw mutate
+//   -selftest      proves that the bench catches each kind of wrong
+CultureInfo.DefaultThreadCurrentCulture = CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+Console.OutputEncoding = new UTF8Encoding(false);
+
+var bench = new Bench();
+int print = 0, one = int.MinValue, place = 0;
+bool self = false;
+try
+{
+    for (int i = 0; i < args.Length; i++)
+    {
+        string Next() => ++i < args.Length ? args[i] : throw new ArgumentException(args[i - 1] + " needs a value");
+        double Real() => double.Parse(Next(), CultureInfo.InvariantCulture);
+        switch (args[i].TrimStart('-').ToLowerInvariant())
+        {
+            case "seed": bench.Seed = int.Parse(Next()); break;
+            case "limit": bench.Limit = Real(); break;
+            case "show": bench.Show = int.Parse(Next()); break;
+            case "unsure": bench.ShowUnsure = int.Parse(Next()); break;
+            case "way": bench.Way = Enum.Parse<Way>(Next(), true); break;
+            case "country": bench.Country = Next().ToUpperInvariant(); break;
+            case "family": bench.Family = Next(); break;
+            case "noise": bench.Noise = Real(); break;
+            case "threads": bench.Threads = int.Parse(Next()); break;
+            case "hidden": bench.Hidden = 1; break;
+            case "hidden-only": bench.Hidden = 2; break;
+            case "print": print = int.Parse(Next()); break;
+            case "shop": one = int.Parse(Next()); break;
+            case "fake": bench.Reader = new FakeReader(Next()); break;
+            case "selftest": self = true; break;
+            default:
+                int n = int.Parse(args[i]);
+                if (place++ == 0) bench.Shops = n; else bench.Papers = n;
+                break;
+        }
+    }
+    if (self) return SelfTest.Run();
+    if (print > 0)
+    {
+        for (int i = 0; i < print; i++)
+        {
+            var shop = bench.Open(bench.Seed + i);
+            var p = shop.Next();
+            Console.WriteLine($"=== shop {bench.Seed + i} ({shop.Family} {shop.Country} {shop.Path.Way}) {Bench.Say(p.Truth)}");
+            foreach (var l in p.Page.Lines) Console.WriteLine("  | " + l);
+            foreach (var c in p.Page.Codes) Console.WriteLine("    code " + c);
+        }
+        return 0;
+    }
+    if (one != int.MinValue) { bench.PrintShop(one); return 0; }
+    var clock = Stopwatch.StartNew();
+    var all = bench.Run();
+    return bench.Report(all, clock.Elapsed.TotalSeconds);
+}
+catch (Exception e) when (e is ArgumentException or FormatException or InvalidOperationException) { Console.Error.WriteLine(e.Message); return 2; }

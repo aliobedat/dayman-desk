@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- D3-3: the receipt lab. Prints whole invented shops and checks what SmartReader says about their papers.
+       dotnet build desk/tests/ReceiptLab -c Release -p:CoreTfm=net8.0 -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>DaymanDesk.ReceiptLab</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\DaymanDesk.Core\DaymanDesk.Core.csproj" />
+  </ItemGroup>
+
+  <!-- More template families, kept outside the repository: -p:Hidden=/path/File.cs, then the switch -hidden. -->
+  <ItemGroup Condition="'$(Hidden)' != ''">
+    <Compile Include="$(Hidden)" />
+  </ItemGroup>
+
+</Project>
