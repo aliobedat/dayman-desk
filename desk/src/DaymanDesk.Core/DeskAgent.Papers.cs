@@ -78,6 +78,8 @@ public sealed partial class DeskAgent
     public Task<ReceiptRecord> ProcessPaperAsync(string printer, Func<SpoolContent> content, Func<Slip, bool> place, Action<PaperForm>? form = null)
     {
         var p = new Paper { Content = content, Place = place, Form = form, At = _now() };
+        Interlocked.Increment(ref _handling);
+        _ = p.Done.Task.ContinueWith(_ => Interlocked.Decrement(ref _handling), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         PaperLane? lane;
         bool start;
         lock (_lock)

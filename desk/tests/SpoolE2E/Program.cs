@@ -136,8 +136,11 @@ static partial class Program
             foreach (int gap in new[] { 0, 40 })
             {
                 var sent = new List<int>();
-                for (int i = 0; i < 6; i++) { sent.Add(Print(printer)); Thread.Sleep(gap); }
-                Settle(paper);
+                using (Watch(printer))
+                {
+                    for (int i = 0; i < 6; i++) { sent.Add(Print(printer)); Thread.Sleep(gap); }
+                    Settle(paper);
+                }
                 Expect($"six receipts {gap} ms apart, {name}", printer, paper, string.Join(" ", sent.Select(i => $"R{i} Q{i}")), mayMiss: printer != Slow);
             }
         const string keeps = "a POS that sends its own text keeps «advanced printing features» off";
@@ -489,9 +492,42 @@ static partial class Program
             if (ok) what += $" ({order.Count(x => x[0] == 'Q')} of {want.Split(' ').Count(x => x[0] == 'Q')} slips)";
         }
         Check(what, ok, $"want {want}\n        got  {got}" + (_raw ? "" : $"\n        print log: {string.Join(", ", _log)}\n        paper: {paper.Jobs()}"));
+        if (!ok) foreach (var l in _queue) Say("        queue " + l);
+        _queue.Clear();
         _log.Clear();
         paper.Jobs();
         paper.Tear();
+    }
+
+    /// <summary>What Windows' queue held, each time it changed: place, number, slip or receipt, state (for an order that failed).</summary>
+    static readonly List<string> _queue = new();
+
+    static IDisposable Watch(string printer)
+    {
+        var stop = new ManualResetEventSlim();
+        var t = new Thread(() =>
+        {
+            string last = "";
+            for (; !stop.IsSet; Thread.Sleep(25))
+                try
+                {
+                    var h = SpoolNative.Open(printer);
+                    string now;
+                    try { now = string.Join(" ", SpoolNative.Jobs(h).Select(j => $"{j.Position}:{(j.Ours ? "Q" : "R")}{j.Id}/{j.Status:x}")); }
+                    finally { SpoolNative.Close(h); }
+                    if (now != last && _queue.Count < 300) _queue.Add($"{DateTime.Now:ss.fff} {last = now}");
+                }
+                catch (System.ComponentModel.Win32Exception) { }
+        }) { IsBackground = true };
+        t.Start();
+        return new Stopper(() => { stop.Set(); t.Join(); });
+    }
+
+    sealed class Stopper : IDisposable
+    {
+        readonly Action _stop;
+        public Stopper(Action stop) => _stop = stop;
+        public void Dispose() => _stop();
     }
 
     static void Check(string what, bool ok, string detail = "")

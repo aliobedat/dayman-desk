@@ -123,12 +123,45 @@ sealed class AutoSetup : IDisposable
         else _rt.Log.Info("setup: another shop's code, the owner keeps the shop this pc has");
     }
 
-    /// <summary>This PC goes to another shop (code null: the window asks for it).</summary>
-    public void Leave(string? code) => InBackground(async () =>
+    /// <summary>Receipts of this shop that could not be sent before it is left: the window asks whether to try again, to stay, or to go without them.</summary>
+    public int Unsent { get; private set; }
+    /// <summary>The new shop's code meanwhile (null: the window will ask for it).</summary>
+    public string? LeavingFor { get; private set; }
+    /// <summary>The old shop's receipts are being sent.</summary>
+    public bool Sending { get; private set; }
+
+    /// <summary>He stays with this shop for now.</summary>
+    public void Stay() { (Unsent, LeavingFor) = (0, null); Changed?.Invoke(); }
+
+    /// <summary>
+    /// This PC goes to another shop (code null: the window asks for it). The old shop's waiting receipts are its customers' points:
+    /// they are sent first, with its token; when they cannot be, nothing changes and the owner decides.
+    /// </summary>
+    /// <param name="drop">He was told how many wait, and goes on without them.</param>
+    public void Leave(string? code, bool drop = false) => InBackground(async () =>
     {
-        // Receipts of the old shop that still wait are its customers' points: one try to send them.
-        await Task.WhenAny(_rt.Agent.FlushQueueAsync(), Task.Delay(5000)).ConfigureAwait(false);
-        _rt.Agent.ForgetShop(code ?? "");
+        if (Sending) return;
+        (Unsent, LeavingFor, Sending) = (0, code, true);
+        Changed?.Invoke();
+        bool reading = _rt.Queues.Running;
+        try
+        {
+            _rt.Queues.Stop(); // no new paper between the last receipt sent and the new shop
+            int left = await _rt.Agent.SendWaitingAsync(TimeSpan.FromSeconds(drop ? 5 : 15)).ConfigureAwait(false);
+            if ((left > 0 && !drop) || !_rt.Agent.ForgetShop(code ?? "", drop))
+            {
+                Unsent = Math.Max(1, left);
+                _rt.Log.Warn($"setup: {Unsent} receipts of this shop are not sent yet: the owner is asked");
+                return;
+            }
+        }
+        finally
+        {
+            Sending = false;
+            if (reading) _rt.Queues.Start();
+            Changed?.Invoke();
+        }
+        LeavingFor = null;
         _listening = false;
         Steps.Restart();
         Findings = Array.Empty<Finding>();

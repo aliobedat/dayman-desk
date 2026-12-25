@@ -28,6 +28,8 @@ sealed class FakeServer
     public readonly ConcurrentQueue<(string Path, string Token)> Tokens = new();
     /// <summary>A slow server, for a second start while the first one pairs.</summary>
     public volatile int PairDelayMs;
+    /// <summary>Our server is down for receipts: they wait on the PC.</summary>
+    public volatile bool NoReceipts;
     readonly List<string> _used = new();
 
     /// <summary>A code works once. The first pairs the shop «E2E», the next one «E2E 2».</summary>
@@ -52,6 +54,7 @@ sealed class FakeServer
             using var reader = new StreamReader(c.Request.InputStream, Encoding.UTF8);
             string text = reader.ReadToEnd();
             var body = JsonDocument.Parse(text.Length == 0 ? "{}" : text).RootElement.Clone();
+            if (NoReceipts && path == "/receipt") { c.Response.StatusCode = 503; c.Response.Close(); continue; }
             string? answer = path switch
             {
                 "/pair" => Pair(body),

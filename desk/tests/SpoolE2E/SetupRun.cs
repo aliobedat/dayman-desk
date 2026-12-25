@@ -92,10 +92,28 @@ static partial class Program
         Thread.Sleep(3000);
         int kept = Print(Till);
         Settle(paper);
-        Check("no: this shop goes on", _server.Of("/pair").Count == 1 && paper.Order().Contains("Q" + kept) && TokenOf("/receipt") == "e2e", TokenOf("/receipt"));
+        Check("no: this shop goes on", _server.Of("/pair").Count == 1 && _server.Of("/receipt").Last().GetProperty("invoiceNo").GetString() == kept.ToString() && TokenOf("/receipt") == "e2e", TokenOf("/receipt"));
         paper.Tear();
+        // A receipt of this shop waits (our server is down): the PC does not leave the shop, he is asked, and he stays.
+        _server.NoReceipts = true;
+        int waits = Print(Till);
+        Settle(paper);
+        paper.Tear();
+        const string again2 = "هل تريد المحاولة مرة أخرى؟", without = "هل تريد ترك المحل الحالي بلا هذه الفواتير؟";
         Process.Start(new ProcessStartInfo(exe, "--setup " + other) { UseShellExecute = false });
         if (Until(30, () => Button("نعم") != IntPtr.Zero)) Press("نعم");
+        Check("a receipt that is not sent yet: it says so before leaving the shop", Until(40, () => Label(again2)));
+        Shot("e2e-unsent");
+        Press("لا");
+        Check("it never drops it without asking", Until(10, () => Label(without)));
+        Press("لا");
+        Thread.Sleep(2000);
+        Check("he stays: still paired with this shop", _server.Of("/pair").Count == 1 && _server.Of("/receipt").All(r => r.GetProperty("invoiceNo").GetString() != waits.ToString()));
+        _server.NoReceipts = false;
+        Process.Start(new ProcessStartInfo(exe, "--setup " + other) { UseShellExecute = false });
+        if (Until(30, () => Button("نعم") != IntPtr.Zero)) Press("نعم");
+        Check("the waiting receipt went to its own shop first", Until(40, () => _server.Of("/pair").Count == 2)
+            && _server.Of("/receipt").Any(r => r.GetProperty("invoiceNo").GetString() == waits.ToString()) && _server.Tokens.Where(t => t.Path == "/receipt").All(t => t.Token == "e2e"));
         Check("yes: it pairs with the other shop", Until(40, () => Button("ربط الجهاز بمحل E2E 2") != IntPtr.Zero) && _server.Of("/pair").Last().GetProperty("code").GetString() == other);
         Check("and starts from the two receipts", Until(20, () => Button("ننتظر أول فاتورة…") != IntPtr.Zero));
         Shot("e2e-other-shop-paired");
@@ -222,10 +240,32 @@ static partial class Program
             {
                 var sb = new StringBuilder(200);
                 GetWindowText(c, sb, 200);
-                if (sb.ToString() == text && IsWindowVisible(c) && IsWindowEnabled(c)) found = c;
+                if (sb.ToString().Replace("\u206F", "") == text && // (the window puts U+206F before digits)
+                     IsWindowVisible(c) && IsWindowEnabled(c)) found = c;
                 return found == IntPtr.Zero;
             }, IntPtr.Zero);
             return found == IntPtr.Zero;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    /// <summary>A text somewhere in the program's windows.</summary>
+    static bool Label(string part)
+    {
+        var ids = Process.GetProcessesByName("DaymanDesk").Select(p => p.Id).ToHashSet();
+        bool found = false;
+        EnumWindows((w, _) =>
+        {
+            GetWindowThreadProcessId(w, out int id);
+            if (!ids.Contains(id) || !IsWindowVisible(w)) return true;
+            EnumChildWindows(w, (c, _) =>
+            {
+                var sb = new StringBuilder(1000);
+                GetWindowText(c, sb, 1000);
+                found |= IsWindowVisible(c) && sb.ToString().Replace("\u206F", "").Contains(part);
+                return !found;
+            }, IntPtr.Zero);
+            return !found;
         }, IntPtr.Zero);
         return found;
     }

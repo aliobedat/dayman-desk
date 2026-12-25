@@ -197,7 +197,7 @@ sealed class SetupForm : Form
             case AutoSetup.Step.InstallFailed: _pair.Set(StepState.Attention, "لم يكتمل تجهيز البرنامج", _auto.InstallError ?? ""); break;
             case AutoSetup.Step.Pairing: _pair.Set(StepState.Working, "نربط الجهاز بمحلك", "يحتاج هذا إلى الإنترنت."); break;
             case AutoSetup.Step.NeedCode: _pair.Set(StepState.Attention, "اكتب رمز الربط", _auto.CodeText ?? "تجد الرمز في لوحة التحكم ← الإعدادات ← دايماً ديسك."); break;
-            default: _pair.Set(StepState.Done, "ربط الجهاز " + At(c), ""); break;
+            default: if (_auto.Sending) _pair.Set(StepState.Working, "نرسل فواتير المحل الحالي أولاً", "حتى تصل نقاط زبائنه."); else _pair.Set(StepState.Done, "ربط الجهاز " + At(c), ""); break;
         }
 
         // 2. Two receipts.
@@ -248,6 +248,8 @@ sealed class SetupForm : Form
         if (news && _callout.Visible) _stack.ScrollControlIntoView(_callout); // below the fold on a small screen
 
         if (Visible && _auto.OtherCode != null && !_askingShop) BeginInvoke(new Action(AskOtherShop));
+
+        if (Visible && _auto.Unsent > 0 && !_askingShop) BeginInvoke(new Action(AskUnsent));
 
         // Once for each paper, and never again after he closed it: it is his window.
         if (Visible && !_declined && _auto.Offer is { } offer && offer != _offered)
@@ -312,6 +314,26 @@ sealed class SetupForm : Form
         if (_askingShop || _auto.OtherCode == null) return;
         _askingShop = true;
         try { _auto.AnswerOther(Ui.Ask(this, MoveQuestion(_rt.Cfg.Current), Text)); }
+        finally { _askingShop = false; }
+        RefreshSteps();
+    }
+
+    internal static string TryAgainQuestion(int left, DeskConfig c) =>
+        $"بقيت {left} من فواتير {(c.ShopName is { Length: > 0 } shop ? "«" + shop + "»" : "المحل الحالي")} لم تصل إلى دايماً بعد، وفيها نقاط زبائنه.\n\nتأكد من الإنترنت. هل تريد المحاولة مرة أخرى؟";
+    internal const string GoWithoutQuestion = "هل تريد ترك المحل الحالي بلا هذه الفواتير؟ لن يستطيع زبائنها أخذ نقاطهم.\n\nإن اخترت «لا» يبقى الجهاز مربوطاً بالمحل الحالي، وتُرسل الفواتير عند عودة الاتصال.";
+
+    /// <summary>Receipts of the shop he leaves could not be sent: again, without them, or he stays.</summary>
+    void AskUnsent()
+    {
+        if (_askingShop || _auto.Unsent == 0) return;
+        _askingShop = true;
+        string? code = _auto.LeavingFor;
+        try
+        {
+            if (Ui.Ask(this, Ui.Latin(TryAgainQuestion(_auto.Unsent, _rt.Cfg.Current)), Text)) _auto.Leave(code);
+            else if (Ui.Ask(this, GoWithoutQuestion, Text)) _auto.Leave(code, drop: true);
+            else _auto.Stay();
+        }
         finally { _askingShop = false; }
         RefreshSteps();
     }

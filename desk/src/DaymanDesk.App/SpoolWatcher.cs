@@ -496,7 +496,7 @@ sealed class SpoolWatcher : IDisposable
             }
             id = 0;
             q.SlipRaw = raw;
-            _log.Info($"slip: behind its receipt, {receipt.Since.ElapsedMilliseconds} ms after it was read");
+            _log.Info($"slip: behind its receipt, {receipt.Since.ElapsedMilliseconds} ms after it was read (job {receipt.Id}, slip {mine?.Id} at place {mine?.Position})");
             return true;
         }
         catch (Win32Exception ex) { _log.Error("slip: " + ex.Message); return false; }

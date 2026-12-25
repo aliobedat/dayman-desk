@@ -1641,12 +1641,43 @@ public sealed partial class DeskAgent
         ClearPairing();
     }
 
+    /// <summary>Receipts that still wait to be sent: each is a customer's points in the shop this PC belongs to.</summary>
+    public int WaitingReceipts => _queue.Snapshot().Count(i => i.Type == "receipt");
+    /// <summary>Papers taken from a queue and not finished: one may still have to be sent.</summary>
+    int _handling;
+
     /// <summary>
-    /// Desk 3: this PC goes to another shop. Nothing of the old one may reach the new one: not its receipts that still wait to be
-    /// sent, nor what was learned from its papers. (code: the new shop's, kept for a restart before it is paired.)
+    /// Before this PC leaves its shop: the papers in hand are finished and every waiting receipt is sent, with this shop's token.
+    /// Returns how many are left after <paramref name="most"/> (no internet, a server that is down, a token that was refused); 0: none.
     /// </summary>
-    public void ForgetShop(string? code = null)
+    public async Task<int> SendWaitingAsync(TimeSpan most)
     {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            bool busy = Volatile.Read(ref _handling) > 0;
+            if (!busy)
+            {
+                if (WaitingReceipts == 0) return 0;
+                Interlocked.Exchange(ref _offlineUntil, 0); // he waits for an answer: asked now, not a minute after the last failure
+                await FlushQueueAsync().ConfigureAwait(false);
+                if (WaitingReceipts == 0 && Volatile.Read(ref _handling) == 0) return 0;
+            }
+            if (watch.Elapsed >= most || !_cfg.Current.Paired) return Math.Max(1, WaitingReceipts);
+            await Task.Delay(busy ? 50 : 1000).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Desk 3: this PC goes to another shop. Nothing of the old one may reach the new one, nor may its receipts be lost in silence:
+    /// false, and nothing changes, while one still waits (see SendWaitingAsync), unless the owner chose to go on without them (drop).
+    /// (code: the new shop's, kept for a restart before it is paired.)
+    /// </summary>
+    public bool ForgetShop(string? code = null, bool drop = false)
+    {
+        int left = WaitingReceipts;
+        if (left > 0 && !drop) return false;
+        if (left > 0) _log.Warn($"the owner goes to another shop without {left} receipts that could not be sent");
         _log.Info("this pc goes to another shop: everything of the old one forgotten");
         ClearPairing();
         _queue.Clear();
@@ -1658,6 +1689,8 @@ public sealed partial class DeskAgent
             c.StatsDay = null; c.TodayReceipts = c.TodayRegistered = c.TodayQr = c.TodayNotRegistered = 0;
             c.LastProblem = null; c.LastProblemDetail = null; c.LastProblemAt = null;
         });
+        lock (_reader) { _tried.Clear(); _triedShapes.Clear(); }
+        return true;
     }
 
     void ClearPairing()
@@ -1792,10 +1825,11 @@ public sealed partial class DeskAgent
     public async Task<int> FlushQueueAsync()
     {
         if (!_cfg.Current.Paired || _queue.Count == 0) return 0;
+        // One shop's token for the whole flush: when the PC is paired with another shop meanwhile, the rest is not that one's.
+        var token = _cfg.Current.DeviceToken;
         int n = await _queue.FlushAsync(async item =>
         {
-            var token = _cfg.Current.DeviceToken;
-            if (token == null) return SendOutcome.Offline;
+            if (token == null || _cfg.Current.DeviceToken != token) return SendOutcome.Offline;
             int status; bool ok, transient, unauthorized;
             try
             {
@@ -1838,7 +1872,12 @@ public sealed partial class DeskAgent
         {
             var v = res.Value;
             NoteReach(res.Status); // the server answers: the first receipt is not held back by an earlier failure
-            if (_cfg.Current.ShopName == null) _queue.Clear(); // a receipt that was on its way while the old shop was forgotten
+            // What waits here is another shop's (this PC was unpaired or revoked before): never sent as this one's.
+            if (_cfg.Current.ShopName != v.ShopName && _queue.Count > 0)
+            {
+                _log.Warn($"paired with another shop: {WaitingReceipts} receipts of the former one could not be sent and are dropped");
+                _queue.Clear();
+            }
             _cfg.Update(c =>
             {
                 c.DeviceToken = v.Token; c.ShopName = v.ShopName; c.PairedCode = CleanPairCode(code);
