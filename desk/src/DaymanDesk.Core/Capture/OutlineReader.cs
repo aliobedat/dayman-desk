@@ -77,7 +77,7 @@ public static partial class OutlineReader
         int guessed = ByConsensus(items, fonts, usual);
 
         var letters = items.Select(i => i.Letter ?? Unread(i)).ToList();
-        ByNeighbours(letters);
+        ByNeighbours(items, letters);
         string doubt = Doubt(items, letters);
         return new OutlineReading
         {
@@ -307,8 +307,9 @@ public static partial class OutlineReader
     /// A shape two characters share (0 and O, 5 and S in small print, 1 and l) is what its word is: a digit among sure digits, a
     /// letter among sure letters. Between two digits, or a point and a comma, the neighbours say nothing: it stays in doubt.
     /// </summary>
-    static void ByNeighbours(List<OutlineLetter> letters)
+    static void ByNeighbours(List<Item> items, List<OutlineLetter> letters)
     {
+        var settled = new HashSet<OutlineLetter>();
         foreach (var word in Words(letters))
         {
             if (word.All(l => l.Sure)) continue;
@@ -322,8 +323,15 @@ public static partial class OutlineReader
             {
                 var can = (l.Char + l.Rivals).Where(c => text ? char.IsLetter(c) : IsMark(c) || IsDigit(c) && c > '9' == arabic).ToList();
                 if (text ? can.Count == 0 : can.Count != 1) continue;
-                l.Char = can[0]; l.Rivals = ""; l.Sure = true;
+                l.Char = can[0]; l.Rivals = ""; l.Sure = true; settled.Add(l);
             }
+        }
+        // The same shape, settled in two numbers, is that digit where it stands alone too.
+        foreach (var k in items.Where(i => i.Letter != null).GroupBy(i => i.Kind))
+        {
+            var known = k.Where(i => settled.Contains(i.Letter!) && IsDigit(i.Letter!.Char)).ToList();
+            if (known.Count < 2 || known.Any(i => i.Letter!.Char != known[0].Letter!.Char) || k.Any(i => i.Letter!.Sure && !IsDigit(i.Letter.Char))) continue;
+            foreach (var i in k.Where(i => !i.Letter!.Sure && i.Letter.Char == known[0].Letter!.Char && !i.Letter.Rivals.Any(IsDigit))) { i.Letter!.Sure = true; i.Letter.Rivals = ""; }
         }
     }
 
@@ -350,7 +358,7 @@ public static partial class OutlineReader
         if (digits == 0) return "no digits";
         // A mark counts where it touches a digit.
         var words = Words(letters).Where(w => w.Any(l => IsDigit(l.Char))).ToList();
-        int unsure = words.Sum(w => w.Count(l => !l.Sure && (IsDigit(l.Char) || IsMark(l.Char))));
+        int unsure = words.Sum(w => w.Count(l => l.Sure ? l.Rivals != "" : IsDigit(l.Char) || IsMark(l.Char)));
         if (unsure > 0) return $"{unsure} digits or marks not sure";
         int beside = Beside(letters).Count();
         beside += items.Count(i => i.Letter == null && i.Kind.Fits.Any(f => IsDigit(f.Char.C)));

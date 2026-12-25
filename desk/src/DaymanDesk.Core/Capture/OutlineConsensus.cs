@@ -33,6 +33,12 @@ public static partial class OutlineReader
         Company(items, guesses, usual);
         Exclude(guesses.Values.Where(g => g.Digit != 0).ToList());
 
+        // A small round letter is not as high as the digits of its line: there a nought it is, though not a sure one.
+        foreach (var i in open)
+            if (guesses.TryGetValue(i.Kind, out var g) && g.Digit == 0 && !g.Letter && g.All.FirstOrDefault(x => x.C is >= '0' and <= '9') is { Ref: not null, D: <= Possible } z
+                && open.Any(o => guesses.TryGetValue(o.Kind, out var d) && d.Sure && SameLine(o.G, i.G)))
+            { g.Digit = z.C; g.Ref = z.Ref; g.Face = z.Face; g.Sure = false; g.Rivals = g.All[0].C.ToString(); }
+
         // The numbers: digits side by side, with the marks between them.
         var digits = open.Where(i => guesses.TryGetValue(i.Kind, out var g) && g.Digit != 0).OrderBy(i => i.G.X).ToList();
         var words = new List<List<Item>>();
@@ -77,7 +83,7 @@ public static partial class OutlineReader
             bool letter = g.Letter || !g.All.Any(x => x.C is >= '0' and <= '9' && x.D < Ratio * off);
             if (c is >= '0' and <= '9' || off > Possible) continue;
             double k = i.G.Height / r.Shape.H, pen = i.G.X + i.G.Width / 2 - k * (r.Shape.L + r.Shape.R) / 2;
-            i.Letter = new OutlineLetter { Char = c, X0 = pen, X1 = pen + k * r.Advance, Foot = i.G.Y - k * r.Shape.T, Em = k, Bold = f.Bold, Font = "consensus", Score = 0.4, Sure = letter, Rivals = letter ? "" : "0", Shape = i.G };
+            i.Letter = new OutlineLetter { Char = c, X0 = pen, X1 = pen + k * r.Advance, Foot = i.G.Y - k * r.Shape.T, Em = k, Bold = f.Bold, Font = "consensus", Score = 0.4, Sure = letter, Rivals = letter && !g.Letter ? "" : "0", Shape = i.G };
             read++;
         }
         return read;
@@ -157,18 +163,25 @@ public static partial class OutlineReader
     /// <summary>A shape that mostly stands against letters is a letter (O, l, S), however much it looks like a digit.</summary>
     static void Company(List<Item> items, Dictionary<Kind, Guess> guesses, double usual)
     {
-        var tall = items.Where(i => Tall(i, usual)).OrderBy(i => i.G.X).ToList();
+        // An upright rectangle as high as a letter is an I, an l or an alef in every font; a 1 never is.
+        bool Bar(Item i) => i.Kind.Shape.Box && i.G.Height >= 0.4 * usual && i.G.Height > 2.5 * i.G.Width;
+        var tall = items.Where(i => Tall(i, usual) || Bar(i)).OrderBy(i => i.G.X).ToList();
         var score = new Dictionary<Guess, int>();
-        bool Digit(Item i) => i.Letter != null ? IsDigit(i.Letter.Char) : guesses.TryGetValue(i.Kind, out var g) && g.Digit != 0;
+        int Says(Item i) => i.Letter != null ? IsDigit(i.Letter.Char) ? 1 : -1 : Bar(i) ? -1 : !guesses.TryGetValue(i.Kind, out var g) || g.All.Count == 0 ? 0 : g.Digit != 0 ? 1 : g.All[0].D <= Good && !g.All.Any(x => x.C is >= '0' and <= '9' && x.D < Ratio * g.All[0].D) ? -1 : 0;
         for (int a = 0; a < tall.Count; a++)
-            for (int b = a + 1; b < tall.Count && tall[b].G.X < tall[a].G.X + tall[a].G.Width + 0.3 * tall[a].G.Height; b++)
+            for (int b = a + 1; b < tall.Count && tall[b].G.X < tall[a].G.X + tall[a].G.Width + 0.35 * tall[a].G.Height; b++)
             {
                 var (p, q) = (tall[a], tall[b]);
-                if (p.Mid < q.G.Y || p.Mid > q.G.Y + q.G.Height || Gap(p.G, q.G) > 0.25 * Math.Min(p.G.Height, q.G.Height)) continue;
+                if (p.Mid < q.G.Y || p.Mid > q.G.Y + q.G.Height || Gap(p.G, q.G) > 0.35 * Math.Min(p.G.Height, q.G.Height)) continue;
                 foreach (var (i, o) in new[] { (p, q), (q, p) })
-                    if (i.Letter == null && guesses.TryGetValue(i.Kind, out var g) && g.Digit != 0) score[g] = (score.TryGetValue(g, out var n) ? n : 0) + (Digit(o) ? 1 : -1);
+                    if (i.Letter == null && guesses.TryGetValue(i.Kind, out var g) && g.Digit != 0) score[g] = (score.TryGetValue(g, out var n) ? n : 0) + Says(o);
             }
-        foreach (var s in score.Where(s => s.Value < 0 && s.Key.All.Any(x => !(x.C is >= '0' and <= '9')))) { s.Key.Digit = '\0'; s.Key.Letter = true; }
+        foreach (var g in score.Where(s => s.Value < 0).Select(s => s.Key))
+        {
+            var letter = g.All.FirstOrDefault(x => !(x.C is >= '0' and <= '9'));
+            if (letter.Ref != null && letter.D < Ratio * g.All.First(x => x.C == g.Digit).D) { g.Digit = '\0'; g.Letter = true; }
+            else { g.Sure = false; g.Rivals += "?"; }
+        }
     }
 
     /// <summary>A page has one shape for a digit (and its bold one): two unlike shapes are not one digit, and a digit already found is no rival.</summary>
