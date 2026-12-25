@@ -222,6 +222,8 @@ internal sealed class SpoolPaper
         foreach (var s in _shapes)
         {
             var b = Bounds(s.Contours);
+            // Off the paper Windows keeps the letters of a browser but drops its rectangles, the points of numbers among them: 1.750 would be 1750.
+            if (Width > 0 && Height > 0 && ((b.L + b.R) / 2 < 0 || (b.L + b.R) / 2 > Width || (b.T + b.B) / 2 < 0 || (b.T + b.B) / 2 > Height)) { Hidden++; continue; }
             // The area over the middle of a letter with a hole («0») is its own bounding box: only solid rectangles hide an outline.
             if (Seen((b.L + b.R) / 2, (b.T + b.B) / 2, b.B - b.T, s.Color, s.Order, true) && !(b.Area > 0.25 * Width * Height && Width > 0))
                 Outlines.Add(new GlyphOutline(s.Contours, s.EvenOdd));

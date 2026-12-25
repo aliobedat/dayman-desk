@@ -283,6 +283,7 @@ static partial class Program
 
         var missing = sent.Skip(free).Where(no => !Got(no)).ToList();
         Check($"{what}: every sale after the first {free} is registered", missing.Count == 0, "missing " + string.Join(" ", missing));
+        if (missing.Count > 0) Explain(count);
         Say($"   read from the first papers: {sent.Take(free).Count(Got)} of {free}");
         Settle(t.Paper);
         // The classic driver writes each page's name on it (PostScript); of the others Windows' print log tells.
@@ -296,6 +297,29 @@ static partial class Program
         }
         Check($"{what}: each slip came out right behind its receipt", right, string.Join(", ", order));
         t.Paper.Tear();
+    }
+
+    /// <summary>What the parts make of a till's jobs when a sale was missed (invented receipts), and two of the jobs themselves for whoever repairs it.</summary>
+    static void Explain(int count)
+    {
+        var fonts = new OutlineFonts(new GdiFontOutlines());
+        while (!fonts.Prepare(TimeSpan.FromSeconds(2))) { }
+        int dumps = 0;
+        foreach (var f in Directory.GetFiles(Path.Combine(Data, "samples"), "*.bin").OrderBy(f => f, StringComparer.Ordinal).TakeLast(count))
+        {
+            var job = File.ReadAllBytes(f);
+            var c = SpoolReader.Read(job, new GdiGlyphMap());
+            var read = c.Outlines.Count >= 20 ? OutlineReader.Read(c.Outlines, fonts) : null;
+            Say($"   job {Path.GetFileNameWithoutExtension(f)}: {c.Kind} {c.Why} {(read == null ? "" : (read.Exact ? "EXACT " : "in doubt ") + read.Why)}");
+            foreach (var l in (read?.Page() ?? c.Page)?.Lines ?? Array.Empty<string>()) Say("      " + l);
+            using var ms = new MemoryStream();
+            using (var gz = new System.IO.Compression.GZipStream(ms, System.IO.Compression.CompressionLevel.Optimal, true)) gz.Write(job, 0, job.Length);
+            if (ms.Length > 80_000 || dumps++ >= 2) continue;
+            var b64 = Convert.ToBase64String(ms.ToArray());
+            Say($"DUMP {Path.GetFileNameWithoutExtension(f)} {job.Length}");
+            for (int i = 0; i < b64.Length; i += 4000) Say("D64 " + b64.Substring(i, Math.Min(4000, b64.Length - i)));
+            Say("DUMPEND");
+        }
     }
 
     static void Draw(DrawnTill t, Sale s)

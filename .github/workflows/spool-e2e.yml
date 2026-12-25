@@ -48,8 +48,8 @@ jobs:
         shell: pwsh
         run: |
           # Windows' own print log, with the documents' names: the order of printing where the fake paper cannot tell it.
-          New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Printers' -Force | Out-Null
-          Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Printers' ShowJobTitleInEventLogs 1 -Type DWord
+          $ErrorActionPreference = 'Continue'
+          reg add 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Printers' /v ShowJobTitleInEventLogs /t REG_DWORD /d 1 /f
           wevtutil sl Microsoft-Windows-PrintService/Operational /e:true /ms:20000000
           Set-Service Spooler -StartupType Automatic; Restart-Service Spooler
           # The program must never reach the real server from here, also when the scheduled task starts it.
