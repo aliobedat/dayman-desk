@@ -159,11 +159,23 @@ internal sealed class XpsReader
             if (!text.StartsWith("{StaticResource", StringComparison.Ordinal)) return text;
             string key = text.Substring(15).Trim(' ', '}');
             for (int i = shelves.Count - 1; i >= 0; i--)
-                foreach (var x in shelves[i].Elements().SelectMany(d => d.Name.LocalName == "ResourceDictionary" ? d.Elements() : new[] { d }))
+                foreach (var x in shelves[i].Elements().SelectMany(d => d.Name.LocalName == "ResourceDictionary" ? Dictionary(d) : new[] { d }))
                     if (x.Attributes().Any(a => a.Name.LocalName == "Key" && a.Value == key)) return x;
-            return null;
+            throw new SpoolReader.BadJobException("xps: a resource is missing"); // a letter, or the place of one: never read without it
         }
         return e.Elements().FirstOrDefault(x => x.Name.LocalName == e.Name.LocalName + "." + name)?.Elements().FirstOrDefault();
+    }
+
+    readonly Dictionary<string, List<XElement>> _dictionaries = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>What a dictionary holds: itself, or the part it names. Windows puts there every shape a page draws more than once.</summary>
+    IEnumerable<XElement> Dictionary(XElement d)
+    {
+        if (Get(d, "Source") is not { Length: > 0 } source) return d.Elements();
+        string part = Resolve(_page, source);
+        if (!_dictionaries.TryGetValue(part, out var items))
+            _dictionaries[part] = items = (Xml(part) ?? throw new SpoolReader.BadJobException("xps: a part is missing")).Elements().ToList();
+        return items;
     }
 
     Matrix Transform(XElement e, List<XElement> shelves) => Property(e, e.Name.LocalName is "PathGeometry" or "ImageBrush" ? "Transform" : "RenderTransform", shelves) switch
