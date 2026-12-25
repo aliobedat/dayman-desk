@@ -47,13 +47,22 @@ public static partial class OutlineReader
     /// <summary>How far, in dots, the rounding to dots can move a line of a shape of this height, and how much further any other character must be.</summary>
     static double Near(double height) => 1.25 + 0.008 * Math.Min(height, 100);
     static double Clear(double height) => 0.4 + 0.006 * Math.Min(height, 100) + 0.06 * Math.Max(0, Math.Min(18 - height, 6));
-    /// <summary>The foot line is known to about half a dot.</summary>
+    /// <summary>The foot line and the middle of a shape are known to about half a dot.</summary>
     const double Half = 0.6;
     const int MostFaces = 6;
 
     sealed class Kind { public OutlineShape Shape = null!; public GlyphOutline First = null!; public int Count; public List<Fit> Fits = new(); }
     /// <summary>One shape of the page: G is it in dots, Source as it was given.</summary>
-    sealed class Item { public Kind Kind = null!; public GlyphOutline G = null!, Source = null!; public OutlineLetter? Letter; public double Mid => G.Y + G.Height / 2; }
+    sealed class Item
+    {
+        public Kind Kind = null!;
+        public GlyphOutline G = null!, Source = null!;
+        public OutlineLetter? Letter;
+        OutlineShape? _own;
+        /// <summary>Its own points, not those of the first shape of its kind, which were rounded another way.</summary>
+        public OutlineShape Own => _own ??= Kind.First == G ? Kind.Shape : new OutlineShape(G.Contours);
+        public double Mid => G.Y + G.Height / 2;
+    }
     /// <summary>A shape lies on this character of this face at this size; Foot is the foot line below the shape's top.</summary>
     struct Fit { public Face Face; public FaceChar Char; public double K, Foot, D; }
     /// <summary>A face at a size on a foot line, as the shapes around agree.</summary>
@@ -382,7 +391,7 @@ public static partial class OutlineReader
     /// <summary>The character of a face that lies on a shape at this size on this foot line.</summary>
     static OutlineLetter? At(Item i, Place p)
     {
-        var s = i.Kind.Shape;
+        var s = i.Own;
         double clear = Clear(s.H), limit = Near(s.H) + (p.Face.Learned ? 0.5 : 0), wide = limit + clear;
         double top = i.G.Y - p.Foot, mid = (s.L + s.R) / 2;
         var found = new List<(FaceChar C, double D)>();
@@ -390,10 +399,10 @@ public static partial class OutlineReader
         {
             var r = c.Shape;
             if (r.Contours != s.Contours || Math.Abs(r.T * p.K - top) > wide || Math.Abs(r.B * p.K - top - s.H) > wide || Math.Abs(r.W * p.K - s.W) > wide + 0.5) continue;
-            double y = (r.T + r.B) * p.K / 2, slip = Math.Max(-Half, Math.Min(Half, top + s.H / 2 - y));
-            double d = s.Distance(r, p.K, mid - p.K * (r.L + r.R) / 2, s.T - top + slip, wide);
-            if (d >= wide) continue;
-            found.Add((c, d));
+            double x = mid - p.K * (r.L + r.R) / 2, y = s.T - top;
+            if (s.Distance(r, p.K, x, y, wide + Half) >= wide + Half) continue;
+            double d = s.Settled(r, p.K, x, y, Half, wide);
+            if (d < wide) found.Add((c, d));
         }
         if (found.Count == 0) return null;
         var (best, d1) = found.OrderBy(f => f.D).First();
@@ -415,7 +424,7 @@ public static partial class OutlineReader
     /// </summary>
     static OutlineLetter? Vowel(Item i, Place p)
     {
-        var s = i.Kind.Shape;
+        var s = i.Own;
         if (!(p.Foot - i.G.Y - s.H > 0.3 * p.K || i.G.Y > p.Foot + 0.05 * p.K) || s.H > 0.5 * p.K) return null;
         foreach (var c in p.Face.Chars.Where(c => IsVowel(c.C)))
             if (Math.Abs(c.Shape.W * p.K - s.W) < 1.6 && Math.Abs(c.Shape.H * p.K - s.H) < 1.6 && s.Centred(c.Shape, p.K, Near(s.H)) < Near(s.H))

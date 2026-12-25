@@ -102,6 +102,36 @@ internal sealed class OutlineShape
     IReadOnlyList<IReadOnlyList<OutlinePoint>> Sides(Func<double, double, (double X, double Y)> to) =>
         _source.Select(c => (IReadOnlyList<OutlinePoint>)c.Select(p => { var q = to(p.X, p.Y); return new OutlinePoint(q.X, q.Y); }).ToList()).ToList();
 
+    /// <summary>The same after the other shape was moved, by at most a part of a dot, to where the two lines agree best on the whole.</summary>
+    public double Settled(OutlineShape o, double k, double dx, double dy, double most, double limit)
+    {
+        double sx = 0, sy = 0;
+        int near = 0;
+        for (int i = 0; i < _px.Length; i++)
+        {
+            double x = (_px[i] - dx) / k, y = (_py[i] - dy) / k;
+            var (ex, ey) = o.Way(x, y, ref near);
+            sx += ex; sy += ey;
+        }
+        double n = Math.Max(1, _px.Length);
+        return Distance(o, k, dx + Math.Max(-most, Math.Min(most, sx * k / n)), dy + Math.Max(-most, Math.Min(most, sy * k / n)), limit);
+    }
+
+    // From the nearest point of the line to x, y.
+    (double X, double Y) Way(double x, double y, ref int near)
+    {
+        double best = double.MaxValue, wx = 0, wy = 0;
+        for (int n = 0, j = near; n < _x0.Length; n++, j = j + 1 == _x0.Length ? 0 : j + 1)
+        {
+            double ax = _x1[j] - _x0[j], ay = _y1[j] - _y0[j], bx = x - _x0[j], by = y - _y0[j];
+            double t = (ax * bx + ay * by) / (ax * ax + ay * ay);
+            if (t < 0) t = 0; else if (t > 1) t = 1;
+            double ex = bx - t * ax, ey = by - t * ay, d = ex * ex + ey * ey;
+            if (d < best) { best = d; near = j; wx = ex; wy = ey; }
+        }
+        return (wx, wy);
+    }
+
     static double OneWay(double[] px, double[] py, double k, double dx, double dy, OutlineShape to, double limit)
     {
         double worst = 0, stop = limit * limit;
