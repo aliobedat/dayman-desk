@@ -47,6 +47,7 @@ internal sealed class Arithmetic
             }
         Items();
         RunningSums();
+        Rounded();
         PrintedChains();
         TaxPairs();
         TaxInside();
@@ -217,8 +218,8 @@ internal sealed class Arithmetic
             {
                 long v = round == null ? sum : sum + (sign == 0 ? round.Signed : -round.Units);
                 if (v == b.V || !_targets.TryGetValue(v, out var at)) continue;
-                // A step goes down the paper: the result is not printed above its own base (a tax summary may be below).
-                if (round != null && !at.Any(a => a.Row > round.Row || PayRole(a.Role) || a.Row > baseRow)) continue;
+                // Rounding goes down the paper: the base above it, the result below.
+                if (round != null && (baseRow > round.Row || !at.Any(a => a.Row > round.Row))) continue;
                 int left = 0;
                 for (int i = 0; i < n; i++) if ((mask >> i & 1) == 0 && !Inside(mods[i], v)) left++;
                 double luck = Luck(v, g, b.Tries * (1 << left) * (sign + 1));
@@ -271,6 +272,35 @@ internal sealed class Arithmetic
                 }
             }
         }
+    }
+
+    // ---- Rounding ----
+
+    /// <summary>
+    /// Two totals printed one after the other, the second the first brought to a coarser step (102.39 and 102.40), with a
+    /// rounding row between them or the second one paid: the second is payable, whatever the rounding row says.
+    /// </summary>
+    void Rounded()
+    {
+        var sums = _s.Amounts.Where(a => a.Money && !a.Negative && a.Units > 0 && a.Row > ItemsEnd && SumRole(a.Role)).ToList();
+        foreach (var a in sums)
+            foreach (var b in sums)
+            {
+                if (b.Row <= a.Row || b.Row > a.Row + 5 || !Coarser(a.Units, b.Units)) continue;
+                bool between = _s.Hits.Skip(a.Row + 1).Take(b.Row - a.Row).Any(h => h.Any(x => x.Role == Role.Round));
+                bool paid = _s.Amounts.Any(p => p.Money && PayRole(p.Role) && (p.Units == b.Units || _s.Amounts.Any(c => c.Money && c.Role == Role.Change && p.Units - c.Units == b.Units)));
+                if (between || paid) Step(a.Units, b.Units, between && paid ? 2.5 : 1.5);
+            }
+    }
+
+    /// <summary>b is a rounded to the next step of 0.05, 0.10, 0.25, 0.50 or 1 (each on the page's own scale).</summary>
+    bool Coarser(long a, long b)
+    {
+        long d = Math.Abs(a - b);
+        if (d == 0 || d > _s.RoundLimit(b)) return false;
+        foreach (long g in _s.Habit.Decimals switch { 2 => new long[] { 50, 100, 250, 500, 1000 }, 3 => new long[] { 5, 10, 50, 250, 1000 }, _ => new long[] { 50_000, 100_000, 250_000, 500_000, 1_000_000 } })
+            if (b % g == 0 && a % g != 0 && d < g) return true;
+        return false;
     }
 
     // ---- Subtotal to total ----

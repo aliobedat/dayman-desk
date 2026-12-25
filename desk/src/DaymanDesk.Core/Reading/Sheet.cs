@@ -69,7 +69,22 @@ internal sealed class Sheet
             a.Role = role;
             a.Borrowed = borrowed;
         }
+        // «ROUNDING 45.35»: no difference is that large, it is the total after rounding. A tiny amount without a label
+        // between two totals is the difference.
+        long top = Amounts.Where(a => a.Money && Sum(a.Role)).Select(a => a.Units).DefaultIfEmpty(0).Max();
+        int first = Amounts.Where(a => a.Money && Sum(a.Role)).Select(a => a.Row).DefaultIfEmpty(int.MaxValue).Min();
+        foreach (var a in Amounts)
+        {
+            if (a.Role == Role.Round && a.Units > RoundLimit(top)) a.Role = a.Units * 2 >= top ? Role.Grand : Role.None;
+            else if (a.Role == Role.None && a.Money && a.Row > first && ByRow[a.Row].Count == 1 && a.Units > 0 && a.Units < Grid && !Rows[a.Row].HasWords) a.Role = Role.Round;
+        }
     }
+
+    /// <summary>The largest difference a rounding may make: under one unit of money, and small beside the total.</summary>
+    public long RoundLimit(long total) => Habit.Decimals > 0 ? 999 : Math.Min(999_000, total / 10);
+
+    /// <summary>The step cash is usually rounded to: 0.05 and up.</summary>
+    public long Grid => Habit.Decimals == 2 ? 50 : Habit.Decimals == 3 ? 5 : 100_000;
 
     /// <summary>
     /// The label of an amount: the words between the number before it and itself; in a row whose words all stand after its

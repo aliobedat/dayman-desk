@@ -232,6 +232,19 @@ internal static class PageText
                 i = e;
                 continue;
             }
+            // «.01», «RM .90»: an amount printed without its zero (never the end of «No.12» or «3.x.50»).
+            if (c == '.' && i + 2 < s.Length && char.IsDigit(s[i + 1]) && char.IsDigit(s[i + 2]) && (i == 0 || !char.IsLetterOrDigit(s[i - 1]) && s[i - 1] != '.' || Lexicon.IsCurrency(LastWord(s, i))))
+            {
+                int e = i + 1;
+                while (e < s.Length && char.IsDigit(s[e])) e++;
+                if (e - i <= 4 && (e >= s.Length || s[e] != '.' && s[e] != ','))
+                {
+                    var t = Add(TokenKind.Number, i, e, "0" + s.Substring(i, e - i));
+                    t.Negative = Minus(s, i, e);
+                    i = e;
+                    continue;
+                }
+            }
             i++;
         }
     }
@@ -299,12 +312,16 @@ internal static class PageText
             }
             if (i + 1 < t.Count && t[i + 1].Kind == TokenKind.Word)
             {
-                if (Lexicon.IsCurrency(t[i + 1].Text)) t[i].Currency = true;
+                // «(QTY 4)  RM 41.45»: a currency right before another number is that number's.
+                bool next = i + 2 < t.Count && t[i + 2].Kind == TokenKind.Number && Gap(t[i + 1], t[i + 2]) <= Gap(t[i], t[i + 1]) + 0.01;
+                if (!next && Lexicon.IsCurrency(t[i + 1].Text) && Gap(t[i], t[i + 1]) < 3 * t[i].Height) t[i].Currency = true;
                 if (t[i + 1].Canon == "x") t[i].Factor = true;
                 if (Units.Contains(t[i + 1].Canon) && t[i + 1].Canon.Length > 1 && t[i + 1].X - t[i].Right < 2 * t[i].Height) t[i].Unit = true;
             }
         }
     }
+
+    static double Gap(Token a, Token b) => Math.Max(b.X - a.Right, a.X - b.Right);
 
     static readonly Regex Digits = new(@"[A-Za-z]*\d[\w.,:/\-٬']*", RegexOptions.Compiled);
 
