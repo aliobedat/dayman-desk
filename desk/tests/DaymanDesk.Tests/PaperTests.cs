@@ -259,6 +259,67 @@ public static class PaperTests
         Assert.Equal(1, rig.Cfg.Current.ShadowSame, "a new day starts from zero");
     }
 
+    /// <summary>
+    /// The real reader on two invented tills, as ESC/POS and as text with places: after two papers every sale is certain, with
+    /// its own total and number; a kitchen ticket and a letter between them get nothing.
+    /// </summary>
+    public static async Task TestRealReaderKnowsATillAfterTwoPapers()
+    {
+        foreach (bool arabic in new[] { false, true })
+            foreach (bool raw in new[] { true, false })
+            {
+                var rig = new Rig();
+                rig.Agent.ReadPage = SmartReader.Read;
+                string till = $"{(arabic ? "arabic" : "english")} {(raw ? "escpos" : "drawn")}";
+                for (int no = 1001; no <= 1012; no++)
+                {
+                    rig.Now = rig.Now.AddMinutes(3);
+                    var sale = arabic ? E2E.Shops.Arabic(no, rig.Now.DateTime) : E2E.Shops.English(no, rig.Now.DateTime);
+                    var rec = await rig.Job("s" + no, raw ? Raw(arabic ? Receipts.Cp864(sale.Lines(fromRight: true)) : Receipts.Ascii(sale.Lines())) : Drawn(sale));
+                    if (Environment.GetEnvironmentVariable("SHOW") == "1") Console.WriteLine($"{till} {no}: total {rec.Total} of {sale.Total}, number {rec.InvoiceNo}, {rec.Status}");
+                    if (rec.QrPrinted || no > 1002)
+                    {
+                        Assert.True(rec.QrPrinted, $"{till} {no}: {rec.Status}");
+                        Assert.Equal(sale.Total, rec.Total!.Value, $"{till} {no} total");
+                        Assert.Equal(no.ToString(), rec.InvoiceNo, $"{till} {no} number");
+                    }
+                    if (no != 1006) continue;
+                    Assert.True(!(await rig.Paper("KITCHEN ORDER 55", "2 x Burger no onion please", "1 x Cola")).QrPrinted, till + " kitchen");
+                    Assert.True(!(await rig.Paper("Dear Sir,", "your order of 12/12/2026 for 45.000 is on its way.", "Regards")).QrPrinted, till + " letter");
+                }
+            }
+    }
+
+    /// <summary>One Arabic receipt, however its bytes are written, is the same paper.</summary>
+    public static void TestArabicEscPosIsReadAsTheEyeSeesIt()
+    {
+        var at = DateTime.Parse("2026-12-25T18:02:00", CultureInfo.InvariantCulture);
+        var lines = E2E.Shops.Arabic(1003, at).Lines(fromRight: true);
+        // The words of each row: where «:» stands beside a number is the POS's own habit.
+        static string Words(ReceiptPage p) => string.Join("\n", p.Lines.Select(l => string.Join(" ", l.Split(' ', ':').Where(w => w.Length > 0).OrderBy(w => w, StringComparer.Ordinal))));
+        string want = Words(Drawn(E2E.Shops.Arabic(1003, at)).Page!);
+        foreach (var (name, job) in new[]
+        {
+            ("864 shaped and turned", Receipts.Cp864(lines)), ("1256 turned", Receipts.Cp1256(lines, visual: true)),
+            ("1256 in reading order", Receipts.Cp1256(lines)), ("utf-8 in reading order", Receipts.Utf8(lines)),
+        })
+        {
+            var page = EscPosText.ToPage(ReceiptAnalyzer.Analyze(job).Lines);
+            Assert.Equal(want, Words(page), name);
+            var row = page.Rows.Single(r => r.Any(x => x.Text.Contains("شاورما")));
+            Assert.Equal("1.750|1.750|1|شاورما عربي", string.Join("|", row.Select(x => x.Text)), name + ": the columns");
+            Assert.Equal("escpos", page.Source);
+        }
+    }
+
+    /// <summary>A sale as a POS draws it: each piece at its own place.</summary>
+    static SpoolContent Drawn(E2E.Sale sale) => new()
+    {
+        Kind = SpoolKind.Page, Why = "emf 1 page",
+        Page = new ReceiptPage(sale.Rows.SelectMany((r, y) => r.Select(p => new TextRun(p.Text, (p.Column >= 0 ? p.Column : 42 + p.Column + 1 - p.Text.Length) * 10, y * 30, p.Text.Length * 10, 20))),
+            "emf", exact: true, 420),
+    };
+
     /// <summary>The first bytes real drivers send (lab, 25 Dec 2026), and the languages a slip must be drawn for.</summary>
     public static void TestPrinterLanguage()
     {

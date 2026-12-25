@@ -24,7 +24,7 @@ static partial class Program
         var paper = new FakePrinter(9160, 50_000);
         Ps("Add-PrinterDriver -Name 'Generic / Text Only'");
         AddPrinter(Till, "Generic / Text Only", 9160);
-        SetDirect(Till); // the shop's own setting: it must come back at the end
+        Set(Till, SpoolNative.AttrDirect); // the shop's own setting: it must come back at the end
         var before = Attributes();
         // Nothing of Desk is on this PC but the address of the test's server.
         Directory.CreateDirectory(Data);

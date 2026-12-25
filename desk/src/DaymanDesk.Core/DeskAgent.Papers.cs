@@ -17,6 +17,8 @@ public sealed partial class DeskAgent
     public Func<ReceiptPage, ReaderMemory, DateTime, ReadResult> ReadPage { get; set; } = SmartReader.Read;
     /// <summary>Draws a page of a job (a standard EMF file) for the OCR; null when it cannot. Set by the App.</summary>
     public Func<byte[], MonoBitmap?>? RenderMetafile { get; set; }
+    /// <summary>The letters of this PC's fonts, to read a page whose letters are drawn as outlines (Chrome, Edge). Set by the App.</summary>
+    public Func<OutlineFonts>? Fonts { get; set; }
 
     /// <summary>One paper, as text with places. Page is null when it could not be read (Status and Why say why).</summary>
     sealed class PaperRead
@@ -33,6 +35,8 @@ public sealed partial class DeskAgent
         public byte[]? Raw;
         public string? UnknownFormat;
         public bool NoEngine;
+        /// <summary>Its letters were read from their outlines, but it holds pictures too: the sale may be in one of them.</summary>
+        public SpoolContent? Pictures;
         public int? CodePage, CodeTable;
         public long? OcrMs;
         public string Wire => KindWire(Kind);
@@ -98,14 +102,21 @@ public sealed partial class DeskAgent
             }
             try
             {
-                p.Read ??= await ReadPaperAsync(p).ConfigureAwait(false);
+                p.Read ??= await ReadPaperAsync(p, printer).ConfigureAwait(false);
                 var result = Judge(p.Read, printer);
+                if (p.Read.Pictures is { } content && !result.Certain && !SaleLike(result))
+                {
+                    var picture = new PaperRead { Why = p.Read.Why, Kind = ReceiptKind.Image };
+                    await ReadPictureAsync(picture, _ocr == null ? null : RenderAll(content.Metafiles)).ConfigureAwait(false);
+                    var seen = Judge(picture, printer);
+                    if (SaleLike(seen)) (p.Read, result) = (picture, seen);
+                }
                 if (p.Read.Page != null && !result.Certain && !result.Old && result.Kind is PaperKind.Sale or PaperKind.Unknown)
                 {
                     next = await NextPartAsync(lane, p).ConfigureAwait(false);
                     if (next != null)
                     {
-                        next.Read ??= await ReadPaperAsync(next).ConfigureAwait(false);
+                        next.Read ??= await ReadPaperAsync(next, printer).ConfigureAwait(false);
                         if (JoinParts(p.Read, result, next.Read, printer) is { } whole)
                         {
                             _log.Info("two jobs read as one receipt");
@@ -122,7 +133,7 @@ public sealed partial class DeskAgent
                 var placed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 var work = HandlePaperAsync(p, p.Read, result, printer, lane, placed);
                 await Task.WhenAny(work, placed.Task).ConfigureAwait(false);
-                if (p.Read.Page is { } page) Learn(printer, m => SmartReader.Remember(page, result, m, _now().DateTime));
+                if (p.Read.Page is { } page) Learn(printer, m => SmartReader.Remember(page, result, m, TillTime));
             }
             catch (Exception ex)
             {
@@ -155,7 +166,7 @@ public sealed partial class DeskAgent
 
     // ---------- reading ----------
 
-    async Task<PaperRead> ReadPaperAsync(Paper p)
+    async Task<PaperRead> ReadPaperAsync(Paper p, string printer)
     {
         var c = p.Content();
         var r = new PaperRead { Why = $"{c.Kind} {c.Why}".Trim() };
@@ -174,7 +185,7 @@ public sealed partial class DeskAgent
                 if (a.Kind == ReceiptKind.Text)
                 {
                     (r.CodePage, r.CodeTable) = (a.CodePage, a.CodeTable);
-                    r.Page = ReceiptPage.FromLines(a.Lines, "escpos");
+                    r.Page = EscPosText.ToPage(a.Lines);
                 }
                 else if (a.Kind == ReceiptKind.Image)
                 {
@@ -186,8 +197,15 @@ public sealed partial class DeskAgent
                 else r.UnknownFormat = a.Format;
                 break;
             case SpoolKind.Picture:
-                r.Kind = ReceiptKind.Image;
                 p.Form?.Invoke(PaperForm.Drawing); // before the OCR, which takes seconds
+                if (ReadOutlines(c, printer, r) is { } drawnText)
+                {
+                    r.Kind = ReceiptKind.Text;
+                    r.Page = drawnText;
+                    if (c.Pictures > 0 && c.Metafiles.Count > 0) r.Pictures = c;
+                    break;
+                }
+                r.Kind = ReceiptKind.Image;
                 await ReadPictureAsync(r, _ocr == null ? null : RenderAll(c.Metafiles)).ConfigureAwait(false);
                 break;
         }
@@ -195,6 +213,27 @@ public sealed partial class DeskAgent
             p.Form?.Invoke(r.Nothing ? PaperForm.Nothing : c.Kind == SpoolKind.Unreadable ? PaperForm.Unreadable : c.Kind == SpoolKind.Page ? PaperForm.Drawing
                 : r.Kind == ReceiptKind.Text ? PaperForm.RawText : PaperForm.RawDrawn);
         return r;
+    }
+
+    /// <summary>
+    /// The page of a browser: its letters are drawn, each compared with the fonts of this PC. Null when one number on it is in
+    /// doubt, or the job draws no letters: then it is read as a picture.
+    /// </summary>
+    ReceiptPage? ReadOutlines(SpoolContent c, string printer, PaperRead r)
+    {
+        if (c.Outlines.Count < 20 || Fonts == null) return null;
+        var watch = Stopwatch.StartNew();
+        var fonts = Fonts();
+        fonts.Prepare(TimeSpan.FromSeconds(8)); // once: later pages find it done
+        var shapes = _cfg.Read(x => x.Shapes.TryGetValue(printer, out var m) ? m : null);
+        if (shapes == null) _cfg.UpdateSoon(x => x.Shapes[printer] = shapes = new OutlineMemory());
+        var read = OutlineReader.Read(c.Outlines, fonts, shapes);
+        r.Why += ", " + read.Why;
+        _log.Info($"outlines: {(read.Exact ? "exact" : "in doubt")}, {read.Why}, {watch.ElapsedMilliseconds} ms");
+        if (!read.Exact) return null;
+        // With the few letters the job holds as text (a browser's own header).
+        var page = read.Page(c.Page?.Width ?? 0);
+        return c.Page == null ? page : new ReceiptPage(page.Runs.Concat(c.Page.Runs), page.Source, c.Page.Exact, page.Width);
     }
 
     /// <summary>The job's pages drawn one under the other.</summary>
@@ -260,14 +299,17 @@ public sealed partial class DeskAgent
         return new ReceiptPage(runs, "ocr", exact: false, width);
     }
 
+    /// <summary>What the clock of this PC shows, right or wrong: the POS on it prints the same. It tells a new paper from an old one's reprint.</summary>
+    DateTime TillTime => _clock().LocalDateTime;
+
     /// <summary>What the reader says of a paper now, with what this printer's earlier papers taught it.</summary>
     ReadResult Judge(PaperRead r, string printer)
     {
         if (r.Page == null) return new ReadResult();
         lock (_reader)
         {
-            var memory = _cfg.Read(c => c.Memories.TryGetValue(printer, out var m) ? m : null) ?? new ReaderMemory();
-            var now = _now().DateTime;
+            var memory = _cfg.Read(c => c.Memories.TryGetValue(printer, out var m) ? m : null) ?? NewMemory();
+            var now = TillTime;
             var first = ReadPage(r.Page, memory, now);
             if (!first.Certain || r.Page.Exact) return first;
             var second = r.Second == null ? new ReadResult() : ReadPage(r.Second, memory, now);
@@ -280,6 +322,9 @@ public sealed partial class DeskAgent
         }
     }
 
+    /// <summary>The server counts in dinars (contract v1): money that a paper leaves open («1,500») has three decimals, until a paper shows another habit.</summary>
+    static ReaderMemory NewMemory() => new() { Decimals = 3 };
+
     /// <summary>Changes what the reader knows of this printer; saved with the config.</summary>
     void Learn(string printer, Action<ReaderMemory> change)
     {
@@ -288,7 +333,7 @@ public sealed partial class DeskAgent
             lock (_reader)
                 _cfg.UpdateSoon(c =>
                 {
-                    if (!c.Memories.TryGetValue(printer, out var m)) c.Memories[printer] = m = new ReaderMemory();
+                    if (!c.Memories.TryGetValue(printer, out var m)) c.Memories[printer] = m = NewMemory();
                     change(m);
                 });
         }
@@ -469,7 +514,9 @@ public sealed partial class DeskAgent
     {
         if (totalRow < 0 || totalRow >= p.Page!.Rows.Count || !p.Lines[totalRow].Any(char.IsDigit)) return "اختر السطر الذي فيه مجموع الفاتورة.";
         if (invoiceRow >= p.Page.Rows.Count || (invoiceRow >= 0 && !p.Lines[invoiceRow].Any(char.IsDigit))) return "اختر السطر الذي فيه رقم الفاتورة.";
-        Learn(p.Printer ?? "", m => SmartReader.Teach(p.Page, invoiceRow, totalRow, m, _now().DateTime));
+        bool taught = false;
+        Learn(p.Printer ?? "", m => taught = SmartReader.Teach(p.Page, invoiceRow, totalRow, m, TillTime));
+        if (!taught) return "لم يجد البرنامج رقماً في أحد السطرين. اختر سطر المجموع وسطر رقم الفاتورة كما طُبعا.";
         lock (_lock)
         {
             if (_remote != null) _appliedSampleId = _remote.SampleId;
@@ -494,12 +541,12 @@ public sealed partial class DeskAgent
         string? report = null;
         try
         {
-            var page = ReceiptPage.FromLines(lines, ocr ? "ocr" : "escpos", exact: !ocr);
+            var page = ocr ? ReceiptPage.FromLines(lines, "ocr", exact: false) : EscPosText.ToPage(lines);
             string key = printer ?? "", day = _now().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             lock (_reader)
             {
-                var now = _now().DateTime;
-                var memory = _cfg.Read(c => c.Memories.TryGetValue(key, out var m) ? m : null) ?? new ReaderMemory();
+                var now = TillTime;
+                var memory = _cfg.Read(c => c.Memories.TryGetValue(key, out var m) ? m : null) ?? NewMemory();
                 var r = ReadPage(page, memory, now);
                 Learn(key, m => SmartReader.Remember(page, r, m, now));
                 _cfg.Update(c =>

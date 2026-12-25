@@ -367,7 +367,7 @@ jobs:
           if ((Check $src '--check --code K7Q2M9XP2T') -ne 'K7Q2M9XP2T') { throw "--code not read" }
 
       # Desk 3: the owner's whole way on a real Windows with the real setup file: a fake server, a fake printer, the window's
-      # own buttons pressed (desk/tests/SpoolE2E/SetupRun.cs). The simple reader reads the test's own receipts.
+      # own buttons pressed (desk/tests/SpoolE2E/SetupRun.cs).
       - name: Install as an owner does
         shell: pwsh
         timeout-minutes: 12
@@ -376,7 +376,6 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           Set-Service Spooler -StartupType Automatic; Start-Service Spooler
           Add-Content "$env:windir\System32\drivers\etc\hosts" "`n127.0.0.1 daymanjo.com"
-          $env:DAYMAN_SIMPLE_READER = '1'
           $setup = Join-Path $env:RUNNER_TEMP "DaymanDeskSetup-K7Q2M9XP2T (1).exe"
           Copy-Item desk/publish/DaymanDeskSetup.exe $setup
           & desk/e2e/SpoolE2E.exe setup $setup

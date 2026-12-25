@@ -96,6 +96,8 @@ public sealed class DeskConfig
     public Dictionary<string, bool> SpeaksEscPos { get; set; } = new();
     /// <summary>What SmartReader learned, per printer (by route in a shop on ports, where it only watches).</summary>
     public Dictionary<string, ReaderMemory> Memories { get; set; } = new();
+    /// <summary>Per printer that gets pages from a browser: the shop's own letter shapes (OutlineReader).</summary>
+    public Dictionary<string, OutlineMemory> Shapes { get; set; } = new();
     /// <summary>Shadow of a shop on ports: what SmartReader would have read against what was registered, one day's counts.</summary>
     public string? ShadowDay { get; set; }
     public int ShadowSame { get; set; }
@@ -249,6 +251,7 @@ public sealed class DeskConfig
         Memories ??= new();
         SalePrinters ??= new();
         SlipWay ??= new();
+        Shapes ??= new();
         if (Printers.Count == 0 && !string.IsNullOrEmpty(PrinterName))
             Printers.Add(new PrinterRoute
             {

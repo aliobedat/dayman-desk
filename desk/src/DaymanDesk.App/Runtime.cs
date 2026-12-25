@@ -90,8 +90,7 @@ sealed partial class Runtime : IDisposable
         var url = Cfg.Current.ServerUrl;
         if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
             && !(url.StartsWith("http://127.0.0.1:", StringComparison.Ordinal) && Environment.GetEnvironmentVariable("CI") == "true")) url = DeskApiClient.DefaultBaseUrl;
-        var a = new DeskAgent(Cfg, new DeskApiClient(_http, url), Queue, Log, PrintSlipIfCurrent, Version, ocr: Ocr) { RenderMetafile = MetafileRenderer.Render };
-        if (TestReader.On) a.ReadPage = TestReader.Read;
+        var a = new DeskAgent(Cfg, new DeskApiClient(_http, url), Queue, Log, PrintSlipIfCurrent, Version, ocr: Ocr) { RenderMetafile = MetafileRenderer.Render, Fonts = () => _fonts.Value };
         a.ReceiptProcessed += r => { ReceiptProcessed?.Invoke(r); StateChanged?.Invoke(); };
         a.ConfirmationNeeded += p => ConfirmationNeeded?.Invoke(p);
         a.UpdateAvailable += (v, u) => UpdateAvailable?.Invoke(v, u);

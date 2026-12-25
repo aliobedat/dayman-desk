@@ -9,6 +9,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The invented tills of the end-to-end test: the same sales are read here on every platform. -->
+    <Compile Include="..\SpoolE2E\Shops.cs" Link="Shops.cs" />
     <ProjectReference Include="..\..\src\DaymanDesk.Core\DaymanDesk.Core.csproj" />
   </ItemGroup>
 

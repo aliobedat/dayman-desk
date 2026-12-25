@@ -17,7 +17,7 @@ jobs:
       matrix:
         os: [windows-2022, windows-2025, windows-11-arm]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -46,8 +46,5 @@ jobs:
           # The program must never reach the real server from here, also when the scheduled task starts it.
           Add-Content "$env:windir\System32\drivers\etc\hosts" "`n127.0.0.1 daymanjo.com"
           [Environment]::SetEnvironmentVariable('CI', 'true', 'Machine')
-          # Until the spool reader and SmartReader are in this branch: a simple reader of the test's own receipts.
-          $real = -not (Select-String -Path desk/src/DaymanDesk.Core/Capture/SpoolReader.cs -SimpleMatch 'not built yet' -Quiet)
-          if (-not $real) { [Environment]::SetEnvironmentVariable('DAYMAN_SIMPLE_READER', '1', 'Machine'); $env:DAYMAN_SIMPLE_READER = '1' }
-          & desk/e2e/SpoolE2E.exe desk/src/DaymanDesk.App/bin/Release/net48/DaymanDesk.exe $(if ($real) { 'real' })
+          & desk/e2e/SpoolE2E.exe desk/src/DaymanDesk.App/bin/Release/net48/DaymanDesk.exe
           exit $LASTEXITCODE
