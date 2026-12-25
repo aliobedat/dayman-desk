@@ -103,6 +103,8 @@ public sealed class DeskConfig
     /// are spoken of to the server. Empty: the setup is not over, every printer's papers are shown to him and go nowhere.
     /// </summary>
     public List<string> ReceiptPrinters { get; set; } = new();
+    /// <summary>"port|driver" of each printer we read or changed: Windows may give it another name.</summary>
+    public Dictionary<string, string> PrinterPlaces { get; set; } = new();
     /// <summary>
     /// For a printer that came with «advanced printing features» off: its driver makes the printer's bytes before the queue, and
     /// the text is lost. True: switched on, a drawn job kept its text and printed, so it is switched on at every start. False: it
@@ -258,6 +260,48 @@ public sealed class DeskConfig
     public string? UnknownFormatsDay { get; set; }
     public List<string> UnknownFormatsReported { get; set; } = new();
 
+    /// <summary>
+    /// The printers of this PC as Windows has them now, and what became of ours: (old, new, both). A name that is gone while exactly one
+    /// unknown printer stands on its port with its driver was renamed. A till's printer plugged in again elsewhere comes back as
+    /// «XP-80 (Copy 1)» with its driver, while the old one stays without a printer: then both are ours.
+    /// </summary>
+    public List<(string Old, string New, bool Both)> Moved(IReadOnlyList<(string Name, string Port, string Driver)> now)
+    {
+        var o = new List<(string, string, bool)>();
+        if (now.Count == 0) return o;
+        bool Ours(string n) => ReceiptPrinters.Contains(n) || Listened.Any(l => l.Name == n);
+        foreach (var old in ReceiptPrinters.Concat(Listened.Select(l => l.Name)).Distinct().ToList())
+        {
+            if (!PrinterPlaces.TryGetValue(old, out var place)) continue;
+            if (!now.Any(p => p.Name.Equals(old, StringComparison.OrdinalIgnoreCase)))
+            {
+                var same = now.Where(p => p.Port + "|" + p.Driver == place && !Ours(p.Name)).ToList();
+                if (same.Count == 1) o.Add((old, same[0].Name, false));
+            }
+            else if (ReceiptPrinters.Contains(old))
+                foreach (var p in now)
+                    if (!ReceiptPrinters.Contains(p.Name) && place.EndsWith("|" + p.Driver, StringComparison.Ordinal) && p.Name.StartsWith(old + " (", StringComparison.Ordinal)
+                        && System.Text.RegularExpressions.Regex.IsMatch(p.Name.Substring(old.Length), @"^ \(\D*\d+\)$")) o.Add((old, p.Name, true));
+        }
+        return o;
+    }
+
+    /// <summary>What is known of a printer goes to its new name; both: the old one keeps it too (its Windows settings are its own).</summary>
+    public void Follow(string old, string name, bool both)
+    {
+        void Take<T>(Dictionary<string, T> d) { if (d.TryGetValue(old, out var v)) { d[name] = v; if (!both) d.Remove(old); } }
+        Take(Memories); Take(Shapes); Take(SlipWay); Take(PrinterPlaces);
+        foreach (var list in new[] { ReceiptPrinters, SalePrinters })
+        {
+            int i = list.IndexOf(old);
+            if (i < 0) continue;
+            if (both) { if (!list.Contains(name)) list.Add(name); } else list[i] = name;
+        }
+        if (both) return;
+        Take(KeepsText);
+        foreach (var l in Listened) if (l.Name == old) l.Name = name;
+    }
+
     public bool Paired => !string.IsNullOrEmpty(DeviceToken);
     /// <summary>The raw queue on the real port; WO-91: its name tells the POS user not to pick it.</summary>
     public static string RawQueueFor(string printer) => $"Dayman Raw ({printer}) - لا تختر هذه الطابعة";
@@ -281,6 +325,7 @@ public sealed class DeskConfig
         ReceiptPrinters ??= new();
         FormerShops ??= new();
         TodayMissed ??= new();
+        PrinterPlaces ??= new();
         SlipWay ??= new();
         Shapes ??= new();
         if (Printers.Count == 0 && !string.IsNullOrEmpty(PrinterName))

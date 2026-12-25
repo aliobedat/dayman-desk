@@ -133,6 +133,25 @@ public sealed partial class DeskAgent
         return rec;
     }
 
+    /// <summary>
+    /// The setup's last step: a slip that shows on the owner's phone what Desk read of this receipt, and four digits he types. No
+    /// code, no receipt, no number of a receipt is used, and the server writes nothing. Null while the server has not told us our
+    /// claim address or taken our key (no internet): the check waits, the setup is not over.
+    /// </summary>
+    public (Slip Slip, string Number)? CheckSlip(ReceiptRecord receipt)
+    {
+        var c = _cfg.Current;
+        if (receipt.Total is not { } total || Signer() is not { } signer || !c.KeyRegistered || c.DeviceNumber is not int num || !ValidClaimBase(c.ClaimBase)) return null;
+        string invoice = DeskSigner.NormalizeInvoice(receipt.Result?.InvoiceMade == true ? "" : receipt.InvoiceNo ?? "");
+        if (invoice.Length > 40) invoice = invoice.Substring(0, 40);
+        uint salt = BitConverter.ToUInt32(Guid.NewGuid().ToByteArray(), 0); // in the place of a receipt's number: each check slip has its own digits
+        string token = DeskSigner.CheckToken(DeskSigner.Payload(num, salt, (long)Math.Round(total * 1000m), DeskSigner.Day(_now()), invoice), signer);
+        string url = DeskSigner.CheckUrl(c.ClaimBase!, token);
+        var read = (receipt.Kept as KeptPaper)?.Read;
+        return (new Slip(url, QrReceipt.Build(url, read?.CodePage, read?.CodeTable, caption: QrReceipt.CheckCaption), invoice.Length > 0 ? invoice : null, read?.Raw != null, QrReceipt.CheckCaption),
+            DeskSigner.CheckNumber(token));
+    }
+
     static FieldConfirmation Confirmation(PaperRead read, ReadResult r, string printer) => new()
     {
         Lines = read.Page!.Lines, InvoiceLine = r.InvoiceRow, TotalLine = r.TotalRow, InvoiceNo = r.InvoiceNo, Total = r.Total, At = Amman.Now,

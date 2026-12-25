@@ -16,6 +16,14 @@ static class Eyes
 {
     /// <summary>The slip's job number (they start again with the spooler) and the invoice inside its signed QR; "?" when it cannot be scanned.</summary>
     public static readonly ConcurrentDictionary<int, string> Invoice = new();
+    /// <summary>The digits of the last check slip that was scanned, as its page would show them; and what was scanned last.</summary>
+    public static volatile string? Check;
+    public static volatile string Last = "";
+
+    /// <summary>The same from the bytes on the paper of a printer that speaks ESC/POS.</summary>
+    public static string? CheckOf(FakePrinter paper) =>
+        System.Text.RegularExpressions.Regex.Matches(Encoding.Latin1.GetString(paper.Bytes), @"/k/([\w-]+\.[\w-]{86})").LastOrDefault() is { } m ? DeskSigner.CheckNumber(m.Groups[1].Value) : null;
+
     static readonly ConcurrentDictionary<string, long> Known = new();
     static readonly GdiGlyphMap Glyphs = new();
 
@@ -48,13 +56,15 @@ static class Eyes
         try
         {
             string? url = null;
-            if (!(job[0] == 'P' && job[1] == 'K') && Encoding.Latin1.GetString(job) is var raw && raw.IndexOf("/r/", StringComparison.Ordinal) is > 0 and var i) url = raw[(i - 40 < 0 ? 0 : i - 40)..Math.Min(raw.Length, i + 200)];
+            Last = "job of " + job.Length + " B";
+            if (!(job[0] == 'P' && job[1] == 'K') && Encoding.Latin1.GetString(job) is var raw && System.Text.RegularExpressions.Regex.Match(raw, "/[rk]/") is { Success: true, Index: var i }) url = raw[(i - 40 < 0 ? 0 : i - 40)..Math.Min(raw.Length, i + 200)];
             else
             {
                 var c = SpoolReader.Read(job, Glyphs);
-                foreach (var picture in Paint(c))
+                foreach (var picture in new[] { 1000, 1400, 700, 2000 }.SelectMany(size => Paint(c, size)))
                     using (picture)
                     {
+                        if (url != null) continue;
                         var bits = picture.LockBits(new Rectangle(Point.Empty, picture.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
                         var b = new byte[bits.Stride * bits.Height];
                         System.Runtime.InteropServices.Marshal.Copy(bits.Scan0, b, 0, b.Length);
@@ -62,27 +72,29 @@ static class Eyes
                         var reader = new ZXing.BarcodeReaderGeneric { Options = { TryHarder = true, PossibleFormats = new[] { ZXing.BarcodeFormat.QR_CODE } } };
                         url ??= reader.Decode(new ZXing.RGBLuminanceSource(b, picture.Width, picture.Height, ZXing.RGBLuminanceSource.BitmapFormat.BGRA32))?.Text;
                     }
-                if (url == null) return $"?({c.Kind} {c.Why}, {c.Metafiles.Count} emf, {c.Outlines.Count} shapes)";
+                if (url == null) return $"?({c.Kind} {c.Why}, {c.Metafiles.Count} emf, {c.Outlines.Count} shapes: {string.Join(" ", c.Outlines.Take(400).Select(o => $"{o.X:0.#},{o.Y:0.#},{o.Width:0.#},{o.Height:0.#}"))})";
             }
+            if (System.Text.RegularExpressions.Regex.Match(url, @"/k/([\w-]+\.[\w-]+)") is { Success: true } k) { Check = DeskSigner.CheckNumber(k.Groups[1].Value); return "check"; }
+            Last = url;
             var m = System.Text.RegularExpressions.Regex.Match(url, @"/r/([\w-]+)\.");
             return m.Success ? FakePrinter.InvoiceOf(m.Groups[1].Value) : "?(" + url + ")";
         }
         catch (Exception ex) { return "?(" + ex.GetType().Name + " " + ex.Message + ")"; }
     }
 
-    static IEnumerable<Bitmap> Paint(SpoolContent c)
+    static IEnumerable<Bitmap> Paint(SpoolContent c, int size)
     {
         foreach (var emf in c.Metafiles)
         {
             using var ms = new MemoryStream(emf);
             using var mf = new Metafile(ms);
-            var b = new Bitmap(1400, Math.Max(200, Math.Min(4000, 1400 * mf.Height / Math.Max(1, mf.Width))));
+            var b = new Bitmap(size, Math.Max(200, Math.Min(4000, size * mf.Height / Math.Max(1, mf.Width))));
             using (var g = Graphics.FromImage(b)) { g.Clear(Color.White); g.DrawImage(mf, 0, 0, b.Width, b.Height); }
             yield return b;
         }
         if (c.Metafiles.Count > 0 || c.Outlines.Count == 0) yield break;
         double left = c.Outlines.Min(o => o.X), top = c.Outlines.Min(o => o.Y), w = c.Outlines.Max(o => o.X + o.Width) - left, h = c.Outlines.Max(o => o.Y + o.Height) - top;
-        float k = (float)(1000 / Math.Max(w, h));
+        float k = (float)(size / Math.Max(w, h));
         var all = new Bitmap((int)(w * k) + 200, (int)(h * k) + 200);
         using (var g = Graphics.FromImage(all))
         {

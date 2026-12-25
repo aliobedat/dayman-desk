@@ -20,6 +20,8 @@ public static class QrReceipt
     /// <summary>WO-131: where a RasterText failure is logged (set by the App); the slip then prints without the caption.</summary>
     public static Action<string>? Log { get; set; }
 
+    /// <summary>The check slip of the setup: it gives nothing, and says so.</summary>
+    public const string CheckCaption = "ورقة فحص، بلا نقاط";
     /// <summary>The small footer: the brand without its tanween (no code page the printers use has the mark).</summary>
     public const string Footer = "دايما";
     /// <summary>A thin line in ASCII (the same bytes in every code page), 32 columns: fits 58 mm and 80 mm paper.</summary>
@@ -27,7 +29,7 @@ public static class QrReceipt
 
     /// <param name="codePage">The shop's decoding (864, 720, 1256, 65001); null prints no Arabic caption.</param>
     /// <param name="codeTable">The ESC t value seen in the shop's own receipts, re-sent so the caption uses the same table.</param>
-    public static byte[] Build(string url, int? codePage, int? codeTable, int size = 6)
+    public static byte[] Build(string url, int? codePage, int? codeTable, int size = 6, string caption = FixedCaption)
     {
         var data = Encoding.ASCII.GetBytes(url);
         if (data.Length == 0 || data.Length > 700) throw new ArgumentException("url length", nameof(url));
@@ -43,14 +45,14 @@ public static class QrReceipt
         if (codePage != null)
         {
             o.AddRange(new byte[] { 0x1B, 0x21, 0x08 });                                 // bold
-            o.AddRange(ArabicPrintEncoder.Encode(FixedCaption, codePage.Value));
+            o.AddRange(ArabicPrintEncoder.Encode(caption, codePage.Value));
             o.AddRange(new byte[] { 0x1B, 0x21, 0x00 });
             o.Add(0x0A);
         }
         else
         {
             byte[]? picture = null;
-            try { picture = RasterText?.Invoke(FixedCaption); }
+            try { picture = RasterText?.Invoke(caption); }
             catch (Exception ex) { picture = null; Log?.Invoke("qr caption picture failed: " + ex.GetType().Name); }
             if (picture != null) o.AddRange(picture);
         }

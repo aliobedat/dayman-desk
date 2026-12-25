@@ -104,6 +104,31 @@ public static class DeskSigner
     public static string Token(byte[] payload, ECDsa key) =>
         B64Url(payload) + "." + B64Url(key.SignData(payload, HashAlgorithmName.SHA256));
 
+    // ---- Desk 3: the check slip of the setup (contract: docs/DESK3.md, «The check slip») ----
+
+    /// <summary>
+    /// The same payload with version 2, signed over "dayman-check|" + payload: whatever is done to its address, it is never a
+    /// receipt's QR, for its signature is not one of a receipt.
+    /// </summary>
+    public static string CheckToken(byte[] payload, ECDsa key)
+    {
+        payload = (byte[])payload.Clone();
+        payload[0] = 2;
+        return B64Url(payload) + "." + B64Url(key.SignData(Encoding.ASCII.GetBytes("dayman-check|").Concat(payload).ToArray(), HashAlgorithmName.SHA256));
+    }
+
+    /// <summary>The check slip's page: /k/ for /s/. It shows the shop, the device, the receipt and CheckNumber, and writes nothing.</summary>
+    public static string CheckUrl(string claimBase, string token) => claimBase.Substring(0, claimBase.Length - 3) + "/k/" + token;
+
+    /// <summary>The four digits that page shows and the owner types: known only to who scanned this very slip.</summary>
+    public static string CheckNumber(string token)
+    {
+        using var sha = SHA256.Create();
+        var h = sha.ComputeHash(Encoding.ASCII.GetBytes(token));
+        uint n = (uint)(h[0] << 24 | h[1] << 16 | h[2] << 8 | h[3]);
+        return (n % 10000).ToString("0000", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
     /// <summary>claimBase ends in /s/ (checked by DeskAgent.ValidClaimBase); the signed QR uses /r/.</summary>
     public static string Url(string claimBase, string token) => claimBase.Substring(0, claimBase.Length - 3) + "/r/" + token;
 

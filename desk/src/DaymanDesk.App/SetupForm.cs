@@ -20,8 +20,9 @@ sealed class SetupForm : Form
     readonly Card _ready = new("", W), _stopped = new("", W);
     readonly Label _today = Ui.Text("", Ui.Large, Ui.Ink2, W - 60);
     readonly Callout _callout = new(W);
+    readonly LatinTextBox _digits = new() { Width = Ui.Px(110), MaxLength = 4, RightToLeft = RightToLeft.No, Font = new Font("Consolas", 16f), Margin = new Padding(4, 8, 4, 4), TextAlign = HorizontalAlignment.Center };
     readonly LatinTextBox _code = new() { Width = Ui.Px(260), MaxLength = 14, RightToLeft = RightToLeft.No, CharacterCasing = CharacterCasing.Upper, Font = new Font("Consolas", 16f), Margin = new Padding(4, 8, 4, 4), TextAlign = HorizontalAlignment.Center };
-    readonly RoundButton _usecode = Ui.Primary("ربط"), _retry = Ui.Primary("إعادة المحاولة"), _yes = Ui.Primary("نعم، خرجت"), _no = Ui.Secondary("لا، لم تخرج"), _again = Ui.Secondary("أعد الفحص"), _show = Ui.Secondary("حدّد السطرين"), _ok = Ui.Primary("تمام"), _start = Ui.Primary("تشغيل"),
+    readonly RoundButton _usecode = Ui.Primary("ربط"), _retry = Ui.Primary("إعادة المحاولة"), _yes = Ui.Primary("تأكيد"), _no = Ui.Secondary("لم تخرج الورقة أو لا تُمسح"), _checkAgain = Ui.Primary("أعد ورقة الفحص"), _again = Ui.Secondary("أعد الفحص"), _show = Ui.Secondary("حدّد السطرين"), _ok = Ui.Primary("تمام"), _start = Ui.Primary("تشغيل"),
         _right = Ui.Primary("نعم، صحيحة"), _notRight = Ui.Secondary("لا، غير صحيحة");
     readonly LinkLabel _otherShop = Link("ليس محلك؟"), _wrong = Link("الأرقام غير صحيحة"), _wrongLater = Link("الأرقام غير صحيحة"), _add = Link("إضافة طابعة فواتير أخرى"), _examine = Link("افحص الجهاز"), _copy = Link("انسخ التقرير"), _details = Link("تفاصيل"), _remove = Link("إزالة البرنامج");
     readonly FlowLayoutPanel _codeRow, _question, _numbers, _slots, _stack;
@@ -71,9 +72,9 @@ sealed class SetupForm : Form
         _slots.WrapContents = false;
         _numbers = Ui.Row(_right, _notRight);
         _print.Add(_slots, _numbers, _wrong);
-        _question = Ui.Row(_yes, _no);
-        _qr.Add(_question);
-        foreach (var b in new[] { _yes, _no, _retry, _usecode, _right, _notRight }) { b.Font = Ui.Heading; b.MinimumSize = new Size(Ui.Px(130), Ui.Px(46)); }
+        _question = Ui.Row(new FieldBox(_digits), _yes, _no);
+        _qr.Add(_question, _checkAgain);
+        foreach (var b in new[] { _yes, _no, _checkAgain, _retry, _usecode, _right, _notRight }) { b.Font = Ui.Heading; b.MinimumSize = new Size(Ui.Px(130), Ui.Px(46)); }
 
         _ready.Body.Controls.Clear();
         var big = new IconTile(Glyph.Check, Ui.Success, Ui.SuccessBg, 72) { Margin = new Padding(4, 6, 4, 10) };
@@ -109,8 +110,11 @@ sealed class SetupForm : Form
         // The owner knows which of the two is wrong: a tap on it opens its lines.
         _first.Click += (_, _) => ShowLines(_auto.Steps.Sales.FirstOrDefault());
         _second.Click += (_, _) => ShowLines(_auto.Steps.Sales.Skip(1).FirstOrDefault());
-        _yes.Click += (_, _) => _auto.SlipCame(true);
-        _no.Click += (_, _) => _auto.SlipCame(false);
+        void Check() { if (_auto.Check(_digits.Text)) _digits.Text = ""; else _digits.SelectAll(); }
+        _yes.Click += (_, _) => Check();
+        _digits.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; Check(); } };
+        _no.Click += (_, _) => { _digits.Text = ""; _auto.NoSlip(); };
+        _checkAgain.Click += (_, _) => _auto.CheckAgain();
         _start.Click += (_, _) => _auto.Begin(null);
         _again.Click += (_, _) => Examine();
         _show.Click += (_, _) => ShowLines(_auto.Steps.ToCorrect);
@@ -232,10 +236,14 @@ sealed class SetupForm : Form
         _print.Set(!paired ? StepState.Waiting : ask ? StepState.Attention : steps.SalesDone && !steps.OneMore ? StepState.Done : StepState.Working, "اطبع فاتورتين من برنامج الكاشير", print);
 
         // 3. The slip, asked once.
-        _question.Visible = now == AutoSetup.Step.AskQr;
-        if (now == AutoSetup.Step.AskQr) _qr.Set(StepState.Attention, "هل خرجت ورقة عليها كود QR؟", "تخرج من طابعة الفواتير بعد الفاتورة مباشرة.");
+        bool check = now == AutoSetup.Step.AskQr;
+        _question.Visible = check && _auto.CheckPrinted;
+        _checkAgain.Visible = steps.SlipFailed && now == AutoSetup.Step.Papers;
+        if (check && !_auto.CheckPrinted) _qr.Set(StepState.Working, "بانتظار التحقق", "تحتاج ورقة الفحص إلى الإنترنت. تخرج وحدها عند عودة الاتصال، والفواتير تُطبع كالمعتاد.");
+        else if (check) _qr.Set(StepState.Attention, "امسح ورقة الفحص بهاتفك", _auto.WrongNumber ? "الرقم غير مطابق. امسح آخر ورقة فحص خرجت، واكتب الأرقام الأربعة التي تظهر على الهاتف."
+            : "خرجت ورقة مكتوب عليها «ورقة فحص، بلا نقاط». امسحها بكاميرا هاتفك، وقارن المجموع ورقم الفاتورة، ثم اكتب هنا الأرقام الأربعة التي تظهر.");
         else if (now == AutoSetup.Step.OtherSlip) _qr.Set(StepState.Working, "نجرّب طباعة الورقة بطريقة أخرى", "انتظر خروج الورقة من الطابعة.");
-        else if (steps.SlipFailed) _qr.Set(StepState.Attention, "ورقة كود QR", "لم تخرج بالطريقتين.");
+        else if (steps.SlipFailed) _qr.Set(StepState.Attention, "ورقة كود QR", "لم تخرج بالطريقتين. تأكد من الورق ومن أن الطابعة تعمل، ثم أعد ورقة الفحص.");
         else _qr.Set(StepState.Waiting, "ورقة كود QR بعد الفاتورة", "");
 
         string day = Amman.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);

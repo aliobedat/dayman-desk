@@ -14,6 +14,8 @@ sealed class SpoolJob
     public readonly System.Diagnostics.Stopwatch Since = System.Diagnostics.Stopwatch.StartNew();
     /// <summary>Its place among the papers this printer was sent.</summary>
     public long Order;
+    /// <summary>What the watcher knows of it, also after it left the queue.</summary>
+    internal object? Of;
 }
 
 /// <summary>
@@ -32,6 +34,11 @@ sealed class SpoolWatcher : IDisposable
         public long Order, Submitted;
         /// <summary>It is, or was, on the printer.</summary>
         public bool Begun;
+        /// <summary>
+        /// Which paper of this printer it was to begin (0: not yet). Not the order they were sent in: Windows itself may print a later
+        /// document first (HeldSlip).
+        /// </summary>
+        public long Went;
         public bool Ours, Read;
         /// <summary>A printer command: it does not come between a receipt and its slip.</summary>
         public bool Nothing;
@@ -55,8 +62,8 @@ sealed class SpoolWatcher : IDisposable
         public readonly object Lock = new();
         public readonly Dictionary<uint, Known> Jobs = new();
         public long Next;
-        /// <summary>The newest paper that began and left the queue.</summary>
-        public long LastGone;
+        /// <summary>How many papers began to print, and the last of them (Known.Went) that left the queue.</summary>
+        public long Went, LastGone;
         /// <summary>The slips begun, by number (known before Windows shows their name), and whose they are.</summary>
         public readonly Dictionary<uint, SpoolJob> Slips = new();
         /// <summary>Drawn slips that have their place and are still empty: each is drawn when its receipt begins to print.</summary>
@@ -198,6 +205,7 @@ sealed class SpoolWatcher : IDisposable
     void FindPrinters()
     {
         var all = SpoolNative.LocalPrinters();
+        FollowNames(all);
         var receipts = _cfg.Read(c => c.ReceiptPrinters.ToList());
         foreach (var p in all)
         {
@@ -246,6 +254,21 @@ sealed class SpoolWatcher : IDisposable
         foreach (var pc in shared.Except(_shared)) _log.Info("queue: a printer shared from PC " + pc + ": the program must run there");
         (_names, _shared) = (names, shared);
         Changed?.Invoke();
+    }
+
+    /// <summary>A printer of ours that Windows calls otherwise now is still ours: its papers are read on, and its settings go back at the end.</summary>
+    void FollowNames(List<SpoolNative.Printer> all)
+    {
+        var now = all.Select(p => (p.Name, p.Port, p.Driver)).ToList();
+        foreach (var (old, name, both) in _cfg.Read(c => c.Moved(now)))
+        {
+            _cfg.Update(c => c.Follow(old, name, both));
+            _log.Info($"queue: «{old}» is " + (both ? "also " : "now ") + $"«{name}»");
+            if (!both && _queues.TryGetValue(old, out var q)) { Drop(q); _queues.Remove(old); }
+        }
+        // (Its own port may have changed under the same name.)
+        var places = now.Where(p => _cfg.Read(c => (c.ReceiptPrinters.Contains(p.Name) || c.Listened.Any(l => l.Name == p.Name)) && !(c.PrinterPlaces.TryGetValue(p.Name, out var at) && at == p.Port + "|" + p.Driver))).ToList();
+        if (places.Count > 0) _cfg.Update(c => { foreach (var p in places) c.PrinterPlaces[p.Name] = p.Port + "|" + p.Driver; });
     }
 
     /// <summary>A printer that is not (or no longer) read goes back to how it was; one that does not answer is tried again at the next look.</summary>
@@ -339,15 +362,21 @@ sealed class SpoolWatcher : IDisposable
     void WatchSlips(PrinterQueue q, List<SpoolNative.Job> jobs)
     {
         List<HeldSlip> now, gone;
-        List<(uint Id, SpoolJob Receipt)> late;
+        var late = new List<(uint Id, SpoolJob Receipt)>();
         lock (q.Lock)
         {
             now = q.Held.Where(s => s.Of.Begun).ToList();
             // It left the queue and was never seen on the printer: cancelled there.
             gone = q.Held.Where(s => !s.Of.Begun && !q.Jobs.Values.Contains(s.Of)).ToList();
             q.Held.RemoveAll(s => now.Contains(s) || gone.Contains(s));
-            late = jobs.Where(j => q.Slips.ContainsKey(j.Id) && !j.Has(SpoolNative.Printing | SpoolNative.Printed | SpoolNative.Complete | SpoolNative.Spooling | SpoolNative.Deleting))
-                .Select(j => (j.Id, Receipt: q.Slips[j.Id])).Where(s => NewerWent(q, s.Receipt)).ToList();
+            // (Slips that are written and wait.)
+            foreach (var j in jobs.Where(j => q.Slips.ContainsKey(j.Id) && !j.Has(SpoolNative.Printing | SpoolNative.Printed | SpoolNative.Complete | SpoolNative.Spooling | SpoolNative.Deleting)))
+            {
+                var receipt = q.Slips[j.Id];
+                if (AnotherWent(q, receipt)) { late.Add((j.Id, receipt)); continue; }
+                // Its receipt was printed before its turn: the slip goes to the front as well.
+                if (receipt.Of is Known { Went: > 0 } && jobs.Where(o => Paper(q, o)).Select(o => o.Position).DefaultIfEmpty(uint.MaxValue).Min() is var first && first < j.Position) SpoolNative.Move(q.Handle, j.Id, first);
+            }
         }
         foreach (var s in now) _ = Task.Run(() => Draw(q, s));
         foreach (var s in gone) Lose(q, s, "its receipt was cancelled");
@@ -355,14 +384,18 @@ sealed class SpoolWatcher : IDisposable
         {
             if (!SpoolNative.Delete(q.Handle, id)) continue;
             lock (q.Lock) q.Slips.Remove(id);
-            _log.Warn($"slip: Windows printed a newer paper before slip {id}: taken back");
+            _log.Warn($"slip: Windows printed another paper before slip {id}: taken back");
             Lost(receipt);
         }
     }
 
-    /// <summary>A paper sent after this receipt is on the printer, or was. Under the queue's lock.</summary>
-    static bool NewerWent(PrinterQueue q, SpoolJob receipt) =>
-        q.LastGone > receipt.Order || q.Jobs.Values.Any(k => !k.Ours && !k.Nothing && k.Read && k.Begun && k.Order > receipt.Order);
+    /// <summary>Another paper began after this receipt did. Under the queue's lock.</summary>
+    static bool AnotherWent(PrinterQueue q, SpoolJob receipt) =>
+        receipt.Of is Known { Went: > 0 and var went } && (q.LastGone > went || q.Jobs.Values.Any(k => !k.Ours && !k.Nothing && k.Read && k.Went > went));
+
+    /// <summary>A paper that waits to be printed. Under the queue's lock.</summary>
+    static bool Paper(PrinterQueue q, SpoolNative.Job j) =>
+        !j.Ours && !j.Has(SpoolNative.Printing | SpoolNative.Printed | SpoolNative.Complete) && q.Jobs.TryGetValue(j.Id, out var k) && !k.Ours && !k.Nothing;
 
     void Lose(PrinterQueue q, HeldSlip s, string why)
     {
@@ -393,7 +426,7 @@ sealed class SpoolWatcher : IDisposable
         try
         {
             h = SpoolNative.Open(q.Name);
-            if (TooLate(q, h, s.Receipt, s.Id, out _)) why = "a newer paper went first";
+            if (!Place(q, h, s.Receipt, s.Id)) why = "a newer paper went first";
             else if (!s.Job.Print()) why = "not written";
             else if (TooLate(q, h, s.Receipt, s.Id, out var mine)) why = "a newer paper went while it was drawn";
             else if (Interlocked.Exchange(ref s.Taken, 1) == 0)
@@ -424,7 +457,7 @@ sealed class SpoolWatcher : IDisposable
         Interlocked.Exchange(ref _lastJobTicks, DateTimeOffset.UtcNow.UtcTicks);
         q.Handed.Add((j.Id, j.Submitted));
         if (q.Handed.Count > 500) q.Handed.RemoveRange(0, 250);
-        try { JobRead?.Invoke(new SpoolJob { Printer = q.Name, Id = j.Id, Datatype = j.Datatype, Data = data, Order = k.Order }); }
+        try { JobRead?.Invoke(new SpoolJob { Printer = q.Name, Id = j.Id, Datatype = j.Datatype, Data = data, Order = k.Order, Of = k }); }
         catch (Exception ex) { _log.Error("queue: job handler: " + ex.Message); }
     }
 
@@ -458,21 +491,20 @@ sealed class SpoolWatcher : IDisposable
     {
         lock (q.Lock)
         {
+            // Those that left first: they went before the ones that are on the printer now.
+            foreach (var left in q.Jobs.Where(x => !jobs.Any(j => j.Id == x.Key && j.Submitted == x.Value.Submitted)).OrderBy(x => x.Value.Went == 0 ? long.MaxValue : x.Value.Went).ThenBy(x => x.Value.Order).ToList())
+            {
+                Gone(q, left.Value);
+                q.Slips.Remove(left.Key);
+                q.Jobs.Remove(left.Key);
+            }
             foreach (var j in jobs)
             {
-                if (!q.Jobs.TryGetValue(j.Id, out var k) || k.Submitted != j.Submitted)
-                {
-                    if (k != null) Gone(q, k);
-                    q.Jobs[j.Id] = k = new Known { Order = ++q.Next, Submitted = j.Submitted };
-                }
+                if (!q.Jobs.TryGetValue(j.Id, out var k)) q.Jobs[j.Id] = k = new Known { Order = ++q.Next, Submitted = j.Submitted };
                 if (j.Ours || q.Slips.ContainsKey(j.Id)) k.Ours = true; // Windows lists a job a moment before it has its name
-                if (j.Has(SpoolNative.Printing | SpoolNative.Printed | SpoolNative.Complete)) k.Begun = true;
-            }
-            foreach (var id in q.Jobs.Keys.Where(id => !jobs.Any(j => j.Id == id)).ToList())
-            {
-                Gone(q, q.Jobs[id]);
-                q.Slips.Remove(id);
-                q.Jobs.Remove(id);
+                if (!j.Has(SpoolNative.Printing | SpoolNative.Printed | SpoolNative.Complete)) continue;
+                k.Begun = true;
+                if (!k.Ours && k.Went == 0) k.Went = ++q.Went;
             }
         }
     }
@@ -481,7 +513,9 @@ sealed class SpoolWatcher : IDisposable
     {
         // A job seen waiting and then gone may have printed between two looks, or been cancelled: taken as printed.
         // One never read was gone before it was spooled: nothing of it came out.
-        if (!k.Ours && !k.Nothing && (k.Begun || k.Read)) q.LastGone = Math.Max(q.LastGone, k.Order);
+        if (k.Ours || k.Nothing || !(k.Begun || k.Read)) return;
+        if (k.Went == 0) k.Went = ++q.Went;
+        q.LastGone = Math.Max(q.LastGone, k.Went);
     }
 
     // ---------- what a job turned out to be ----------
@@ -637,13 +671,29 @@ sealed class SpoolWatcher : IDisposable
         bool raw = !(q.SlipRaw ?? GoesRaw(q, slip)); // (the driver may have told its language only after that slip)
         _cfg.Update(c => c.SlipWay[printer] = raw);
         _log.Info($"slip: «{printer}»: no paper came out, now " + (raw ? "as ESC/POS bytes" : "drawn by its driver"));
+        return Alone(printer, slip, raw);
+    }
+
+    /// <summary>A slip that belongs behind no receipt (the setup's check slip), as slips of this printer go.</summary>
+    public bool PrintAlone(string printer, Slip slip)
+    {
+        var q = Find(printer);
+        if (q == null) return false;
+        bool raw = GoesRaw(q, slip);
+        if (!Alone(printer, slip, raw)) return false;
+        q.SlipRaw = raw;
+        return true;
+    }
+
+    bool Alone(string printer, Slip slip, bool raw)
+    {
         using SlipJob job = raw ? new RawSlipJob(printer, slip) : _slips.Drawn(printer, slip);
         if (job.Begin() == 0 || !job.Print()) return false;
         job.End();
         return true;
     }
 
-    /// <summary>A paper sent after this receipt began to print (or is gone from the queue already).</summary>
+    /// <summary>Another paper began to print after this receipt did (or is gone from the queue already).</summary>
     static bool TooLate(PrinterQueue q, IntPtr h, SpoolJob receipt, uint slip, out SpoolNative.Job? mine)
     {
         for (int i = 0; ; i++)
@@ -660,8 +710,9 @@ sealed class SpoolWatcher : IDisposable
             bool unread;
             lock (q.Lock)
             {
-                if (q.LastGone > receipt.Order) return true;
-                var newer = q.Jobs.Values.Where(k => !k.Ours && !k.Nothing && k.Begun && k.Order > receipt.Order).ToList();
+                if (receipt.Of is not Known { Went: > 0 and var went }) return false; // not printed yet: its slip waits behind it, whatever else goes first
+                if (q.LastGone > went) return true;
+                var newer = q.Jobs.Values.Where(k => !k.Ours && !k.Nothing && k.Went > went).ToList();
                 if (newer.Count == 0) return false;
                 unread = newer.All(k => !k.Read);
             }
@@ -681,10 +732,13 @@ sealed class SpoolWatcher : IDisposable
             if (mine == null) return false;
             var me = jobs.FirstOrDefault(j => j.Id == receipt.Id && !j.Finished);
             // Where the slip belongs: behind the receipt, or, when it printed, in front of everything that waits.
-            var waiting = jobs.Where(j => j.Id != slip && j.Id != receipt.Id && !j.Finished && !j.Ours && (me == null || j.Position > me.Position)).ToList();
+            // (A receipt that Windows printed before its turn leaves older ones waiting before the slip.)
+            bool went;
+            lock (q.Lock) went = receipt.Of is Known { Went: > 0 };
+            var waiting = jobs.Where(j => j.Id != slip && j.Id != receipt.Id && !j.Finished && !j.Ours && !j.Has(SpoolNative.Printing) && (went || me == null || j.Position > me.Position)).ToList();
             bool behind = me == null || mine.Position > me.Position;
-            if (behind && waiting.All(j => j.Position > mine.Position)) return true;
-            uint to = me != null ? me.Position + 1 : waiting.Min(j => j.Position);
+            if ((behind || went) && waiting.All(j => j.Position > mine.Position)) return true;
+            uint to = waiting.Count > 0 && (went || me == null) ? waiting.Min(j => j.Position) : me != null ? me.Position + 1 : mine.Position;
             if (!SpoolNative.Move(h, slip, to)) _log.Warn("slip: not moved: " + new Win32Exception().Message);
         }
         _log.Warn("slip: Windows did not put it behind its receipt: taken back");

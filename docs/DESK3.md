@@ -134,12 +134,28 @@ total word in any of the lexicon's languages. Against: words for subtotal, tax, 
   sent. What cannot be sent stays apart: each queued receipt carries a mark of the token it was sold under (`QueueItem.Owner`) and
   goes out with that token or not at all (`FormerShops`, sealed like the current token, forgotten when nothing waits). After a
   revoked pairing they wait for that very shop, known by its claim address, never by its name. As ever, 7 days at most.
-- «لا، لم تخرج»: first the printer (doctor), then the same slip the other way (ESC/POS bytes or through the driver), which is kept.
+- «لم تخرج الورقة أو لا تُمسح»: first the printer (doctor), then the same slip the other way (ESC/POS bytes or through the driver), which is kept.
 - `Doctor` (Core) decides from facts alone, one finding per area, causes first. `DoctorPc` (App) collects them, each probe with
   its own time limit, and repairs. It runs in the setup, on «افحص الجهاز», at each start, when a problem begins, and when a till that
   had papers has none for a working day. Its ids go with the heartbeat (`setupStage`, `doctor`, contract v1.6).
 - Real Windows: «Install as an owner does» in `desk.yml` (`SpoolE2E setup`), and `doctor-e2e.yml`, which breaks a PC in one
   way after another.
+
+### The check slip (needs one page of the server, not built yet)
+After two different receipts of the till and the owner's «نعم، صحيحة», a slip «ورقة فحص، بلا نقاط» goes the same way as every slip.
+Its QR is the claim address with `/s/` replaced by `/k/` plus base64url(payload) "." base64url(signature): the payload of a receipt's
+QR with version 2 (the seq is a random number), signed by the device's key over the ASCII bytes `dayman-check|` followed by the payload.
+`GET /c/<slug>/k/<token>` checks the signature with the key of that device of that shop, shows the shop, the device, the invoice
+number, the amount and currency, «فحص، بلا نقاط», and four digits: the first 4 bytes of SHA-256(token) as a big-endian number, modulo
+10000. It makes no code, purchase, visit or count. The owner types the digits: only then the stage is `qr_printed`. Silence is never
+a yes. Without the server the setup says «بانتظار التحقق» and goes on by itself. Not out, or not read by the phone: the doctor
+looks at the printer, then the other way of printing, then «أعد ورقة الفحص», all from the same place.
+
+### Why a slip lay under another receipt (26 Dec 2026)
+Windows prints a drawn document whose page is written but which is not closed before all that wait, when the printer becomes free in
+that moment. Without Desk: 7 of 9 tries on Server 2022, 2025 and Windows 11 (`SpoolE2E probe`), 0 of 9 when the document is still
+empty, never with ESC/POS bytes. So a drawn slip holds its place empty and is drawn when its receipt begins to print; one that ends
+up behind a newer paper all the same (the POS's own documents jump too) is taken back.
 
 ## Proof before a shop gets it
 All old tests green. The receipt lab: right, unsure and wrong counts on generated receipts (countries, languages,

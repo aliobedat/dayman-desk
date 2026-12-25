@@ -161,6 +161,51 @@ public static class ReceiptPrinterTests
         Assert.True(c.TodayQr == 1 && c.TodayMissed.Count == 0, "a new day");
     }
 
+    // ---------- the check slip ----------
+
+    /// <summary>It shows the receipt and gives nothing: no call, no code, no number used, and it can never pass for a receipt's QR.</summary>
+    public static async Task TestTheCheckSlipGivesNothing()
+    {
+        var rig = Till(confirmed: false);
+        ReceiptRecord one = await rig.Paper(Receipt(1001, "1.500", "0.500", "2.000")), two = await rig.Paper(Receipt(1002, "2.500", "0.500", "3.000"));
+        rig.Agent.ConfirmPapers(new[] { one, two });
+        var c = rig.Cfg.Current;
+        long seq = c.NextSeq;
+        int calls = rig.Http.Calls.Count, codes = c.CodePool.Count, qr = c.TodayQr;
+        var (slip, number) = rig.Agent.CheckSlip(two)!.Value;
+        Assert.True(slip.Url.StartsWith("https://daymanjo.com/c/shop/k/") && slip.Caption == QrReceipt.CheckCaption && number.Length == 4, slip.Url);
+        Assert.True(c.NextSeq == seq && rig.Http.Calls.Count == calls && c.CodePool.Count == codes && c.TodayQr == qr && c.PrintedCodes.Count == 0, "nothing is used or sent");
+        var token = slip.Url.Substring(slip.Url.LastIndexOf('/') + 1).Split('.');
+        byte[] payload = DeskSigner.FromB64Url(token[0]), signature = DeskSigner.FromB64Url(token[1]);
+        using var key = DeskSigner.Open(c.SignKeyProtected!);
+        Assert.True(payload[0] == 2 && Encoding.UTF8.GetString(payload, 13, payload.Length - 13) == "1002" && (payload[7] << 24 | payload[8] << 16 | payload[9] << 8 | payload[10]) == 3000, "this receipt");
+        Assert.True(key.VerifyData(Encoding.ASCII.GetBytes("dayman-check|").Concat(payload).ToArray(), signature, System.Security.Cryptography.HashAlgorithmName.SHA256), "signed by this device, as a check");
+        payload[0] = 1;
+        Assert.True(!key.VerifyData(payload, signature, System.Security.Cryptography.HashAlgorithmName.SHA256), "and never a receipt's signature");
+        Assert.True(rig.Agent.CheckSlip(two)!.Value.Slip.Url != slip.Url, "each one its own");
+        rig.Cfg.Update(x => x.ClaimBase = null);
+        Assert.True(rig.Agent.CheckSlip(two) == null, "without the server it waits");
+    }
+
+    /// <summary>A printer renamed, or plugged in again under another name, stays the receipt printer; another one of the office does not become it.</summary>
+    public static void TestAPrinterKeepsItsPlaceUnderAnotherName()
+    {
+        var c = new DeskConfig { ReceiptPrinters = { "XP-80" }, Listened = { new ListenedPrinter { Name = "XP-80", Direct = true } }, PrinterPlaces = { ["XP-80"] = "USB001|XP" }, Memories = { ["XP-80"] = new ReaderMemory { Sales = 9 } } };
+        var hp = ("HP", "USB005", "HP");
+        Assert.Equal(0, c.Moved(new[] { ("XP-80", "USB001", "XP"), hp }).Count, "nothing moved");
+        Assert.Equal(0, c.Moved(Array.Empty<(string, string, string)>()).Count, "the spooler is down: no guess");
+        Assert.Equal(0, c.Moved(new[] { hp }).Count, "gone");
+        Assert.Equal(0, c.Moved(new[] { ("A", "USB001", "XP"), ("B", "USB001", "XP") }).Count, "two could be it: no guess");
+        var copy = c.Moved(new[] { ("XP-80", "USB001", "XP"), ("XP-80 (Copy 1)", "USB002", "XP"), ("XP-80 (HP)", "USB005", "HP") }).Single();
+        Assert.True(copy == ("XP-80", "XP-80 (Copy 1)", true), "plugged in again");
+        c.Follow(copy.Old, copy.New, copy.Both);
+        Assert.True(string.Join(",", c.ReceiptPrinters) == "XP-80,XP-80 (Copy 1)" && c.Memories["XP-80 (Copy 1)"].Sales == 9 && c.Listened.Single().Name == "XP-80", "both are ours, each with its own settings");
+        c = new DeskConfig { ReceiptPrinters = { "XP-80" }, Listened = { new ListenedPrinter { Name = "XP-80", Direct = true } }, PrinterPlaces = { ["XP-80"] = "USB001|XP" }, Memories = { ["XP-80"] = new ReaderMemory { Sales = 9 } } };
+        var named = c.Moved(new[] { ("Cashier", "USB001", "XP"), hp }).Single();
+        c.Follow(named.Old, named.New, named.Both);
+        Assert.True(c.ReceiptPrinters.Single() == "Cashier" && c.Listened.Single() is { Name: "Cashier", Direct: true } && c.Memories.Keys.Single() == "Cashier" && c.PrinterPlaces.Keys.Single() == "Cashier", "all of it under the new name");
+    }
+
     // ---------- one slip and one claim for each sale ----------
 
     /// <summary>Two customers, the same amount, one right after the other: two QRs. A reprint, also after a restart and without internet: the same one.</summary>

@@ -147,7 +147,7 @@ sealed class DriverSlip
             // Receipt paper prints at most 72 mm wide; on a big page the slip stays that size, at the top.
             int w = Math.Min(width, dpi * 72 * 10 / 254);
             int x = (width - w) / 2, y = dpi / 12;
-            y += Text(QrReceipt.FixedCaption, x, y, w, dpi / 7, bold: true) + dpi / 12;
+            y += Text(_slip.Caption, x, y, w, dpi / 7, bold: true) + dpi / 12;
             var qr = QrCode.Encode(System.Text.Encoding.ASCII.GetBytes(_slip.Url));
             int n = qr.GetLength(0);
             // About 34 mm: whole dots per module, or the camera sees uneven squares.

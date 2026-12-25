@@ -18,6 +18,14 @@ sealed partial class Runtime
     /// <summary>The last slip sent to a printer, for «لا، لم تخرج».</summary>
     volatile Tuple<string, Slip>? _lastSlip;
 
+    /// <summary>The check slip, on the way every slip of this printer goes.</summary>
+    public bool PrintCheck(string printer, Slip slip)
+    {
+        _lastSlip = Tuple.Create(printer, slip);
+        try { return Queues.PrintAlone(printer, slip); }
+        catch (Exception ex) { Log.Error("slip: the check slip failed: " + ex.Message); return false; }
+    }
+
     /// <summary>Neither way gave a paper: the usual one again.</summary>
     public void UsualSlip()
     {

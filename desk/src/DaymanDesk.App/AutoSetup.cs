@@ -150,6 +150,7 @@ sealed class AutoSetup : IDisposable
         }
         _listening = false;
         Steps.Restart();
+        _number = null;
         Findings = Array.Empty<Finding>();
         Offer = null;
         _hints.Unread = _hints.NotSales = 0;
@@ -199,6 +200,7 @@ sealed class AutoSetup : IDisposable
             {
                 _rt.Cfg.Update(c => { c.SetupStage = SetupSteps.Paired; c.SetupCode = null; c.Doctor = null; });
                 Steps.Restart();
+                _number = null;
                 return true;
             }
             if (cancel.IsCancellationRequested) return false;
@@ -255,6 +257,7 @@ sealed class AutoSetup : IDisposable
     /// </summary>
     void Tick()
     {
+        if (Now == Step.AskQr && _number == null) PrintCheck();
         if (Examining || !_rt.Cfg.Current.Listen) return;
         var now = DateTimeOffset.UtcNow;
         bool waiting = _waitingSince != DateTimeOffset.MaxValue, waited = waiting && now - _waitingSince >= Patience;
@@ -325,6 +328,7 @@ sealed class AutoSetup : IDisposable
     void Follow()
     {
         if (Now is not (Step.Papers or Step.AskNumbers or Step.AskQr)) { Changed?.Invoke(); return; }
+        if (Steps.AskQr) PrintCheck();
         if (Steps.Finished) { Reach(SetupSteps.QrPrinted); Go(Step.Ready); }
         else if (Steps.OneMore && !_rt.Cfg.Current.QrEnabled) Go(Step.Ready); // the owner switched the QR off: there is no slip to ask about
         else Go(Steps.AskQr ? Step.AskQr : Steps.AskNumbers ? Step.AskNumbers : Step.Papers);
@@ -347,6 +351,7 @@ sealed class AutoSetup : IDisposable
         if (Now != Step.Ready || Adding || !_rt.Cfg.Current.Listen) return;
         Adding = true;
         Steps.Restart();
+        _number = null;
         Offer = null;
         _hints.Unread = _hints.NotSales = 0;
         _rt.Queues.All = true;
@@ -396,27 +401,79 @@ sealed class AutoSetup : IDisposable
         catch (Exception ex) { _rt.Log.Error("setup: " + ex); Follow(); }
     });
 
-    /// <summary>«هل خرجت ورقة عليها كود QR؟»</summary>
-    public void SlipCame(bool yes)
+    /// <summary>The digits on the page of the check slip that was printed last; null: it waits for the server (no internet).</summary>
+    string? _number;
+    int _printing;
+    public bool CheckPrinted => _number != null;
+    /// <summary>He typed other digits.</summary>
+    public bool WrongNumber { get; private set; }
+
+    /// <summary>One check slip for the newest receipt, as soon as the server has told us where its page is.</summary>
+    void PrintCheck(bool again = false)
     {
-        if (yes)
+        if (_number != null && !again || IsPreview || Interlocked.Exchange(ref _printing, 1) == 1) return;
+        InBackground(async () =>
         {
-            Steps.Answer(true); // about the slip only: it says nothing of the numbers
-            Findings = Array.Empty<Finding>();
-            Reach(SetupSteps.QrPrinted);
-            Go(Step.Ready);
-            return;
+            try
+            {
+                if (Steps.Sales.LastOrDefault() is not { } last) return;
+                if (_rt.Agent.CheckSlip(last) is not { } check)
+                {
+                    _rt.Log.Info("setup: the check slip waits for the server");
+                    await _rt.Agent.EnsureKeyAsync().ConfigureAwait(false);
+                    await _rt.Agent.RefillPoolAsync().ConfigureAwait(false);
+                    if (_rt.Agent.CheckSlip(last) is not { } later) return; // Tick asks again
+                    check = later;
+                }
+                if (_rt.PrintCheck(Steps.Printer, check.Slip)) (_number, WrongNumber) = (check.Number, false);
+            }
+            finally { Interlocked.Exchange(ref _printing, 0); Changed?.Invoke(); }
+        });
+    }
+
+    /// <summary>What he typed after scanning the check slip. Right: his phone read a slip of this printer, and the server knew the shop and the device.</summary>
+    public bool Check(string typed)
+    {
+        string digits = new(Ui.Latin(typed).Where(ch => ch is >= '0' and <= '9').ToArray());
+        if (_number == null || digits != _number)
+        {
+            WrongNumber = true;
+            Changed?.Invoke();
+            return false;
         }
+        (_number, WrongNumber) = (null, false);
+        Steps.Answer(true);
+        Findings = Array.Empty<Finding>();
+        _rt.Log.Info("setup: the owner scanned the check slip");
+        Reach(SetupSteps.QrPrinted);
+        Go(Step.Ready);
+        return true;
+    }
+
+    /// <summary>After both ways failed and the printer was seen to: the check from its own place, nothing is installed or paired again.</summary>
+    public void CheckAgain()
+    {
+        _hints.SlipFailed = false;
+        _number = null;
+        Steps.CheckAgain();
+        Go(Step.AskQr);
+        PrintCheck();
+    }
+
+    /// <summary>No check slip came out, or the phone does not read it.</summary>
+    public void NoSlip()
+    {
         Go(Step.OtherSlip);
         Task.Run(async () =>
         {
             // First the printer itself: paused, out of paper or off, no way of printing helps. Repaired or explained, then asked again.
             while (Examining) await Task.Delay(200).ConfigureAwait(false); // one that began before the question
             await ExamineAsync().ConfigureAwait(false);
-            if (Findings.Any(f => f.State != FindingState.Ok && Doctor.OfPrinter(f.Id))) { Go(Step.AskQr); return; }
+            if (Findings.Any(f => f.State != FindingState.Ok && Doctor.OfPrinter(f.Id))) { Go(Step.AskQr); PrintCheck(again: true); return; }
             Steps.Answer(false);
             if (!Steps.SlipFailed && _rt.TryOtherSlip()) { Steps.SlipPrinted(); Go(Step.AskQr); return; }
             _hints.SlipFailed = true;
+            _number = null;
             _rt.UsualSlip();
             Go(Step.Papers);
             await ExamineAsync().ConfigureAwait(false);

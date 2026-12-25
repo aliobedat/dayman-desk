@@ -305,12 +305,15 @@ public static class DoctorTests
         Assert.True(t.AskQr, "ask");
         t.Answer(true);
         Assert.True(t.Finished && !t.AskQr, "done");
-        // The owner closed the window and works: five slips without a «no» are a yes.
+        // The owner closed the window and works: slips he never answered for prove nothing.
         var quiet = new SetupSteps();
-        for (int i = 1; i <= 4; i++) quiet.Paper(Sale("" + i, i, qr: true));
-        Assert.True(quiet.AskQr && !quiet.Finished, "four: still asked");
-        quiet.Paper(Sale("5", 5m, qr: true));
-        Assert.True(quiet.Finished && !quiet.AskQr, "the fifth settles it");
+        for (int i = 1; i <= 50; i++) quiet.Paper(Sale("" + i, i, qr: true));
+        Assert.True(quiet.AskQr && !quiet.Finished, "silence is no yes");
+        quiet.Answer(false);
+        quiet.Answer(false);
+        Assert.True(quiet.SlipFailed && !quiet.AskQr, "both ways refused");
+        quiet.CheckAgain();
+        Assert.True(quiet.AskQr && !quiet.SlipFailed && quiet.Sales.Count == 2, "the check begins again where it was");
     }
 
     public static async Task TestStageAndDoctorOnTheHeartbeat()

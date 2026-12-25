@@ -3,7 +3,9 @@ namespace DaymanDesk.Core;
 /// <summary>Desk 3: a QR slip ready to print: ESC/POS bytes, and what a slip drawn through the driver needs.</summary>
 public sealed class Slip
 {
-    public Slip(string url, byte[] escPos, string? invoiceNo, bool raw) { Url = url; EscPos = escPos; InvoiceNo = invoiceNo; Raw = raw; }
+    public Slip(string url, byte[] escPos, string? invoiceNo, bool raw, string? caption = null) { Url = url; EscPos = escPos; InvoiceNo = invoiceNo; Raw = raw; Caption = caption ?? QrReceipt.FixedCaption; }
+    /// <summary>The words above the QR.</summary>
+    public string Caption { get; }
     public string Url { get; }
     public byte[] EscPos { get; }
     /// <summary>As printed on the receipt; null when the receipt has none.</summary>

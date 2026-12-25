@@ -14,7 +14,7 @@ namespace DaymanDesk.E2E;
 /// </summary>
 static partial class Program
 {
-    const string Till = "E2E TILL";
+    const string Till = "E2E TILL", NoSlip = "لم تخرج الورقة أو لا تُمسح";
     static readonly string Installed = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "DaymanDesk");
 
     static int SetupRun(string setup)
@@ -22,6 +22,7 @@ static partial class Program
         string code = Path.GetFileNameWithoutExtension(setup).Split('-')[1].Split(' ')[0];
         _server = new FakeServer(8199);
         var paper = new FakePrinter(9160, 50_000);
+        Eyes.Open();
         Ps("Add-PrinterDriver -Name 'Generic / Text Only'");
         AddPrinter(Till, "Generic / Text Only", 9160);
         Set(Till, SpoolNative.AttrDirect); // the shop's own setting: it must come back at the end
@@ -59,20 +60,28 @@ static partial class Program
         Check("then the newest one is registered", Until(20, () => _server.Of("/receipt").Count == 1) && _server.Of("/receipt")[0].GetProperty("invoiceNo").GetString() == two.ToString());
         Say($"   from opening the file to two receipts read (3 s between them): {clock.Elapsed.TotalSeconds:0.0} s");
         Check("no paper yet", paper.Bytes.Length == 0);
-        Check("it asks about the slip", Until(20, () => Button("لا، لم تخرج") != IntPtr.Zero));
+        Check("it asks about the slip", Until(20, () => Button(NoSlip) != IntPtr.Zero));
         Shot("e2e-ask");
-        Press("لا، لم تخرج");
+        Press(NoSlip);
         Settle(paper);
         Expect("the doctor started the paused printer again: receipts and slips came out", Till, paper, $"R{one} R{two} Q{two}");
-        Check("it asks again", Until(30, () => Button("لا، لم تخرج") != IntPtr.Zero));
-        Press("لا، لم تخرج");
+        Check("it asks again", Until(30, () => Button(NoSlip) != IntPtr.Zero));
+        Press(NoSlip);
         Check("the slip came again another way", Until(60, () => paper.Bytes.Length > 0), "no paper");
         Settle(paper);
         paper.Tear();
-        Check("and it asks again", Until(30, () => Button("نعم، خرجت") != IntPtr.Zero));
+        Check("and it asks again", Until(30, () => Button(NoSlip) != IntPtr.Zero));
         Shot("e2e-repaired");
-        Press("نعم، خرجت");
+        Check("the setup is not over by itself", !Stages().Contains("qr_printed"));
+        Type("0000");
+        Press("تأكيد");
+        Check("other digits are not taken", Until(10, () => Label("الرقم غير مطابق")) && !Stages().Contains("qr_printed"));
+        Check("the check slip was scanned", Until(20, () => Eyes.Check != null), Eyes.Last);
+        int calls = _server.Of("/receipt").Count;
+        Type(Eyes.Check ?? "");
+        Press("تأكيد");
         Check("the server knows the setup is done", Until(20, () => Stages().Contains("qr_printed")), string.Join(" ", Stages()));
+        Check("the check gave no points and no receipt", _server.Of("/receipt").Count == calls);
         Shot("e2e-ready");
         Say("   stages: " + string.Join(" ", Stages()));
 
@@ -189,8 +198,11 @@ static partial class Program
         Check("the server gets the numbers he showed", Until(40, () => _server.Of("/receipt").Any(r => r.GetProperty("invoiceNo").GetString() == "5002" && r.GetProperty("amount").GetString() == "20.000")));
         Settle(paper);
         Expect("no slip on a guess, and the newest receipt's slip once he has shown it", Till, paper, "R5001 R5002 Q5002");
-        Check("then it asks about the slip", Until(20, () => Button("نعم، خرجت") != IntPtr.Zero));
-        Press("نعم، خرجت");
+        Check("then it asks for the digits of the check slip", Until(20, () => Button(NoSlip) != IntPtr.Zero) && Until(20, () => Eyes.CheckOf(paper) != null));
+        Type(Eyes.CheckOf(paper) ?? "");
+        paper.Tear();
+        Press("تأكيد");
+        Check("and is ready", Until(20, () => Stages().Contains("qr_printed")));
         var slip = Stopwatch.StartNew();
         Raw(Till, "POS", Lines(Odd(5003, "15.500")));
         if (Until(20, () => paper.Order().Contains("Q5003"))) Say($"   from sending a receipt to its slip on paper: {slip.Elapsed.TotalSeconds:0.0} s");
@@ -283,6 +295,26 @@ static partial class Program
         return found;
     }
 
+    /// <summary>Into the box of four digits.</summary>
+    static void Type(string digits)
+    {
+        var ids = Process.GetProcessesByName("DaymanDesk").Select(p => p.Id).ToHashSet();
+        EnumWindows((w, _) =>
+        {
+            GetWindowThreadProcessId(w, out int id);
+            if (ids.Contains(id) && IsWindowVisible(w))
+                EnumChildWindows(w, (c, _) =>
+                {
+                    var cls = new StringBuilder(200);
+                    GetClassName(c, cls, 200);
+                    if (cls.ToString().Contains("EDIT", StringComparison.OrdinalIgnoreCase) && IsWindowVisible(c)) SendMessage(c, 0x0C /* WM_SETTEXT */, IntPtr.Zero, digits);
+                    return true;
+                }, IntPtr.Zero);
+            return true;
+        }, IntPtr.Zero);
+        Thread.Sleep(300);
+    }
+
     static void Press(string text) => PostMessage(Button(text), 0xF5 /* BM_CLICK */, IntPtr.Zero, IntPtr.Zero);
 
     /// <summary>The screen into the log (review only).</summary>
@@ -306,6 +338,7 @@ static partial class Program
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr w, StringBuilder s, int max);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr w, StringBuilder s, int max);
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr w, int m, IntPtr a, IntPtr b);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr w, int m, IntPtr a, string b);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
     [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr w);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr w, int m, IntPtr a, IntPtr b);

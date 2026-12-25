@@ -10,8 +10,6 @@ public sealed class SetupSteps
     public const string Paired = "paired", Listening = "listening", FirstPaper = "first_paper", FirstSale = "first_sale", QrPrinted = "qr_printed";
     static readonly string[] Order = { Paired, Listening, FirstPaper, FirstSale, QrPrinted };
     public const int SalesWanted = 2;
-    /// <summary>So many slips and no word from the owner: they come out (a window he closed answers nothing).</summary>
-    public const int Silence = 5;
 
     /// <summary>Forward only (a new pairing starts again). True when the stage changed.</summary>
     public static bool Advance(ConfigStore cfg, string stage)
@@ -35,7 +33,7 @@ public sealed class SetupSteps
     string _printer = "";
     readonly Dictionary<string, List<ReceiptRecord>> _others = new();
     bool _slip, _accepted, _answered;
-    int _refused, _slips;
+    int _refused;
 
     /// <summary>The last two different sales read, oldest first.</summary>
     public IReadOnlyList<ReceiptRecord> Sales => _sales;
@@ -61,7 +59,10 @@ public sealed class SetupSteps
     /// <summary>The numbers are settled, but no slip could go behind a receipt yet: the next one brings it.</summary>
     public bool OneMore => SalesDone && !_slip && !AskNumbers && _refused == 0 && !_answered;
     public static bool Unsure(ReceiptRecord r) => r.Result is { Certain: false };
-    /// <summary>«هل خرجت ورقة عليها كود QR؟»: a slip was sent to the printer and the owner has not said whether it came out.</summary>
+    /// <summary>
+    /// A slip was sent to the printer: the check slip follows, and the owner types the digits his phone shows. Only that ends the
+    /// setup; a window he closed answers nothing, however many slips were sent.
+    /// </summary>
     public bool AskQr => SalesDone && _slip && !_answered;
     public bool Finished { get; private set; }
     /// <summary>Both ways of printing the slip were refused.</summary>
@@ -79,7 +80,6 @@ public sealed class SetupSteps
         {
             _slip = true;
             BadSlip = false;
-            if (++_slips >= Silence && _refused == 0) _answered = Finished = true;
         }
         string from = r.Printer ?? "";
         if (_sales.Count == 0) _printer = from;
@@ -138,10 +138,13 @@ public sealed class SetupSteps
         int i = _sales.IndexOf(was);
         if (i >= 0) Put(i, now);
         if (LastPaper == was) LastPaper = now;
-        if (now.QrPrinted) { _slip = true; _slips++; }
+        if (now.QrPrinted) _slip = true;
     }
 
-    /// <summary>The owner's answer. No: false asks the caller to try the other way of printing; the question comes back with its slip.</summary>
+    /// <summary>Both ways were refused and the printer was seen to: the check begins again.</summary>
+    public void CheckAgain() { _refused = 0; _answered = false; _slip = true; }
+
+    /// <summary>The owner's answer: the digits were right, or no slip came out (or none that a phone reads). False asks the caller to try the other way of printing; the question comes back with its slip.</summary>
     public void Answer(bool came)
     {
         if (came) { _answered = Finished = true; return; }
@@ -161,6 +164,6 @@ public sealed class SetupSteps
         _printer = "";
         LastPaper = null;
         Repeated = BadSlip = _slip = _accepted = _answered = Finished = false;
-        _slips = _refused = NotSales = 0;
+        _refused = NotSales = 0;
     }
 }
