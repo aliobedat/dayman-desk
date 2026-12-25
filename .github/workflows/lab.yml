@@ -8,7 +8,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, windows-2025]
+        os: [windows-2022, windows-2025, windows-11-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -20,4 +20,4 @@ jobs:
         run: dotnet build lab/SpoolLab -c Release -o lab/out
       - name: Spool lab
         shell: powershell
-        run: ./lab/drivers.ps1
+        run: if ('${{ matrix.os }}' -eq 'windows-11-arm') { ./lab/basics.ps1 } else { ./lab/drivers.ps1 }
