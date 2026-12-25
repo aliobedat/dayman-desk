@@ -21,6 +21,8 @@ sealed class DoctorHints
     public int Unread { get; set; }
     public int NotSales { get; set; }
     public List<string> NetworkPrinting { get; set; } = new();
+    /// <summary>Paused printers this program started again: once each.</summary>
+    public HashSet<string> Resumed { get; } = new();
 }
 
 /// <summary>
@@ -29,22 +31,24 @@ sealed class DoctorHints
 /// </summary>
 sealed class DoctorPc : IDoctorPc
 {
+    readonly ConfigStore _store;
     readonly DeskConfig _cfg;
     readonly RollingLog _log;
     readonly IShell _shell;
     readonly Func<DoctorHints> _hints;
-    readonly bool _listening;
+    readonly bool _listens, _reads;
 
-    /// <param name="listening">This process reads the print queues itself (SpoolWatcher).</param>
-    public DoctorPc(DeskConfig cfg, RollingLog log, IShell shell, Func<DoctorHints> hints, bool listening = false)
-    { _cfg = cfg; _log = log; _shell = shell; _hints = hints; _listening = listening; }
+    /// <param name="listens">This PC is meant to listen to the print queues.</param>
+    /// <param name="reads">This process reads them itself (SpoolWatcher).</param>
+    public DoctorPc(ConfigStore store, RollingLog log, IShell shell, Func<DoctorHints> hints, bool listens, bool reads)
+    { _store = store; _cfg = store.Current; _log = log; _shell = shell; _hints = hints; _listens = listens; _reads = reads; }
 
     public PcFacts Collect()
     {
         var hints = _hints();
         var f = new PcFacts
         {
-            Installed = _cfg.Listen || _cfg.Active || _cfg.Network.Enabled, Listening = _cfg.Listen, Build = DeskAgent.BuildDate,
+            Installed = _cfg.Listen || _cfg.Active || _cfg.Network.Enabled, Listening = _listens, Build = DeskAgent.BuildDate,
             NoPaper = hints.NoPaper, Blocked = hints.Blocked, OcrFailure = hints.OcrFailure, SlipFailed = hints.SlipFailed, Unread = hints.Unread, NotSales = hints.NotSales,
             PrintsPictures = _cfg.LastPrintKind == "image", NetworkPrinting = hints.NetworkPrinting,
         };
@@ -79,6 +83,7 @@ sealed class DoctorPc : IDoctorPc
         if (Ok("tasks")) f.BadTasks = pc.BadTasks;
         if (Ok("services")) { f.Spooler = queue.Spooler; f.Freezers = queue.Freezers; }
         if (Ok("printers")) f.Printers = queue.Printers;
+        foreach (var p in f.Printers ?? new List<PrinterFact>()) p.Resumed = hints.Resumed.Contains(p.Name);
         if (Ok("antivirus")) f.Antivirus = av;
         if (Ok("network"))
         {
@@ -248,12 +253,17 @@ sealed class DoctorPc : IDoctorPc
                 }
                 return true;
             case Doctor.PrinterDirect:
-                // While the program listens its watcher does it, and remembers how the printer was for «إزالة».
-                if (_cfg.Listen && _listening) { Thread.Sleep(6000); return true; }
-                foreach (var p in f.Printers!.Where(p => p.Real && p.Direct)) DoctorPrinters.SpoolJobs(p.Name);
+                // The program's watcher does it within 5 s, and remembers how the printer was for «إزالة». (--doctor --repair on
+                // our support's call: the same record, the watchdog puts it back when the program does not listen.)
+                if (_reads) { Thread.Sleep(6000); return true; }
+                foreach (var p in f.Printers!.Where(p => p.Real && p.Direct)) SpoolWatcher.Arm(_store, p.Name);
                 return true;
             case Doctor.PrinterError:
-                foreach (var p in f.Printers!.Where(p => p.Real && p.Paused)) DoctorPrinters.Resume(p.Name);
+                foreach (var p in Doctor.Ours(f.Printers!).Where(p => p.Paused && !p.Resumed))
+                {
+                    _hints().Resumed.Add(p.Name);
+                    DoctorPrinters.Resume(p.Name);
+                }
                 return true;
             case Doctor.TasksMissing:
                 if (!File.Exists(Installer.InstalledExe)) return false;
@@ -262,34 +272,44 @@ sealed class DoctorPc : IDoctorPc
             case Doctor.Tls:
                 return Roots.Add();
             case Doctor.ClockWrong:
-                return SyncClock();
+                return SyncClock(_store);
             case Doctor.TwoDesks:
                 return _shell.Run(ScheduledTasks.OrphanRestoreScript + "\n" + OldDeskScript).Ok;
         }
         return false;
     }
 
+    const string W32TimeConfig = @"SYSTEM\CurrentControlSet\Services\W32Time\Config";
+
     /// <summary>
     /// Windows' own time service asks the internet. By itself it refuses to move the clock by more than 15 hours, and a till
-    /// with a dead battery starts every morning years ago: that limit is lifted for this one time.
+    /// with a dead battery starts every morning years ago: that limit is lifted for this one time. What it was is on disk first,
+    /// so a program killed in between puts it back at its next start (RestoreClockLimits).
     /// </summary>
-    static bool SyncClock()
+    static bool SyncClock(ConfigStore store)
     {
-        using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\W32Time\Config", writable: true);
-        var limits = new[] { "MaxPosPhaseCorrection", "MaxNegPhaseCorrection" }.Select(n => (Name: n, Was: k?.GetValue(n))).ToList();
+        using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(W32TimeConfig, writable: true);
+        var limits = new[] { "MaxPosPhaseCorrection", "MaxNegPhaseCorrection" }.Where(n => k?.GetValue(n) is int).ToDictionary(n => n, n => (int)k!.GetValue(n)!);
+        if (limits.Count > 0 && store.Current.ClockLimits == null) store.Update(c => c.ClockLimits = limits);
         Tool("sc.exe", "start W32Time", 4000); // already running is fine
         try
         {
-            foreach (var l in limits.Where(l => l.Was != null)) k!.SetValue(l.Name, -1, Microsoft.Win32.RegistryValueKind.DWord); // 0xFFFFFFFF: any
+            foreach (var l in limits) k!.SetValue(l.Key, -1, Microsoft.Win32.RegistryValueKind.DWord); // 0xFFFFFFFF: any
             Tool("w32tm.exe", "/config /update", 4000);
             // Just started, the service may not have found its time servers yet: a second try finds them.
             return Tool("w32tm.exe", "/resync /force", 6000).Code == 0 || Tool("w32tm.exe", "/resync /rediscover", 8000).Code == 0;
         }
-        finally
-        {
-            foreach (var l in limits.Where(l => l.Was != null)) k!.SetValue(l.Name, l.Was!, Microsoft.Win32.RegistryValueKind.DWord);
-            Tool("w32tm.exe", "/config /update", 4000);
-        }
+        finally { RestoreClockLimits(store); }
+    }
+
+    /// <summary>Puts Windows' limits for its clock back as they were before SyncClock (nothing to do: the usual case).</summary>
+    public static void RestoreClockLimits(ConfigStore store)
+    {
+        if (store.Current.ClockLimits is not { } limits) return;
+        using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(W32TimeConfig, writable: true))
+            if (k != null) foreach (var l in limits) k.SetValue(l.Key, l.Value, Microsoft.Win32.RegistryValueKind.DWord);
+        store.Update(c => c.ClockLimits = null);
+        Tool("w32tm.exe", "/config /update", 4000);
     }
 
     /// <summary>After every printer is back on its own port: the raw queues and DAYMAN ports of Desk 1 and 2 go.</summary>
@@ -310,14 +330,13 @@ sealed class DoctorPc : IDoctorPc
     {
         var watch = Stopwatch.StartNew();
         var log = new RollingLog(Path.Combine(Path.GetTempPath(), "dayman-doctor"));
-        DeskConfig cfg;
-        try { cfg = new ConfigStore(Path.Combine(Runtime.DataDir, "config.json")).Current; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { cfg = new DeskConfig(); }
-        if (args.Contains("--listen")) cfg.Listen = true;
+        ConfigStore store;
+        try { store = new ConfigStore(Path.Combine(Runtime.DataDir, "config.json"), migrateNow: false) { MemoryOnly = Runtime.ProgramRuns() }; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { store = new ConfigStore(Path.Combine(Path.GetTempPath(), "dayman-doctor", "config.json")); }
         using var watchPos = args.Contains("--no-paper") ? new PosWatch() : null;
         if (watchPos != null) Thread.Sleep(3000);
         var hints = new DoctorHints { NoPaper = watchPos != null, NetworkPrinting = watchPos?.Programs ?? new List<string>() };
-        var pc = new DoctorPc(cfg, log, new PowerShellShell(log, 20_000), () => hints);
+        var pc = new DoctorPc(store, log, new PowerShellShell(log, 20_000), () => hints, store.Current.Listen || args.Contains("--listen"), reads: false);
         PcFacts? last = null;
         var found = Doctor.Run(new Remember(pc, f => last = f), args.Contains("--repair"));
         File.WriteAllText(outFile, JsonSerializer.Serialize(new

@@ -220,7 +220,11 @@ public sealed class DeskConfig
     public string? SetupStage { get; set; }
     /// <summary>The setup began and the PC is not paired yet: its code ("" when none came), for a restart in between. Null: no setup is open.</summary>
     public string? SetupCode { get; set; }
+    /// <summary>The code this PC was paired with (used, worth nothing now): the same setup file opened again asks no question.</summary>
+    public string? PairedCode { get; set; }
     public List<string>? Doctor { get; set; }
+    /// <summary>Windows' limits for correcting its own clock while the doctor has lifted them; null: they are as Windows has them.</summary>
+    public Dictionary<string, int>? ClockLimits { get; set; }
     public DateTimeOffset? LastPaperAt { get; set; }
     /// <summary>The printers sales came through (the last three): the ones the doctor looks at.</summary>
     public List<string> SalePrinters { get; set; } = new();
@@ -446,6 +450,9 @@ public sealed class ConfigStore
     DateTime _lastBackupUtc = DateTime.MinValue;
     (string?, string?) _backupToken;
 
+    /// <summary>Changes stay in memory: another process owns the file (--doctor beside the running program).</summary>
+    public bool MemoryOnly { get; set; }
+
     public void Update(Action<DeskConfig> change)
     {
         string json;
@@ -476,6 +483,7 @@ public sealed class ConfigStore
             version = ++_serialized;
             token = (c.TokenPlain, c.TokenProtected);
         }
+        if (MemoryOnly) return;
         lock (_writeLock)
         {
             if (version <= _written) return; // a later state is already on disk

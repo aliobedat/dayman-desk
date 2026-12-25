@@ -7,6 +7,9 @@ on:
     paths: ['desk/src/DaymanDesk.Core/Capture/**', 'desk/src/DaymanDesk.App/GdiFontOutlines.cs', 'desk/tests/OutlineLab/**', '.github/workflows/outline.yml']
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   print:
     strategy:

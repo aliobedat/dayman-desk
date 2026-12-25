@@ -112,7 +112,7 @@ sealed class MainForm : Form
     readonly Button _unpair = Ui.Secondary("إلغاء الربط");
     readonly Pill _fieldsPill = new();
     readonly Label _fieldsStatus = Ui.Text("", Ui.Body, Ui.Ink, CardWidth - 60);
-    readonly Button _reconfirm = Ui.Secondary("إعادة تأكيد الحقول");
+    readonly Button _reconfirm = Ui.Secondary("إعادة تأكيد الحقول"), _correct = Ui.Secondary("الأرقام غير صحيحة");
     readonly LatinTextBox _url = new() { Width = 380, RightToLeft = RightToLeft.No, Font = Ui.Mono, Margin = new Padding(4, 8, 4, 4) };
     readonly Button _saveUrl = Ui.Secondary("حفظ العنوان");
 
@@ -497,10 +497,13 @@ sealed class MainForm : Form
 
         _reconfirm.Click += (_, _) =>
         {
-            if (Ask("سيطلب البرنامج تأكيد سطر رقم الفاتورة وسطر المجموع في الفاتورة التالية، ولا تُسجَّل الفواتير حتى تؤكدهما. هل تريد المتابعة؟"))
+            if (Ask(_rt.Cfg.Current.Listen
+                ? "سينسى البرنامج ما تعلّمه عن فواتيرك، ويتعلّمه من جديد من الفواتير التالية. قد تخرج أول الفواتير بلا ورقة QR.\n\nإن كان رقم خاطئاً في الفاتورة فقط فاختر «لا» واضغط «الأرقام غير صحيحة». هل تريد المتابعة؟"
+                : "سيطلب البرنامج تأكيد سطر رقم الفاتورة وسطر المجموع في الفاتورة التالية، ولا تُسجَّل الفواتير حتى تؤكدهما. هل تريد المتابعة؟"))
                 _rt.RequestReconfirm();
         };
-        stack.Controls.Add(new Card("حقول الفاتورة", CardWidth, Glyph.Receipt).Add(_fieldsPill, _fieldsStatus, _reconfirm));
+        _correct.Click += (_, _) => Correct?.Invoke();
+        stack.Controls.Add(new Card("حقول الفاتورة", CardWidth, Glyph.Receipt).Add(_fieldsPill, _fieldsStatus, Ui.Row(_correct, _reconfirm)));
 
         _saveUrl.Click += (_, _) =>
         {
@@ -559,7 +562,7 @@ sealed class MainForm : Form
         {
             ("لا تُطبع الفواتير", "اضغط «إيقاف وإرجاع الطابعة» أعلاه، فترجع الطابعة إلى منفذها الأصلي وتطبع مباشرة."),
             ("لا يخرج QR بعد الفاتورة", "تأكد أن الجهاز مربوط في تبويب «الربط»، وأن صاحب المحل أكّد الحقول من لوحة التحكم، ثم انظر «آخر مشكلة» في تبويب «الحالة»."),
-            ("رقم الفاتورة أو المجموع المقروء خطأ", "اضغط «إعادة تأكيد الحقول» في تبويب «الربط»، ثم أكّد السطرين الصحيحين في الفاتورة التالية."),
+            ("رقم الفاتورة أو المجموع المقروء خطأ", "في تبويب «الربط» اضغط «الأرقام غير صحيحة» أو «إعادة تأكيد الحقول»، ثم اختر السطرين الصحيحين."),
             ("انقطع الإنترنت", "تُطبع الفواتير كالمعتاد، وتُرسل إلى الخادم عند عودة الاتصال."),
             ("لا أجد أيقونة البرنامج", "اضغط السهم ^ بجانب الساعة، أو افتح «دايماً ديسك» من قائمة Start."),
         };
@@ -779,6 +782,8 @@ sealed class MainForm : Form
             : c.FieldsConfirmed ? "أكّد صاحب المحل سطر رقم الفاتورة وسطر المجموع. إن تغيّر شكل الفاتورة فاضغط «إعادة تأكيد الحقول»."
             : "لم تُؤكَّد بعد: اطبع فاتورة من برنامج الكاشير، ثم يؤكد صاحب المحل سطريها من لوحة التحكم.";
         _reconfirm.Enabled = c.Paired && ready;
+        _reconfirm.Text = c.Listen ? "تعلّم الفواتير من جديد" : "إعادة تأكيد الحقول";
+        _correct.Visible = c.Listen && c.Paired && Correct != null;
         var originals = c.Printers.Where(r => !string.IsNullOrEmpty(r.OriginalPort)).Select(r => $"«{r.PrinterName}» ← {r.OriginalPort}").ToList();
         _manualPort.Text = originals.Count > 0
             ? "إن لم تطبع الفواتير بعد الإيقاف: افتح خصائص الطابعة ← Ports واختر منفذها الأصلي: " + string.Join("، ", originals) + "."
@@ -968,14 +973,23 @@ sealed class MainForm : Form
 
     /// <summary>Desk 3: on a PC that listens the setup window is the owner's window; this one stays behind its «تفاصيل».</summary>
     internal Action? Home;
+    /// <summary>Opens the last receipt's lines there.</summary>
+    internal Action? Correct;
 
     internal void Balloon(string text) => _tray.ShowBalloonTip(4000, "دايماً ديسك", text, ToolTipIcon.Info);
 
-    /// <summary>The setup file was run again on a 2.x shop: pairs with its code when the PC is not paired; the window opens as always.</summary>
+    /// <summary>The setup file was run again on a 2.x shop: pairs with its code, after a question when the PC belongs to a shop; the window opens as always.</summary>
     internal async Task PairFromSetup(string? code)
     {
         ShowDetails();
-        if (code == null || _rt.Cfg.Current.Paired) return;
+        if (code == null) return;
+        if (_rt.Cfg.Current.Paired)
+        {
+            if (!SetupSteps.OtherShop(_rt.Cfg.Current, code) || !Ask(SetupForm.MoveQuestion(_rt.Cfg.Current))) return;
+            await Task.WhenAny(_rt.Agent.FlushQueueAsync(), Task.Delay(5000)); // the old shop's waiting receipts: one try
+            _rt.Agent.ForgetShop();
+            RefreshState();
+        }
         if (_tabs != null) _tabs.SelectedIndex = 2;
         await Pair(code);
     }

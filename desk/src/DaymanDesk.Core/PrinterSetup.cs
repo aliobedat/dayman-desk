@@ -101,8 +101,10 @@ public sealed record PrinterInfo(string Name, string PortName, string DriverName
 
 public sealed class SetupException : Exception
 {
-    public SetupException(string arabic, string? detail = null) : base(arabic + (detail != null ? "\n" + detail : "")) { Arabic = arabic; }
+    public SetupException(string arabic, string? detail = null, string id = "setup") : base(arabic + (detail != null ? "\n" + detail : "")) { Arabic = arabic; Id = id; }
     public string Arabic { get; }
+    /// <summary>What was refused, in a word, for the owner's report to us.</summary>
+    public string Id { get; }
 }
 
 /// <summary>

@@ -118,6 +118,33 @@ public static class DoctorTests
         Expect(Doctor.QrNotPrinted, f => f.SlipFailed = true);
     }
 
+    /// <summary>What the shop set on purpose stays: only the receipt printer is started again, once, and nothing changes before Desk listens.</summary>
+    public static void TestWhatTheShopSetStays()
+    {
+        Assert.Equal(null, First(f => { f.Listening = false; f.Printers![0].Direct = true; }), "printing directly is nobody's problem before we listen");
+        Assert.Equal(null, First(f => f.Printers!.Add(Till(p => { p.Name = "HP"; p.Default = false; p.Paused = true; }))), "another printer is paused: the shop's own business");
+        Assert.Equal(null, First(f => { f.Printers![0].Used = true; f.Printers.Add(Till(p => { p.Name = "HP"; p.Default = true; p.Waiting = 2; p.Paused = true; })); }), "receipts come through another one");
+        Assert.True(First(f => f.Printers![0].Paused = true)!.WhenFixed != null, "the receipt printer is started again");
+        var twice = First(f => { f.Printers![0].Paused = true; f.Printers[0].Resumed = true; })!;
+        Assert.True(twice.WhenFixed == null && twice.Id == Doctor.PrinterError && twice.Next.Length > 0, "paused again after that: said, not undone");
+        Assert.Equal("XP-80C", string.Join(",", Doctor.Ours(new[] { Till(p => p.Used = true), Till(p => { p.Name = "HP"; p.Waiting = 1; }), Pdf() }).Select(p => p.Name)), "the printers that are ours");
+    }
+
+    public static void TestWhichSetupIsOpen()
+    {
+        var c = new DeskConfig { Listen = true, DeviceToken = "t", SetupStage = SetupSteps.Listening, PairedCode = "K7Q2M9XP2T" };
+        Assert.True(SetupSteps.Unfinished(c), "a restart before the two receipts: the window comes back");
+        c.SetupStage = SetupSteps.QrPrinted;
+        Assert.True(!SetupSteps.Unfinished(c), "done");
+        c.SetupStage = SetupSteps.FirstSale; c.QrEnabled = false;
+        Assert.True(!SetupSteps.Unfinished(c), "the owner switched the QR off: no slip to wait for");
+        Assert.True(!SetupSteps.Unfinished(new DeskConfig { DeviceToken = "t", Active = true }), "a 2.x shop has no setup");
+        Assert.True(!SetupSteps.OtherShop(c, null) && !SetupSteps.OtherShop(c, "k7q2m-9xp2t"), "the same file again asks nothing");
+        Assert.True(SetupSteps.OtherShop(c, "B7Q2M9XP2T"), "another code asks");
+        Assert.True(SetupSteps.OtherShop(new DeskConfig { DeviceToken = "t" }, "B7Q2M9XP2T"), "a 2.x shop too");
+        Assert.True(!SetupSteps.OtherShop(new DeskConfig(), "B7Q2M9XP2T"), "not paired: nothing to ask");
+    }
+
     public static void TestOldDesk()
     {
         // Its raw queue knows the printer's own port: repaired. Without it nobody does: explained.
@@ -212,6 +239,8 @@ public static class DoctorTests
     {
         var found = Doctor.Examine(Healthy(f => { f.NoPaper = true; f.NetworkPrinting.Add("FoodPos"); }));
         var text = Doctor.Report(found, "3.0.0", "Windows 10.0.19045 x64", "محل تجريبي", SetupSteps.Listening, Now);
+        Assert.True(Doctor.Report(found, "3.0.0", "w", null, null, Now, "task_logon").Contains("install refused: task_logon"), "what the install stopped at");
+        Assert.True(!text.Contains("install"), "and nothing of it when it went well");
         Assert.True(text.Contains("pos_bypasses_windows: network printing by: FoodPos") && text.Contains("3.0.0") && text.Contains("listening") && text.Contains("ok: windows"), text);
         Assert.True(text.Length < 1500, "short");
     }

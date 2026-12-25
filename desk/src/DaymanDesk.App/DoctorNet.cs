@@ -61,7 +61,8 @@ static class DoctorNet
         f.LoginPage = open == null;
         f.DnsOk = dns.By(clock, Together, false);
         f.RawInternet = raw.By(clock, Together, false) || raw2.By(clock, Together, false);
-        f.ServerNow ??= plain.By(clock, Together, new Answer()).Date;
+        // Only over the open internet: a login page or a router answers for everybody, with a clock of its own.
+        if (open == true) f.ServerNow ??= plain.By(clock, Together, new Answer()).Date;
         (f.Tls, f.TlsIssuer) = tls.By(clock, Together, ("failed", null));
         f.MissingRoots = Roots.Missing();
 

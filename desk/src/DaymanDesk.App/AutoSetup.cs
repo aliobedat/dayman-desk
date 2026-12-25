@@ -28,6 +28,10 @@ sealed class AutoSetup : IDisposable
     bool _problemStarted;
     int _examining;
     CancellationTokenSource _pairing = new();
+    /// <summary>One run of the flow at a time, and the code it runs with.</summary>
+    readonly SemaphoreSlim _one = new(1);
+    bool _busy, _installed, _listening;
+    string? _code;
 
     public Step Now { get; private set; } = Step.Installing;
     public SetupSteps Steps { get; } = new();
@@ -36,6 +40,10 @@ sealed class AutoSetup : IDisposable
     /// <summary>Why a code is asked for (null: simply none came with the file).</summary>
     public string? CodeText { get; private set; }
     public string? InstallError { get; private set; }
+    /// <summary>Which step of the install was refused, for the copied report.</summary>
+    public string? InstallErrorId { get; private set; }
+    /// <summary>The code of a setup file opened on a PC that belongs to a shop already: the window asks before anything changes.</summary>
+    public string? OtherCode { get; private set; }
     public IReadOnlyList<Finding> Findings { get; private set; } = Array.Empty<Finding>();
     public bool Examining => _examining != 0;
     /// <summary>The first real cause, shown in the window.</summary>
@@ -59,26 +67,44 @@ sealed class AutoSetup : IDisposable
     /// <summary>No Desk was ever set up on this PC with its printers: it is set up to listen. A 2.x shop keeps its ways.</summary>
     public static bool Fresh(DeskConfig c) => c.Listen || c.SetupCode != null || (!c.Active && c.Printers.Count == 0 && !c.Network.Enabled);
 
-    /// <summary>The whole flow, in the background. Already done parts are passed over, so it can be started again any time.</summary>
+    /// <summary>
+    /// The whole flow, in the background: at the program's start, for a code that was typed or came with the setup file opened
+    /// again, and after a refusal. What is done already is passed over.
+    /// </summary>
     public void Begin(string? code) => Task.Run(async () =>
     {
-        try { await RunAsync(code).ConfigureAwait(false); }
+        code ??= _rt.Cfg.Current is { Paired: false, SetupCode: { Length: > 0 } left } ? left : null; // a restart before the pairing goes on with the same code
+        lock (_lock)
+        {
+            // The file opened twice: the code works once, so two never try it at the same time.
+            if (_busy && (code == null || code == _code)) return;
+            _pairing.Cancel();
+        }
+        await _one.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            lock (_lock) (_busy, _code) = (true, code);
+            await RunAsync(code).ConfigureAwait(false);
+        }
         catch (Exception ex)
         {
             _rt.Log.Error("setup: " + ex);
-            InstallError = "حدث خطأ غير متوقع أثناء الإعداد.";
+            (InstallError, InstallErrorId) = ("حدث خطأ غير متوقع أثناء الإعداد.", ex.GetType().Name);
             Go(Step.InstallFailed);
+        }
+        finally
+        {
+            lock (_lock) _busy = false;
+            _one.Release();
         }
     });
 
     async Task RunAsync(string? code)
     {
-        // A restart before the pairing (a missing network often asks for one) goes on with the same code.
-        if (!_rt.Cfg.Current.Paired)
-        {
-            code ??= _rt.Cfg.Current.SetupCode;
-            _rt.Cfg.Update(c => c.SetupCode = code ?? "");
-        }
+        if (SetupSteps.OtherShop(_rt.Cfg.Current, code)) (OtherCode, code) = (code, null); // the window asks; until then nothing changes
+        if (_listening && !_rt.Cfg.Current.Listen) _installed = _listening = false; // «إيقاف» took the tasks away
+        if (_listening && _rt.Cfg.Current.Paired) { Changed?.Invoke(); return; }
+        if (!_rt.Cfg.Current.Paired) _rt.Cfg.Update(c => c.SetupCode = code ?? "");
         if (!Install()) return;
         if (!_rt.Cfg.Current.Paired)
         {
@@ -88,22 +114,47 @@ sealed class AutoSetup : IDisposable
         Listen();
     }
 
+    /// <summary>The owner's answer to «هل تريد ربطه بالمحل الجديد؟». Yes: nothing of the old shop stays on this PC.</summary>
+    public void AnswerOther(bool move)
+    {
+        if (OtherCode is not { } code) return;
+        OtherCode = null;
+        if (move) Leave(code);
+        else _rt.Log.Info("setup: another shop's code, the owner keeps the shop this pc has");
+    }
+
+    /// <summary>This PC goes to another shop (code null: the window asks for it).</summary>
+    public void Leave(string? code) => InBackground(async () =>
+    {
+        // Receipts of the old shop that still wait are its customers' points: one try to send them.
+        await Task.WhenAny(_rt.Agent.FlushQueueAsync(), Task.Delay(5000)).ConfigureAwait(false);
+        _rt.Agent.ForgetShop(code ?? "");
+        _listening = false;
+        Steps.Restart();
+        Findings = Array.Empty<Finding>();
+        Offer = null;
+        _hints.Unread = _hints.NotSales = 0;
+        _hints.SlipFailed = false;
+        Begin(code);
+    });
+
     /// <summary>The program in Program Files with its two tasks, before anything else: a restart then goes on by itself.</summary>
     bool Install()
     {
+        if (_installed) return true;
         Go(Step.Installing);
         try
         {
             if (!_rt.Cfg.Current.Listen || !Installer.RunningInstalled) Installer.EnsureInstalled(_rt.Shell, _rt.Log);
-            _hints.Blocked = null;
-            return true;
+            (_hints.Blocked, InstallErrorId) = (null, null);
+            return _installed = true;
         }
         catch (SetupException ex)
         {
             _rt.Log.Error("setup: install: " + ex.Message);
-            InstallError = ex.Arabic;
-            // The copy refused by Windows is most often the antivirus; a refused task is told by the tasks themselves.
-            if (!File.Exists(Installer.InstalledExe)) _hints.Blocked = "copy to program files refused";
+            (InstallError, InstallErrorId) = (ex.Arabic, ex.Id);
+            // Windows refused our file or our task: most often the antivirus, and then the doctor says what to do there.
+            _hints.Blocked = "install refused: " + ex.Id;
             Go(Step.InstallFailed);
             _ = ExamineAsync();
             return false;
@@ -116,15 +167,6 @@ sealed class AutoSetup : IDisposable
         Go(Step.NeedCode);
     }
 
-    /// <summary>A code typed in the window, or one handed over by the setup file run again.</summary>
-    public void UseCode(string code) => Task.Run(async () =>
-    {
-        _pairing.Cancel();
-        if (_rt.Cfg.Current.Paired) return;
-        _rt.Cfg.Update(c => c.SetupCode = code);
-        if (await PairAsync(code).ConfigureAwait(false)) Listen();
-    });
-
     /// <summary>Pairs, waiting out a slow or missing network as long as it takes; only the code's own refusal asks for another.</summary>
     async Task<bool> PairAsync(string code)
     {
@@ -134,7 +176,7 @@ sealed class AutoSetup : IDisposable
         for (int attempt = 1; ; attempt++)
         {
             var r = await _rt.Agent.PairAsync(code, Environment.MachineName).ConfigureAwait(false);
-            if (r.Ok)
+            if (r.Ok || _rt.Cfg.Current.Paired) // (paired meanwhile behind «تفاصيل»)
             {
                 _rt.Cfg.Update(c => { c.SetupStage = SetupSteps.Paired; c.SetupCode = null; c.Doctor = null; });
                 Steps.Restart();
@@ -162,6 +204,8 @@ sealed class AutoSetup : IDisposable
     void Listen()
     {
         _rt.ListenFromSetup();
+        _listening = true;
+        if (_rt.Cfg.Current.SetupCode != null) _rt.Cfg.Update(c => c.SetupCode = null);
         Installer.AddUninstallEntry(_rt.Log);
         Findings = Array.Empty<Finding>();
         bool done = SetupSteps.Done(_rt.Cfg.Current);
@@ -225,6 +269,8 @@ sealed class AutoSetup : IDisposable
         var p = _rt.Cfg.Current.LastProblem;
         if (p != _problem && Worth.Contains(p)) _problemStarted = true;
         _problem = p;
+        // Paired behind «تفاصيل»; or unpaired there or by the dashboard: never «كل شيء جاهز» without a shop.
+        if (_rt.Cfg.Current.Paired ? Now == Step.NeedCode : Now > Step.NeedCode) Begin(null);
         Changed?.Invoke();
     }
 
@@ -310,10 +356,7 @@ sealed class AutoSetup : IDisposable
     {
         if (yes)
         {
-            Steps.Answer(true);
-            // He saw the numbers of both receipts above this question and went on: from now on they count as confirmed by a person.
-            var seen = Steps.Sales.ToList();
-            InBackground(() => { _rt.Agent.ConfirmPapers(seen); return Task.CompletedTask; });
+            Steps.Answer(true); // about the slip only: it says nothing of the numbers
             Findings = Array.Empty<Finding>();
             Reach(SetupSteps.QrPrinted);
             Go(Step.Ready);
@@ -344,7 +387,7 @@ sealed class AutoSetup : IDisposable
         {
             if (_rt.Cfg.Current.LastPrintKind == "image") _hints.OcrFailure = _rt.Cfg.Current.LastProblem == Problems.OcrUnavailable ? _rt.Ocr.Failure ?? "unavailable" : null;
             _hints.NetworkPrinting = _pos?.Programs ?? new List<string>();
-            var pc = new DoctorPc(_rt.Cfg.Current, _rt.Log, _rt.Shell, () => _hints, _rt.Queues.Running);
+            var pc = new DoctorPc(_rt.Cfg, _rt.Log, _rt.Shell, () => _hints, _rt.Cfg.Current.Listen, reads: _rt.Queues.Running);
             var found = await Task.Run(() => Doctor.Run(pc)).ConfigureAwait(false);
             // A receipt that came meanwhile answered the question.
             if (!_hints.NoPaper) found = found.Where(x => x.Id != Doctor.NoPaper).ToList();
@@ -365,7 +408,7 @@ sealed class AutoSetup : IDisposable
         }
     }
 
-    public string Report() => Doctor.Report(Findings, Runtime.Version, DoctorPc.WindowsName, _rt.Cfg.Current.ShopName, _rt.Cfg.Current.SetupStage, Amman.Now);
+    public string Report() => Doctor.Report(Findings, Runtime.Version, DoctorPc.WindowsName, _rt.Cfg.Current.ShopName, _rt.Cfg.Current.SetupStage, Amman.Now, InstallErrorId);
 
     void Reach(string stage)
     {

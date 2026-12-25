@@ -23,13 +23,13 @@ sealed class SetupForm : Form
     readonly LatinTextBox _code = new() { Width = Ui.Px(260), MaxLength = 14, RightToLeft = RightToLeft.No, CharacterCasing = CharacterCasing.Upper, Font = new Font("Consolas", 16f), Margin = new Padding(4, 8, 4, 4), TextAlign = HorizontalAlignment.Center };
     readonly RoundButton _usecode = Ui.Primary("ربط"), _retry = Ui.Primary("إعادة المحاولة"), _yes = Ui.Primary("نعم، خرجت"), _no = Ui.Secondary("لا، لم تخرج"), _again = Ui.Secondary("أعد الفحص"), _show = Ui.Secondary("حدّد السطرين"), _ok = Ui.Primary("تمام"), _start = Ui.Primary("تشغيل"),
         _right = Ui.Primary("نعم، صحيحة"), _notRight = Ui.Secondary("لا، غير صحيحة");
-    readonly LinkLabel _otherShop = Link("ليس محلك؟"), _wrong = Link("الأرقام غير صحيحة"), _examine = Link("افحص الجهاز"), _copy = Link("انسخ التقرير"), _details = Link("تفاصيل"), _remove = Link("إزالة البرنامج");
+    readonly LinkLabel _otherShop = Link("ليس محلك؟"), _wrong = Link("الأرقام غير صحيحة"), _wrongLater = Link("الأرقام غير صحيحة"), _examine = Link("افحص الجهاز"), _copy = Link("انسخ التقرير"), _details = Link("تفاصيل"), _remove = Link("إزالة البرنامج");
     readonly FlowLayoutPanel _codeRow, _question, _numbers, _slots, _stack;
     readonly SaleSlot _first = new("الفاتورة 1"), _second = new("الفاتورة 2");
     readonly System.Windows.Forms.Timer _hide = new() { Interval = 12_000 };
     AutoSetup.Step? _shown;
     ReceiptRecord? _offered;
-    bool _asked, _copied, _linesOpen, _declined;
+    bool _asked, _copied, _linesOpen, _declined, _askingShop;
     string _said = "";
 
     static LinkLabel Link(string text) => new()
@@ -80,7 +80,7 @@ sealed class SetupForm : Form
         _ok.Font = Ui.Heading;
         _ok.MinimumSize = new Size(Ui.Px(130), Ui.Px(46));
         _ready.Add(big, Ui.Text("تُطبع الفواتير كالمعتاد، وتخرج بعد كل فاتورة ورقة عليها كود QR يمسحه الزبون فتصله نقاطه.", Ui.Large, Ui.Ink, W - 60),
-            Ui.Text("يبقى دايماً ديسك يعمل بجانب الساعة، ويبدأ وحده مع تشغيل الجهاز.", Ui.Large, Ui.Muted, W - 60), _today, _ok);
+            Ui.Text("يبقى دايماً ديسك يعمل بجانب الساعة، ويبدأ وحده مع تشغيل الجهاز.", Ui.Large, Ui.Muted, W - 60), _today, _wrongLater, _ok);
 
         _start.Font = Ui.Heading;
         _start.MinimumSize = _ok.MinimumSize;
@@ -102,6 +102,7 @@ sealed class SetupForm : Form
         _retry.Click += (_, _) => _auto.Begin(null);
         _otherShop.LinkClicked += (_, _) => OtherShop();
         _wrong.LinkClicked += (_, _) => ShowLines(_auto.Steps.ToCorrect);
+        _wrongLater.LinkClicked += (_, _) => ShowLines(_auto.Steps.ToCorrect);
         _notRight.Click += (_, _) => ShowLines(_auto.Steps.ToCorrect);
         _right.Click += (_, _) => { _right.Enabled = false; _auto.NumbersRight(); };
         // The owner knows which of the two is wrong: a tap on it opens its lines.
@@ -194,7 +195,7 @@ sealed class SetupForm : Form
             case AutoSetup.Step.InstallFailed: _pair.Set(StepState.Attention, "لم يكتمل تجهيز البرنامج", _auto.InstallError ?? ""); break;
             case AutoSetup.Step.Pairing: _pair.Set(StepState.Working, "نربط الجهاز بمحلك", "يحتاج هذا إلى الإنترنت."); break;
             case AutoSetup.Step.NeedCode: _pair.Set(StepState.Attention, "اكتب رمز الربط", _auto.CodeText ?? "تجد الرمز في لوحة التحكم ← الإعدادات ← دايماً ديسك."); break;
-            default: _pair.Set(StepState.Done, "ربط الجهاز ب" + (c.ShopName?.StartsWith("محل", StringComparison.Ordinal) == true ? "" : "محل ") + c.ShopName, ""); break;
+            default: _pair.Set(StepState.Done, "ربط الجهاز " + At(c), ""); break;
         }
 
         // 2. Two receipts.
@@ -237,11 +238,14 @@ sealed class SetupForm : Form
 
         string day = Amman.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         _today.Visible = c.StatsDay == day && c.TodayReceipts > 0;
+        _wrongLater.Visible = steps.ToCorrect != null; // also months later, while the last receipt is in memory
         _today.Text = Ui.Latin($"اليوم: {c.TodayReceipts} فاتورة، وخرجت {c.TodayQr} ورقة QR.");
         bool news = ShowFindings(c);
         ResumeLayout(true);
         if (IsHandleCreated) Fit();
         if (news && _callout.Visible) _stack.ScrollControlIntoView(_callout); // below the fold on a small screen
+
+        if (Visible && _auto.OtherCode != null && !_askingShop) BeginInvoke(new Action(AskOtherShop));
 
         // Once for each paper, and never again after he closed it: it is his window.
         if (Visible && !_declined && _auto.Offer is { } offer && offer != _offered)
@@ -292,14 +296,35 @@ sealed class SetupForm : Form
         string code = _code.Text.Trim();
         if (DeskAgent.PairCodeProblem(code) is { } why) { _pair.Set(StepState.Attention, "اكتب رمز الربط", why); return; }
         _code.Text = "";
-        _auto.UseCode(code);
+        _auto.Begin(code);
+    }
+
+    /// <summary>«بمحل الياسمين», and not «بمحل محل الياسمين».</summary>
+    internal static string At(DeskConfig c) => "ب" + (c.ShopName?.StartsWith("محل", StringComparison.Ordinal) == true ? "" : "محل ") + c.ShopName;
+
+    internal static string MoveQuestion(DeskConfig c) => $"هذا الجهاز مربوط {At(c)}. هل تريد ربطه بالمحل الجديد؟\n\nإن كان هذا محلك فاختر «لا».";
+
+    /// <summary>The setup file of another shop was opened here: nothing changes before he says so.</summary>
+    void AskOtherShop()
+    {
+        if (_askingShop || _auto.OtherCode == null) return;
+        _askingShop = true;
+        try { _auto.AnswerOther(Ui.Ask(this, MoveQuestion(_rt.Cfg.Current), Text)); }
+        finally { _askingShop = false; }
+        RefreshSteps();
+    }
+
+    /// <summary>«الأرقام غير صحيحة» from the window behind «تفاصيل».</summary>
+    internal void CorrectLast()
+    {
+        Open();
+        if (_auto.Steps.ToCorrect is { } paper) ShowLines(paper);
+        else Ui.Msg(this, "اطبع فاتورة من برنامج الكاشير، ثم اضغط مرة ثانية: تظهر أسطرها هنا لتختار السطرين الصحيحين.", Text, MessageBoxIcon.Information);
     }
 
     void OtherShop()
     {
-        if (!Ui.Ask(this, $"هذا الجهاز مربوط بمحل {_rt.Cfg.Current.ShopName}. هل تريد إلغاء الربط وكتابة رمز محل آخر؟", Text)) return;
-        _rt.Agent.ForgetPairing();
-        _auto.Begin(null);
+        if (Ui.Ask(this, $"هذا الجهاز مربوط {At(_rt.Cfg.Current)}. هل تريد إلغاء الربط وكتابة رمز محل آخر؟", Text)) _auto.Leave(null);
     }
 
     /// <summary>The receipt's own lines: he taps the total and the invoice number, and every paper is read with that.</summary>
@@ -315,8 +340,13 @@ sealed class SetupForm : Form
         try
         {
             using var dlg = new PickRowsForm(paper, _rt.Agent);
-            if (dlg.ShowDialog(this) == DialogResult.OK) _auto.Shown(paper);
-            else _declined = true;
+            if (dlg.ShowDialog(this) != DialogResult.OK) _declined = true;
+            else
+            {
+                _auto.Shown(paper);
+                if (_auto.Now == AutoSetup.Step.Ready)
+                    Ui.Msg(this, "حفظنا التصحيح. من الفاتورة التالية تُقرأ الأرقام من مكانها الصحيح." + (paper.QrPrinted ? "\n\nارمِ ورقة QR التي خرجت مع هذه الفاتورة." : ""), Text, MessageBoxIcon.Information);
+            }
         }
         finally { _linesOpen = false; }
         RefreshSteps();

@@ -1639,6 +1639,25 @@ public sealed partial class DeskAgent
         ClearPairing();
     }
 
+    /// <summary>
+    /// Desk 3: this PC goes to another shop. Nothing of the old one may reach the new one: not its receipts that still wait to be
+    /// sent, nor what was learned from its papers. (code: the new shop's, kept for a restart before it is paired.)
+    /// </summary>
+    public void ForgetShop(string? code = null)
+    {
+        _log.Info("this pc goes to another shop: everything of the old one forgotten");
+        ClearPairing();
+        _queue.Clear();
+        RequestReconfirm();
+        _cfg.Update(c =>
+        {
+            c.ShopName = null; c.PairedCode = null; c.SetupCode = code; c.SetupStage = null; c.Doctor = null;
+            c.Shapes.Clear(); c.SalePrinters.Clear(); c.LastPaperAt = null; c.CodePage = null; c.CodeTable = null; c.LastPrintKind = "unknown";
+            c.StatsDay = null; c.TodayReceipts = c.TodayRegistered = c.TodayQr = c.TodayNotRegistered = 0;
+            c.LastProblem = null; c.LastProblemDetail = null; c.LastProblemAt = null;
+        });
+    }
+
     void ClearPairing()
     {
         // WO-90: a revoked device's pool is void on the server; a new pairing starts a new one.
@@ -1816,9 +1835,11 @@ public sealed partial class DeskAgent
         if (res.Ok && res.Value != null && !string.IsNullOrEmpty(res.Value.Token))
         {
             var v = res.Value;
+            NoteReach(res.Status); // the server answers: the first receipt is not held back by an earlier failure
+            if (_cfg.Current.ShopName == null) _queue.Clear(); // a receipt that was on its way while the old shop was forgotten
             _cfg.Update(c =>
             {
-                c.DeviceToken = v.Token; c.ShopName = v.ShopName;
+                c.DeviceToken = v.Token; c.ShopName = v.ShopName; c.PairedCode = CleanPairCode(code);
                 c.CodeValidityDays = v.CodeValidityDays; c.QrEnabled = v.QrEnabled; c.DeviceName = deviceName;
                 c.SamplesSent = 0;
                 // WO-90: the old pool belongs to the old device (the server refuses it for this one).

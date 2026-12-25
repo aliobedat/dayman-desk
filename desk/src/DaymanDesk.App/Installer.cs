@@ -31,7 +31,7 @@ static class Installer
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 log.Error("copy to Program Files failed: " + ex.Message);
-                throw new SetupException("تعذّر نسخ البرنامج إلى Program Files. إن كانت نسخة قديمة تعمل فأغلقها من الأيقونة بجانب الساعة ثم أعد المحاولة.", ex.Message);
+                throw new SetupException("تعذّر نسخ البرنامج إلى Program Files. إن كانت نسخة قديمة تعمل فأغلقها من الأيقونة بجانب الساعة ثم أعد المحاولة.", ex.Message, "copy");
             }
         }
         ScheduledTasks.Register(sh, InstalledExe, TillUser);

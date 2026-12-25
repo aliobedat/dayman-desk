@@ -65,6 +65,9 @@ public sealed class OfflineQueue
 
     public IReadOnlyList<QueueItem> Snapshot() { lock (_lock) return _items.ToList(); }
 
+    /// <summary>Desk 3: this PC goes to another shop: what waits here is the old shop's.</summary>
+    public void Clear() { lock (_lock) { _items.Clear(); Save(); } }
+
     public void Enqueue<T>(string type, T payload)
     {
         List<QueueItem>? dropped = null;

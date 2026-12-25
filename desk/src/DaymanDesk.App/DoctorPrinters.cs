@@ -6,7 +6,7 @@ using DaymanDesk.Core;
 
 namespace DaymanDesk.App;
 
-/// <summary>The printers as the doctor needs them, straight from winspool (no PowerShell), and the two repairs of a queue.</summary>
+/// <summary>The printers as the doctor needs them, straight from winspool (no PowerShell), and the repair of a paused queue.</summary>
 static class DoctorPrinters
 {
     const uint EnumLocal = 2, EnumConnections = 4;
@@ -26,9 +26,6 @@ static class DoctorPrinters
 
     [StructLayout(LayoutKind.Sequential)]
     struct PRINTER_INFO_4 { public IntPtr PrinterName, ServerName; public uint Attributes; }
-
-    [StructLayout(LayoutKind.Sequential)]
-    struct PRINTER_INFO_5 { public IntPtr PrinterName, PortName; public uint Attributes, DeviceNotSelectedTimeout, TransmissionRetryTimeout; }
 
     [StructLayout(LayoutKind.Sequential)]
     struct JOB_INFO_1
@@ -56,9 +53,6 @@ static class DoctorPrinters
 
     [DllImport("winspool.drv", EntryPoint = "EnumJobsW", SetLastError = true, CharSet = CharSet.Unicode)]
     static extern bool EnumJobs(IntPtr h, uint first, uint count, uint level, IntPtr buf, int size, out int needed, out int returned);
-
-    [DllImport("winspool.drv", EntryPoint = "GetPrinterW", SetLastError = true, CharSet = CharSet.Unicode)]
-    static extern bool GetPrinter(IntPtr h, uint level, IntPtr buf, int size, out int needed);
 
     [DllImport("winspool.drv", EntryPoint = "SetPrinterW", SetLastError = true, CharSet = CharSet.Unicode)]
     static extern bool SetPrinter(IntPtr h, uint level, IntPtr info, uint command);
@@ -168,23 +162,5 @@ static class DoctorPrinters
         var h = Open(name, Administer);
         try { if (!SetPrinter(h, 0, IntPtr.Zero, 2 /* PRINTER_CONTROL_RESUME */)) throw new Win32Exception(Marshal.GetLastWin32Error(), "resume"); }
         finally { ClosePrinter(h); }
-    }
-
-    /// <summary>«Print directly to the printer» off: jobs go through the queue again.</summary>
-    public static void SpoolJobs(string name)
-    {
-        var h = Open(name, Administer);
-        IntPtr buf = IntPtr.Zero;
-        try
-        {
-            GetPrinter(h, 5, IntPtr.Zero, 0, out int needed);
-            buf = Marshal.AllocHGlobal(Math.Max(needed, 64));
-            if (!GetPrinter(h, 5, buf, Math.Max(needed, 64), out _)) throw new Win32Exception(Marshal.GetLastWin32Error(), "GetPrinter");
-            var x = Marshal.PtrToStructure<PRINTER_INFO_5>(buf);
-            x.Attributes &= ~Direct;
-            Marshal.StructureToPtr(x, buf, false);
-            if (!SetPrinter(h, 5, buf, 0)) throw new Win32Exception(Marshal.GetLastWin32Error(), "SetPrinter");
-        }
-        finally { if (buf != IntPtr.Zero) Marshal.FreeHGlobal(buf); ClosePrinter(h); }
     }
 }

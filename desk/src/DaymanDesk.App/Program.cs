@@ -172,11 +172,11 @@ static class Program
     /// <summary>The windows: the setup window on a PC that listens, or that has no Desk yet and was started by the setup file; else as in 2.x.</summary>
     static void Run(Runtime rt, bool tray, bool setup, string? code, bool uninstall)
     {
-        bool open = rt.Cfg.Current.SetupCode != null, listens = rt.Cfg.Current.Listen || open || (setup && AutoSetup.Fresh(rt.Cfg.Current));
+        bool open = rt.Cfg.Current.SetupCode != null || SetupSteps.Unfinished(rt.Cfg.Current), listens = rt.Cfg.Current.Listen || open || (setup && AutoSetup.Fresh(rt.Cfg.Current));
         using var main = new MainForm(rt, startHidden: tray || listens || uninstall);
         using var auto = listens ? new AutoSetup(rt) : null;
         using var window = auto != null ? new SetupForm(rt, auto, main) : null;
-        if (window != null) main.Home = window.Open;
+        if (window != null) (main.Home, main.Correct) = (window.Open, window.CorrectLast);
         void Wish(string wish)
         {
             if (!main.IsHandleCreated || main.IsDisposed) return;
@@ -188,7 +188,7 @@ static class Program
                 else
                 {
                     window.Open();
-                    if (c != null) auto!.UseCode(c);
+                    if (c != null) auto!.Begin(c);
                 }
             }));
         }

@@ -24,6 +24,23 @@ sealed class FakeServer
     }
 
     public string Url { get; }
+    /// <summary>The device token each call came with, in the same order: whose shop it is.</summary>
+    public readonly ConcurrentQueue<(string Path, string Token)> Tokens = new();
+    /// <summary>A slow server, for a second start while the first one pairs.</summary>
+    public volatile int PairDelayMs;
+    readonly List<string> _used = new();
+
+    /// <summary>A code works once. The first pairs the shop «E2E», the next one «E2E 2».</summary>
+    string? Pair(JsonElement body)
+    {
+        Thread.Sleep(PairDelayMs);
+        string code = body.GetProperty("code").GetString()!;
+        if (_used.Contains(code)) return null;
+        _used.Add(code);
+        string n = _used.Count == 1 ? "" : _used.Count.ToString();
+        return $$"""{"token":"e2e{{n}}","shopName":"{{("E2E " + n).Trim()}}","stampMode":"spend","codeValidityDays":2,"qrEnabled":true,"deviceNumber":7}""";
+    }
+
     public List<JsonElement> Of(string path) => Calls.Where(c => c.Path == path).Select(c => c.Body).ToList();
 
     void Serve()
@@ -37,7 +54,7 @@ sealed class FakeServer
             var body = JsonDocument.Parse(text.Length == 0 ? "{}" : text).RootElement.Clone();
             string? answer = path switch
             {
-                "/pair" => """{"token":"e2e","shopName":"E2E","stampMode":"spend","codeValidityDays":2,"qrEnabled":true,"deviceNumber":7}""",
+                "/pair" => Pair(body),
                 "/key" => """{"deviceNumber":7}""",
                 "/codes" => $$"""{"codes":[{{string.Join(",", Enumerable.Range(0, body.TryGetProperty("count", out var n) ? n.GetInt32() : 0).Select(_ => $"\"P{++_codes:000000000}\""))}}],"claimBase":"{{ClaimBase}}","voided":0}""",
                 "/receipt" => $$"""{"code":"SRVRC0DE11","claimUrl":"{{ClaimBase}}SRVRC0DE11","expiresAt":"2030-01-01T00:00:00Z","already":false}""",
@@ -45,7 +62,10 @@ sealed class FakeServer
                 _ => null,
             };
             Calls.Enqueue((path, body));
-            c.Response.StatusCode = answer == null ? 204 : 200;
+            Tokens.Enqueue((path, (c.Request.Headers["Authorization"] ?? "").Replace("Bearer ", "")));
+            bool used = path == "/pair" && answer == null;
+            if (used) answer = """{"error":"CODE_NOT_FOUND"}""";
+            c.Response.StatusCode = used ? 404 : answer == null ? 204 : 200;
             if (answer != null)
             {
                 var b = Encoding.UTF8.GetBytes(answer);

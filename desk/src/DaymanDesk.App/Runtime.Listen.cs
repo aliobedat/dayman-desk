@@ -116,7 +116,7 @@ sealed partial class Runtime
         SpoolWatcher.Clean(store, log);
     }
 
-    static bool ProgramRuns()
+    internal static bool ProgramRuns()
     {
         try
         {

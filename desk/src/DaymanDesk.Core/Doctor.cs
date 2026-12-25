@@ -34,6 +34,8 @@ public sealed class PrinterFact
     public bool Default { get; set; }
     /// <summary>A receipt came through it since Desk listens.</summary>
     public bool Used { get; set; }
+    /// <summary>It was paused before and this program started it again: paused once more, somebody means it.</summary>
+    public bool Resumed { get; set; }
     /// <summary>«Print directly to the printer»: its jobs never stay in the queue.</summary>
     public bool Direct { get; set; }
     public bool Paused { get; set; }
@@ -325,15 +327,24 @@ public static class Doctor
             if (old.Count > 0)
                 return P(TwoDesks, "بقايا نسخة قديمة من دايماً ديسك على الطابعات", "أعد تشغيل الجهاز، ثم أعد الفحص.", $"{old.Count} old queues or ports", "أزلنا بقايا النسخة القديمة من دايماً ديسك");
         }
-        var direct = all.Where(p => p.Real && p.Direct).ToList();
+        // Only once the program listens: its watcher then changes it itself, and remembers how it was.
+        var direct = f.Listening ? all.Where(p => p.Real && p.Direct).ToList() : new List<PrinterFact>();
         if (direct.Count > 0)
             return P(PrinterDirect, $"الطابعة «{direct[0].Name}» مضبوطة على الطباعة المباشرة", $"افتح خصائص الطابعة «{direct[0].Name}» ← Advanced واختر Spool print documents.",
                 $"{direct.Count} printer(s) print directly", $"غيّرنا «{direct[0].Name}» من الطباعة المباشرة إلى طابور Windows");
-        var paused = all.Where(p => p.Real && p.Paused).ToList();
+        // The receipt printer only: the shop may keep another one paused, and this one too after we started it once.
+        var paused = Ours(all).Where(p => p.Paused).OrderBy(p => p.Resumed).ToList();
         if (paused.Count > 0)
             return P(PrinterError, $"الطابعة «{paused[0].Name}» موقوفة مؤقتاً", $"افتح نافذة الطابعة «{paused[0].Name}» وألغِ Pause Printing.",
-                $"{paused.Count} paused", $"أعدنا تشغيل الطابعة «{paused[0].Name}» بعد أن كانت موقوفة");
+                $"{paused.Count} paused", paused.All(p => p.Resumed) ? null : $"أعدنا تشغيل الطابعة «{paused[0].Name}» بعد أن كانت موقوفة");
         return null;
+    }
+
+    /// <summary>The printers that matter here: the ones that printed receipts, else the default one and those with waiting jobs.</summary>
+    public static List<PrinterFact> Ours(IEnumerable<PrinterFact> all)
+    {
+        var real = all.Where(p => p.Real).ToList();
+        return real.Any(p => p.Used) ? real.Where(p => p.Used).ToList() : real.Where(p => p.Default || p.Waiting > 0 || real.Count == 1).ToList();
     }
 
     static Finding? Printers(PcFacts f)
@@ -348,8 +359,7 @@ public static class Doctor
             return all.Any(p => p.Virtual)
                 ? P(NoPrinter, "لا توجد طابعة فواتير على هذا الجهاز", "الموجود يحفظ ملفات فقط (مثل PDF). ثبّت طابعة الفواتير في Windows وجرّب ورقة منها، ثم أعد الفحص.", $"{all.Count} virtual printers only")
                 : P(NoPrinter, "لا توجد أي طابعة في Windows", "ثبّت طابعة الفواتير في Windows وجرّب ورقة منها، ثم أعد الفحص.", "no printers");
-        // Only a printer that matters here: one that printed receipts, else the default one and those with waiting jobs.
-        var ours = real.Any(p => p.Used) ? real.Where(p => p.Used).ToList() : real.Where(p => p.Default || p.Waiting > 0 || real.Count == 1).ToList();
+        var ours = Ours(all);
         if (ours.FirstOrDefault(p => p.PaperOut) is { } empty)
             return P(PrinterError, $"لا ورق في الطابعة «{empty.Name}»", "ضع لفّة ورق وأغلق الغطاء جيداً.", "paper out");
         if (ours.FirstOrDefault(p => p.Offline) is { } off)
@@ -411,11 +421,12 @@ public static class Doctor
     static string Names(IEnumerable<string?> names) => string.Join(" و", names.Where(n => !string.IsNullOrWhiteSpace(n)).Distinct());
 
     /// <summary>«نسخ التقرير»: what the owner sends us. No receipt, code, token, phone or address in it.</summary>
-    public static string Report(IEnumerable<Finding> findings, string version, string windows, string? shop, string? stage, DateTimeOffset at)
+    public static string Report(IEnumerable<Finding> findings, string version, string windows, string? shop, string? stage, DateTimeOffset at, string? install = null)
     {
         var sb = new StringBuilder("تقرير دايماً ديسك\n");
         sb.Append("المحل: ").Append(string.IsNullOrEmpty(shop) ? "غير مربوط" : shop).Append('\n');
         sb.Append($"v{version} | {windows} | {stage ?? "-"} | {at.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}\n");
+        if (install != null) sb.Append("install refused: ").Append(install).Append('\n');
         foreach (var x in findings)
         {
             if (x.State == FindingState.Ok) continue;

@@ -221,10 +221,7 @@ sealed class SpoolWatcher : IDisposable
         if (!_cfg.Read(c => c.Listened.Any(x => x.Name == p.Name)))
         {
             if (ready) return false; // the shop's own setting: nothing to change, nothing to put back
-            _cfg.Update(c => c.Listened.Add(new ListenedPrinter
-            {
-                Name = p.Name, KeptJobs = (p.Attributes & SpoolNative.AttrKeepPrinted) != 0, Direct = (p.Attributes & SpoolNative.AttrDirect) != 0,
-            }));
+            Record(_cfg, p.Name, p.Attributes);
         }
         if (ready) return true;
         uint a = (SpoolNative.Attributes(h) & ~SpoolNative.AttrDirect) | SpoolNative.AttrKeepPrinted;
@@ -235,6 +232,26 @@ sealed class SpoolWatcher : IDisposable
         }
         SpoolNative.SetAttributes(h, a);
         return true;
+    }
+
+    /// <summary>How a printer was, on disk before anything about it is changed. Once: later changes are ours.</summary>
+    static void Record(ConfigStore cfg, string printer, uint attributes) => cfg.Update(c =>
+    {
+        if (c.Listened.Any(x => x.Name == printer)) return;
+        c.Listened.Add(new ListenedPrinter { Name = printer, KeptJobs = (attributes & SpoolNative.AttrKeepPrinted) != 0, Direct = (attributes & SpoolNative.AttrDirect) != 0 });
+    });
+
+    /// <summary>The doctor on our support's call, while no program reads this printer: never printed directly again, and recorded for Disarm.</summary>
+    public static void Arm(ConfigStore cfg, string printer)
+    {
+        var h = SpoolNative.Open(printer);
+        try
+        {
+            uint a = SpoolNative.Attributes(h);
+            Record(cfg, printer, a);
+            SpoolNative.SetAttributes(h, a & ~SpoolNative.AttrDirect);
+        }
+        finally { SpoolNative.Close(h); }
     }
 
     bool? KeepsText(string printer) => _cfg.Read(c => c.KeepsText.TryGetValue(printer, out var yes) ? yes : (bool?)null);

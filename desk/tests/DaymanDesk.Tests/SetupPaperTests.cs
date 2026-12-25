@@ -21,6 +21,7 @@ public static class SetupPaperTests
         public readonly List<string> Slips = new();
         public readonly ConfigStore Cfg;
         public readonly DeskAgent Agent;
+        public readonly OfflineQueue Queue;
         public readonly SetupSteps Steps = new();
         public bool TooLate;
 
@@ -33,7 +34,7 @@ public static class SetupPaperTests
                 c.DeviceToken = "tok"; c.SamplesSent = DeskAgent.FirstSamples; c.ClaimBase = Base; c.Listen = true;
                 c.SignKeyProtected = DeskSigner.CreateKey().Item1; c.DeviceNumber = 3; c.KeyRegistered = true;
             });
-            Agent = new DeskAgent(Cfg, new DeskApiClient(new HttpClient(Http), "https://t/api/desk"), new OfflineQueue(Path.Combine(dir, "q.json")),
+            Agent = new DeskAgent(Cfg, new DeskApiClient(new HttpClient(Http), "https://t/api/desk"), Queue = new OfflineQueue(Path.Combine(dir, "q.json")),
                 new RollingLog(Path.Combine(dir, "logs")), (_, _) => false, "3.0.0", () => DateTimeOffset.Parse("2026-12-25T18:00:00+03:00"));
             Http.Respond = (r, _) => r.RequestUri!.AbsolutePath.EndsWith("/receipt")
                 ? FakeHandler.Json(200, $"{{\"code\":\"SRVRC0DE11\",\"claimUrl\":\"{Base}SRVRC0DE11\",\"expiresAt\":\"x\",\"already\":false}}")
@@ -211,5 +212,48 @@ public static class SetupPaperTests
         rig.Cfg.Update(_ => { });
         var disk = string.Join("\n", Directory.GetFiles(Path.GetDirectoryName(rig.Cfg.Path)!, "*", SearchOption.AllDirectories).Select(f => { using var s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite); return new StreamReader(s).ReadToEnd(); }));
         Assert.True(!disk.Contains("35.000") && !disk.Contains("شارع الجامعة") && !disk.Contains("شارع"), "neither its amounts nor its rows");
+    }
+
+    /// <summary>The PC goes to another shop while receipts of the first one still wait to be sent: they never reach the second.</summary>
+    public static async Task TestAnotherShopGetsNothingOfTheFirst()
+    {
+        var rig = new Rig();
+        rig.Cfg.Update(c => { c.ShopName = "الأول"; c.PairedCode = "K7Q2M9XP2T"; c.SetupStage = SetupSteps.QrPrinted; });
+        var normal = rig.Http.Respond;
+        rig.Http.Respond = (_, _) => FakeHandler.Offline();
+        for (int no = 1; no <= 3; no++) await rig.Paper("STORE", "Invoice No: " + (700 + no), "Tea 2.000", "Coffee 3.000", "TOTAL 5.000");
+        Assert.True(rig.Queue.Count > 0, "receipts wait for the network");
+        Assert.True(rig.Memory().Sales > 0, "and the reader learned the shop's paper");
+        rig.Cfg.Update(c => { c.SalePrinters.Add("XP-80"); c.TodayReceipts = 3; });
+
+        rig.Agent.ForgetShop("B7Q2M9XP2T");
+        var c = rig.Cfg.Current;
+        Assert.True(!c.Paired && rig.Queue.Count == 0 && c.Memories.Count == 0 && c.SalePrinters.Count == 0 && c.ShopName == null && c.SetupStage == null && c.TodayReceipts == 0, "nothing of the first shop is left");
+        Assert.Equal("B7Q2M9XP2T", c.SetupCode, "a restart now goes on with the new shop's code");
+        rig.Queue.Enqueue("receipt", new { late = true }); // one that was on its way when the shop was forgotten
+        var tokens = new List<string>();
+        rig.Http.Respond = (r, b) =>
+        {
+            if (r.Headers.Authorization?.Parameter is { } t) lock (tokens) tokens.Add(r.RequestUri!.AbsolutePath + " " + t);
+            return r.RequestUri!.AbsolutePath.EndsWith("/pair") ? FakeHandler.Json(200, """{"token":"tok2","shopName":"الثاني","codeValidityDays":2,"qrEnabled":true,"deviceNumber":4}""") : normal(r, b);
+        };
+        int before = rig.Http.Calls.Count;
+        Assert.True((await rig.Agent.PairAsync("b7q2m-9xp2t", "PC")).Ok, "paired with the second");
+        Assert.True(c.PairedCode == "B7Q2M9XP2T" && rig.Queue.Count == 0, "its code is remembered, the late receipt is gone");
+        await rig.Agent.FlushQueueAsync();
+        await rig.Paper("OTHER", "Invoice No: 41", "Tea 2.000", "Coffee 2.000", "TOTAL 4.000");
+        lock (rig.Http.Calls)
+            Assert.True(rig.Http.Calls.Skip(before).Where(x => x.req.RequestUri!.AbsolutePath.EndsWith("/receipt")).All(x => x.body.Contains("\"41\"")), "only the second shop's receipt");
+        lock (tokens) Assert.True(tokens.Count > 0 && tokens.All(t => t.EndsWith(" tok2")), "with its own token: " + string.Join(", ", tokens));
+    }
+
+    public static void TestConfigOfARunningProgramIsNeverWritten()
+    {
+        var path = Path.Combine(Tmp.Dir(), "config.json");
+        new ConfigStore(path).Update(c => c.NextSeq = 50);
+        var beside = new ConfigStore(path, migrateNow: false) { MemoryOnly = true };
+        new ConfigStore(path).Update(c => c.NextSeq = 60);
+        beside.Update(c => c.ClockLimits = new() { ["MaxPosPhaseCorrection"] = 54000 });
+        Assert.True(beside.Current.ClockLimits != null && new ConfigStore(path).Current.NextSeq == 60, "a doctor beside the program changes nothing of its file");
     }
 }

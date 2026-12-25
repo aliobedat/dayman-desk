@@ -23,6 +23,12 @@ public sealed class SetupSteps
 
     public static bool Done(DeskConfig c) => c.SetupStage == QrPrinted;
 
+    /// <summary>Paired and listening, but the owner's receipts never came: the window opens again at the next start.</summary>
+    public static bool Unfinished(DeskConfig c) => c.Listen && c.Paired && c.QrEnabled && c.SetupStage != null && !Done(c);
+
+    /// <summary>A setup file with a code this paired PC was not paired with: another shop's, or a new file of the same one.</summary>
+    public static bool OtherShop(DeskConfig c, string? code) => c.Paired && code != null && DeskAgent.CleanPairCode(code) != c.PairedCode;
+
     /// <summary>Replaced, never changed: the window reads it from its own thread.</summary>
     List<ReceiptRecord> _sales = new();
     bool _slip, _accepted, _answered;

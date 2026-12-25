@@ -30,12 +30,16 @@ static partial class Program
         Directory.CreateDirectory(Data);
         File.WriteAllText(Path.Combine(Data, "config.json"), JsonSerializer.Serialize(new { serverUrl = _server.Url }));
 
+        // desk.yml left an older Desk there (a file of version 2.5.22 that knows no --setup).
+        string exe = Path.Combine(Installed, "DaymanDesk.exe");
+        Check("an old Desk is on this PC", FileVersionInfo.GetVersionInfo(exe).FileMajorPart == 2);
         var clock = Stopwatch.StartNew();
         Process.Start(new ProcessStartInfo(setup) { UseShellExecute = false });
         Check("the code in the file's name paired the till", Until(120, () => _server.Of("/pair").Count > 0)
             && _server.Of("/pair")[0].GetProperty("code").GetString() == code && _server.Of("/pair")[0].GetProperty("deviceName").GetString() == Environment.MachineName);
         Say($"   from opening the file to paired: {clock.Elapsed.TotalSeconds:0.0} s");
         Check("it listens and says so", Until(60, () => Stages().Contains("listening")), string.Join(" ", Stages()));
+        Check("the old Desk was replaced", FileVersionInfo.GetVersionInfo(exe).FileMajorPart >= 3);
         Say($"   from opening the file to listening: {clock.Elapsed.TotalSeconds:0.0} s");
         Check("the printer is read", Until(20, () => (Attributes()[Till] & 0x102) == 0x100), Show(Attributes()));
         Shot("e2e-waiting");
@@ -73,6 +77,28 @@ static partial class Program
         Check("a second start ends at once", again.WaitForExit(30_000) && again.ExitCode == 0);
         Check("paired once", _server.Of("/pair").Count == 1);
         Check("the tasks are there", HasTask("Tray") && HasTask("Watchdog"));
+        Check("and it asks nothing", Button("نعم") == IntPtr.Zero);
+
+        // The setup file of another shop on this PC: a question first, and never one shop's receipt for the other's customer.
+        const string other = "B7Q2M9XP2T";
+        Process.Start(new ProcessStartInfo(exe, "--setup " + other) { UseShellExecute = false });
+        Check("another shop's file: it asks", Until(30, () => Button("نعم") != IntPtr.Zero && Button("لا") != IntPtr.Zero));
+        Shot("e2e-other-shop");
+        Press("لا");
+        Thread.Sleep(3000);
+        int kept = Print(Till);
+        Settle(paper);
+        Check("no: this shop goes on", _server.Of("/pair").Count == 1 && paper.Order().Contains("Q" + kept) && TokenOf("/receipt") == "e2e", TokenOf("/receipt"));
+        paper.Tear();
+        Process.Start(new ProcessStartInfo(exe, "--setup " + other) { UseShellExecute = false });
+        if (Until(30, () => Button("نعم") != IntPtr.Zero)) Press("نعم");
+        Check("yes: it pairs with the other shop", Until(40, () => Button("ربط الجهاز بمحل E2E 2") != IntPtr.Zero) && _server.Of("/pair").Last().GetProperty("code").GetString() == other);
+        Check("and starts from the two receipts", Until(20, () => Button("ننتظر أول فاتورة…") != IntPtr.Zero));
+        Shot("e2e-other-shop-paired");
+        int moved = Print(Till);
+        Settle(paper);
+        Check("the next receipt is the other shop's", Until(20, () => TokenOf("/receipt") == "e2e2" && _server.Of("/receipt").Last().GetProperty("invoiceNo").GetString() == moved.ToString()), TokenOf("/receipt"));
+        paper.Tear();
 
         // «إزالة» as Windows' list of programs starts it.
         Process.Start(new ProcessStartInfo(Path.Combine(Installed, "DaymanDesk.exe"), "--uninstall") { UseShellExecute = false });
@@ -111,11 +137,18 @@ static partial class Program
         Check("without the server it waits and says why", Until(90, () => Button("الإنترنت يعمل، لكن خادم دايماً لا يُفتح من هذه الشبكة") != IntPtr.Zero));
         Shot("e2e-no-server");
         KillDesk();
-        _server = new FakeServer(8198);
-        // As the logon task starts it after the restart.
-        Process.Start(new ProcessStartInfo(Path.Combine(Installed, "DaymanDesk.exe"), "--tray") { UseShellExecute = false });
+        _server = new FakeServer(8198) { PairDelayMs = 6000 };
+        // As the logon task starts it after the restart. The server is slow, and the owner opens the file once more.
+        var tray = new ProcessStartInfo(Path.Combine(Installed, "DaymanDesk.exe"), "--tray") { UseShellExecute = false };
+        Process.Start(tray);
+        Check("the window is back and pairs", Until(30, () => Button("نربط الجهاز بمحلك") != IntPtr.Zero));
+        Process.Start(new ProcessStartInfo(setup) { UseShellExecute = false });
         Check("after the restart it pairs with the same code", Until(60, () => _server.Of("/pair").Count > 0) && _server.Of("/pair")[0].GetProperty("code").GetString() == code);
         Check("and listens", Until(40, () => Stages().Contains("listening")), string.Join(" ", Stages()));
+        Check("the file opened twice tried the code once", _server.Of("/pair").Count == 1 && Button("اكتب رمز الربط") == IntPtr.Zero);
+        // The PC is restarted before the two receipts: the setup is not over, so its window comes back.
+        KillDesk();
+        Process.Start(tray);
         Check("the window is there for the owner", Until(20, () => Button("اطبع فاتورتين من برنامج الكاشير") != IntPtr.Zero));
         var clock = Stopwatch.StartNew();
         Check("a minute without a receipt: it says what to do", Until(90, () => Button("لم تصل أي فاتورة إلى Windows") != IntPtr.Zero));
@@ -153,6 +186,9 @@ static partial class Program
         if (Until(60, () => Button("حسناً") != IntPtr.Zero)) Press("حسناً");
         Check("removed again", Until(40, () => !HasTask("Tray") && !Directory.Exists(Installed) && !Directory.Exists(Data)));
     }
+
+    /// <summary>The device token of the last call: whose shop it went to.</summary>
+    static string TokenOf(string path) => _server.Tokens.LastOrDefault(t => t.Path == path).Token ?? "-";
 
     static List<string> Stages() => _server.Of("/heartbeat").Select(b => b.TryGetProperty("setupStage", out var s) ? s.GetString() ?? "" : "").Where(s => s.Length > 0).Distinct().ToList();
 

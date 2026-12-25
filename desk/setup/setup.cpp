@@ -35,10 +35,16 @@ static const wchar_t kInstalling[] = L"جاري تثبيت دايماً ديسك
 static const wchar_t kDownloadFailed[] = L"تعذّر تنزيل ملفات تجهيز الجهاز. تأكد من اتصال الإنترنت، ثم شغّل ملف التثبيت مرة أخرى.";
 static const wchar_t kNotTrusted[] = L"الملف الذي نزل من الإنترنت ليس من Microsoft، فلم يُشغَّل. شغّل ملف التثبيت مرة أخرى.";
 static const wchar_t kNetFailed[] = L"تعذّر تجهيز الجهاز (رمز %lu). أعد تشغيل الجهاز، ثم شغّل ملف التثبيت مرة أخرى.";
-static const wchar_t kRestart[] = L"لازم نعيد تشغيل الجهاز. اضغط موافق\n\nبعد التشغيل يكمل التثبيت وحده.";
+static const wchar_t kRestart[] = L"لازم نعيد تشغيل الجهاز. اضغط موافق\n\nبعد التشغيل يكمل التثبيت وحده. إن لم يكمل، شغّل ملف التثبيت مرة أخرى.";
 // WO-135: .NET 4.8 needs about 2.5 GB on the system drive; a full disk otherwise fails late with a bare code.
 static const wchar_t kNoSpace[] = L"المساحة الفارغة على القرص C غير كافية (أقل من 3 GB). احذف ملفات ثم شغّل ملف التثبيت مرة أخرى.";
-static const wchar_t kCopyFailed[] = L"تعذّر نسخ البرنامج. إن كان دايماً ديسك يعمل فاختر «خروج (إرجاع الطابعة)» من الأيقونة بجانب الساعة، ثم شغّل ملف التثبيت مرة أخرى.";
+static const wchar_t kCopyFailed[] = L"تعذّر نسخ البرنامج إلى المجلد:\nC:\\Program Files\\DaymanDesk\n\n"
+    L"إن كان دايماً ديسك يعمل فاختر «خروج (إرجاع الطابعة)» من الأيقونة بجانب الساعة.\n"
+    L"وإلا فقد يمنعه برنامج الحماية (مثل Windows Defender): أضف هذا المجلد فيه إلى الاستثناءات (Exclusions).\n\n"
+    L"ثم شغّل ملف التثبيت مرة أخرى.";
+static const wchar_t kStartFailed[] = L"نُسخ البرنامج، لكن Windows لم يشغّله.\n\n"
+    L"قد يمنعه برنامج الحماية (مثل Windows Defender): أضف هذا المجلد فيه إلى الاستثناءات (Exclusions):\nC:\\Program Files\\DaymanDesk\n\n"
+    L"ثم شغّل ملف التثبيت مرة أخرى.";
 
 // Microsoft's offline installer for .NET Framework 4.8 (Windows 7 SP1 to 11), as linked from dotnet.microsoft.com.
 static const wchar_t kNetHost[] = L"download.visualstudio.microsoft.com";
@@ -529,7 +535,10 @@ static int Run()
     se.lpParameters = args;
     se.lpDirectory = dir;
     se.nShow = SW_SHOWNORMAL;
-    return ShellExecuteExW(&se) ? 0 : 9;
+    se.fMask = SEE_MASK_FLAG_NO_UI; // one message, ours
+    if (ShellExecuteExW(&se)) return 0;
+    Msg(kStartFailed, MB_ICONWARNING);
+    return 9;
 }
 
 // ---- window ----
@@ -584,6 +593,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int)
         if (!wcscmp(argv[i], L"--check-download")) g_check = g_checkDownload = true;
     }
     if (g_check) return Run();
+    // A double click too many: the first one is at work already.
+    CreateMutexW(nullptr, TRUE, L"Local\\DaymanDeskSetup");
+    if (GetLastError() == ERROR_ALREADY_EXISTS)
+    {
+        if (HWND other = FindWindowW(L"DaymanDeskSetup", nullptr)) SetForegroundWindow(other);
+        return 0;
+    }
 
     INITCOMMONCONTROLSEX icc = { sizeof icc, ICC_PROGRESS_CLASS };
     InitCommonControlsEx(&icc);

@@ -120,6 +120,8 @@ sealed partial class Runtime : IDisposable
         var cfg = Cfg.Current;
         Log.Info($"start v{Version}, {(cfg.Listen ? "listening" : "active " + cfg.Active)}, printers {cfg.Printers.Count}, network {cfg.Network.Enabled}, paired {cfg.Paired}");
         if (Installer.RunningInstalled) MigrateToken();
+        try { DoctorPc.RestoreClockLimits(Cfg); }
+        catch (Exception ex) { Log.Warn("clock limits: " + ex.Message); }
         if (cfg.Listen) StartListening(); // before the install below: no receipt is missed meanwhile
         if (cfg.Active || cfg.Network.Enabled || cfg.Listen)
         {

@@ -69,9 +69,9 @@ public static class ScheduledTasks
     public static void Register(IShell sh, string exe, string user)
     {
         var w = sh.Run(WatchdogScript(exe));
-        if (!w.Ok) throw new SetupException("تعذّر إنشاء مهمة الحماية (الحارس).", w.Stderr);
+        if (!w.Ok) throw new SetupException("تعذّر إنشاء مهمة الحماية (الحارس).", w.Stderr, "task_watchdog");
         var t = sh.Run(TrayScript(exe, user));
-        if (!t.Ok) throw new SetupException("تعذّر إنشاء مهمة التشغيل عند الدخول.", t.Stderr);
+        if (!t.Ok) throw new SetupException("تعذّر إنشاء مهمة التشغيل عند الدخول.", t.Stderr, "task_logon");
     }
 
     public static void Remove(IShell sh) => sh.Run(RemoveScript());
