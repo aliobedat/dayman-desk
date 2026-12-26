@@ -87,9 +87,15 @@ public sealed class PictureReader : IReader
         var says = All();
         Interlocked.Add(ref Ticks, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
         Interlocked.Increment(ref Papers);
+        // «ايصال 01-001407»: in an Arabic line the parts of the number change places on the paper, and the cashier reads them so.
+        foreach (var n in p.Truth.Numbers.ToList())
+            foreach (char mark in "-/")
+                if (n.Split(mark) is { Length: 2 } two && two[0].All(char.IsDigit) && two[1].All(char.IsDigit) && !p.Truth.Numbers.Contains(two[1] + mark + two[0]) && Arabic(p)) p.Truth.Numbers.Add(two[1] + mark + two[0]);
         p.Page = pages.FirstOrDefault() ?? new ReceiptPage(Array.Empty<TextRun>(), "ocr", false);
         return says;
     }
+
+    static bool Arabic(Paper p) => p.Page.Lines.Any(l => l.Any(c => c is >= '\u0621' and <= '\u066F'));
 
     public void Remember(Paper p, ReadResult r, object m) => SmartReader.Remember(p.Page, r, (ReaderMemory)m, p.Now);
     public bool Teach(Paper p, int invoiceRow, int totalRow, object m) => SmartReader.Teach(p.Page, invoiceRow, totalRow, (ReaderMemory)m, p.Now);

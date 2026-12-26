@@ -249,6 +249,7 @@ public sealed class Bench
 
         Table("way of arrival", all, s => new[] { s.Way });
         Table("country", all, s => new[] { s.Country });
+        if (Shapes.Count > 0) Table("shape", all, s => Shapes.TryGetValue(s.Seed.ToString(CultureInfo.InvariantCulture), out var f) ? new[] { f } : Array.Empty<string>());
         if (all.Select(s => s.Family).Distinct().Count() > 1) Table("template family", all, s => new[] { s.Family });
         Table("template feature", all, s => s.Features);
 
@@ -288,6 +289,9 @@ public sealed class Bench
             Out.WriteLine($"  {k,-42} {c.Row}");
     }
 
+    /// <summary>The shape each shop's pictures were given (draw.py --forms), by its seed.</summary>
+    public Dictionary<string, string> Shapes = new();
+
     // ---------- the worst papers ----------
 
     void Worst(List<ShopResult> all)
@@ -306,6 +310,9 @@ public sealed class Bench
         foreach (var (s, v) in un.Take(ShowUnsure)) Print(s, v, "UNSURE");
     }
 
+    /// <summary>The numbers of a row that were not read without doubt.</summary>
+    static string Doubt(IReadOnlyList<TextRun> row) => string.Concat(row.Where(r => !r.Sure && r.Text.Any(char.IsDigit)).Select(r => "   ~" + r.Text));
+
     void Print(ShopResult s, Verdict v, string title)
     {
         var (t, r) = (v.Truth, v.Read);
@@ -315,7 +322,7 @@ public sealed class Bench
         Out.WriteLine($"    read:  {r.Kind}{(r.Old ? " old" : "")} total {r.Total?.ToString(CultureInfo.InvariantCulture) ?? "-"}{(r.TotalCertain ? " certain" : "")} [{r.TotalWhy}] number {r.InvoiceNo ?? "-"}{(r.InvoiceMade ? " made" : "")}{(r.InvoiceCertain ? " certain" : "")} [{r.InvoiceWhy}] {(r.PrintedTime is DateTime d ? d.ToString("yyyy-MM-dd HH:mm") : "")}");
         if (v.Paper == null) return;
         var lines = v.Paper.Page.Lines;
-        for (int i = 0; i < lines.Count; i++) Out.WriteLine($"  {(i == r.TotalRow ? "T" : i == r.InvoiceRow ? "N" : " ")}{i,3} | {lines[i]}");
+        for (int i = 0; i < lines.Count; i++) Out.WriteLine($"  {(i == r.TotalRow ? "T" : i == r.InvoiceRow ? "N" : " ")}{i,3} | {lines[i]}{(v.Paper.Page.Source == "ocr" ? Doubt(v.Paper.Page.Rows[i]) : "")}");
         foreach (var c in v.Paper.Page.Codes) Out.WriteLine("      code " + c);
     }
 

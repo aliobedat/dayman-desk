@@ -231,7 +231,7 @@ public static class SmartReader
         if (r == null || r.Kind is not (PaperKind.Sale or PaperKind.Unknown)) return;
         var s = r.Sheet;
         // (What the owner confirmed stays.)
-        if (s.Habit.Shown && !s.Habit.Unsure && s.Exact && !(memory.Decimals != null && memory.Totals.Any(p => p.Taught))) memory.Decimals = s.Habit.Decimals;
+        if (s.Habit.Shown && !s.Habit.Unsure && (s.Exact || s.Amounts.Where(a => a.Money).All(a => a.Token.Sure)) && !(memory.Decimals != null && memory.Totals.Any(p => p.Taught))) memory.Decimals = s.Habit.Decimals;
         // What the paper's own arithmetic proves, without the learned places.
         var bare = TotalReader.Read(s, null, r.Codes.Total);
         bool again = memory.Seen.Any(p => p.Paper == r.Content);

@@ -67,6 +67,7 @@ try
     if (draw != null) { Pictures.Write(bench, draw); return 0; }
     if (pictures != null) bench.Reader = new PictureReader(pictures, noOcr ? null : new SystemTesseract(System.IO.Path.Combine(pictures, "said")),
         letters == null ? null : new DaymanDesk.Core.PrintLetters(File.OpenRead(letters)));
+    if (pictures != null && System.IO.Path.Combine(pictures, "forms.json") is var shapes && File.Exists(shapes)) bench.Shapes = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(shapes))!;
     if (self) return SelfTest.Run(bench.Hidden);
     if (data.Count > 0) return data.Select(f => Datasets.Run(f, exact, bench.Show, bench.Limit, bench.Reader)).ToList().Max();
     if (print > 0)

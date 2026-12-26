@@ -72,3 +72,52 @@ jobs:
             $lab -data "$f" -show 40
             $lab -data "$f" -show 0 -ocr
           done
+
+  pictures:
+    # Receipts as pictures, painted and then read as the program does: open fonts it was not trained on, then every shape of receipt.
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Tools and fonts
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr-ara tesseract-ocr-eng libtesseract5 python3-pil python3-brotli fonts-dejavu-core libraqm0 >/dev/null
+          pip install -q --break-system-packages pillow fonttools brotli
+          mkdir -p "$RUNNER_TEMP/f/fs" "$RUNNER_TEMP/f/fonts" && cd "$RUNNER_TEMP/f"
+          for p in almarai amiri cairo ibm-plex-sans-arabic noto-kufi-arabic noto-naskh-arabic noto-sans-arabic open-sans roboto roboto-mono tajawal; do
+            npm pack -s "@fontsource/$p@6.0.0" > /dev/null && mkdir -p fs/$p && tar -xzf fontsource-$p-*.tgz -C fs/$p
+          done
+          python3 -I "$GITHUB_WORKSPACE/desk/tests/ReceiptLab/pictures/letters/fonts.py"
+      - name: Build
+        run: dotnet build desk/tests/ReceiptLab -c Release -p:CoreTfm=net8.0 -v q -nologo
+      - name: Unseen fonts, then the shapes
+        run: |
+          lab="dotnet desk/tests/ReceiptLab/bin/Release/net8.0/ReceiptLab.dll"; draw="python3 desk/tests/ReceiptLab/pictures/draw.py"
+          T=$RUNNER_TEMP; mkdir -p $T/held $T/forms
+          $lab 60 12 -seed 5001 -way ocr -country JO,IQ,AE,SA,KW,EG -draw $T/held && $draw $T/held $T/f/fonts --held
+          $lab 60 12 -seed 5001 -way ocr -country JO,IQ,AE,SA,KW,EG -pictures $T/held -show 20 2>/dev/null
+          $lab 70 6 -seed 9001 -way ocr -country JO,IQ,AE -draw $T/forms && $draw $T/forms $T/f/fonts --forms
+          $lab 70 6 -seed 9001 -way ocr -country JO,IQ,AE -pictures $T/forms -show 10 2>/dev/null
+
+  windows-fonts:
+    # The same, painted by Windows with its own fonts (Tahoma, Arial, Courier New...): what most tills print.
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build
+        run: dotnet build desk/tests/ReceiptLab -c Release -p:CoreTfm=net8.0 -v q -nologo
+      - name: Paint and read
+        shell: powershell
+        run: |
+          $lab = "desk/tests/ReceiptLab/bin/Release/net8.0/ReceiptLab.dll"; $dir = "$env:RUNNER_TEMP\win"
+          mkdir $dir | Out-Null
+          dotnet $lab 60 12 -seed 7001 -way ocr -country JO,IQ,AE,SA,KW,EG -draw $dir
+          powershell -NoProfile -File desk/tests/ReceiptLab/pictures/draw.ps1 $dir
+          dotnet $lab 60 12 -seed 7001 -way ocr -country JO,IQ,AE,SA,KW,EG -pictures $dir -no-ocr -show 20 -unsure 12

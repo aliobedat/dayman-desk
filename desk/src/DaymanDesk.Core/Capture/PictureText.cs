@@ -7,15 +7,6 @@ namespace DaymanDesk.Core;
 /// </summary>
 public static class PictureText
 {
-    /// <summary>One connected shape of ink.</summary>
-    sealed class Spot
-    {
-        public int Left, Top, Right, Bottom, Ink;
-        public List<(int Y, int From, int To)> Runs = new();
-        public int High => Bottom - Top + 1;
-        public int Wide => Right - Left + 1;
-    }
-
     sealed class Row { public double Top, Bottom; public List<Spot> Spots = new(); }
 
     /// <summary>One piece of ink in a row, with room for how the row is high.</summary>
@@ -26,10 +17,14 @@ public static class PictureText
         public int Width => Right - Left + 1;
         public int Height => Bottom - Top + 1;
         public int Row;
+        internal List<Spot> Spots = new();
+        /// <summary>White between two of its digits may be a space or may be none.</summary>
+        internal bool Torn;
+        internal Dictionary<Spot, Spot> Whole = new();
     }
 
     /// <summary>A digit weaker than this in either look is a guess.</summary>
-    public const float Least = 0.9f;
+    public static float Least = float.Parse(Environment.GetEnvironmentVariable("LEAST") ?? "0.9");
 
     /// <summary>
     /// The page as the letters say it; null without them. Every piece is looked at twice: with the room of its row, and alone, where
@@ -39,22 +34,93 @@ public static class PictureText
     {
         letters ??= PrintLetters.Shipped;
         if (letters == null) return null;
-        var runs = new List<TextRun>();
+        var all = new List<(Piece P, PrintLetters.Said A, PrintLetters.Said? B, DigitShapes.Glyph?[] Shapes)>();
         foreach (var p in Pieces(image))
         {
             int row = p.RowBottom - p.RowTop + 1, above = Math.Max(0, p.Top - p.RowTop);
             var a = Look(letters, p, above, Math.Max(p.Height, (int)(0.75 * row)));
-            string text = Logical(a.Text);
+            if (!a.Text.Any(char.IsDigit)) { all.Add((p, a, null, Array.Empty<DigitShapes.Glyph?>())); continue; }
+            var b = Look(letters, p, above, Math.Max(p.Height, row / 2));
+            if (Weakest(b) > Weakest(a) && Digits(a.Text) != Digits(b.Text)) (a, b) = (b, a);
+            all.Add((p, a, b, Shapes(p, a)));
+        }
+        DigitShapes.Check(all.SelectMany(x => x.Shapes).Where(g => g != null).Select(g => g!).ToList());
+        var runs = new List<TextRun>();
+        foreach (var (p, a, b, shapes) in all)
+        {
             bool sure = false;
-            if (a.Text.Any(char.IsDigit))
+            string seen = a.Text;
+            if (b is { } second)
             {
-                var b = Look(letters, p, above, Math.Max(p.Height, row / 2));
-                sure = Digits(a.Text) == Digits(b.Text) && Clear(a) && Clear(b);
-                if (!sure && Weakest(b) > Weakest(a)) text = Logical(b.Text);
+                var chars = a.Text.ToCharArray();
+                var weak = (float[])a.Sure.Clone();
+                bool backed = true;
+                for (int i = 0; i < chars.Length; i++)
+                {
+                    if (shapes[i] is { } g) (chars[i], weak[i]) = (g.Char, g.Sure);
+                    if (char.IsDigit(chars[i])) backed &= shapes[i] is { Backed: true };
+                }
+                seen = new string(chars);
+                sure = !p.Torn && Whole(p, a) && Weakest(new PrintLetters.Said(seen, weak, a.At)) >= Least && (Digits(seen) == Digits(second.Text) ? backed || Clear(second) : false);
             }
-            if (text.Length > 0) runs.Add(new TextRun(text, p.Left, p.RowTop, p.Width, Math.Max(1, row)) { Sure = sure });
+            string text = Logical(seen);
+            if (text.Length > 0) runs.Add(new TextRun(text, p.Left, p.RowTop, p.Width, Math.Max(1, p.RowBottom - p.RowTop + 1)) { Sure = sure });
         }
         return new ReceiptPage(runs, "ocr", exact: false, image.Width, codes);
+    }
+
+    /// <summary>Every shape as tall as a digit that stands among the digits was read as something, and none holds two digits read as one.</summary>
+    static bool Whole(Piece p, PrintLetters.Said said)
+    {
+        var at = said.At.Select((x, i) => (X: p.Left + x * p.Width, Char: said.Text[i])).Where(c => c.Char != ' ').ToList();
+        var digits = at.Where(c => char.IsDigit(c.Char)).ToList();
+        var under = digits.Select(d => Under(p, d.X)).Where(s => s != null).Select(s => s!).ToList();
+        if (under.Count == 0) return true;
+        double high = under.Select(s => s.High).OrderBy(h => h).ElementAt(under.Count / 2), wide = under.Select(s => s.Wide).OrderBy(w => w).ElementAt(under.Count / 2);
+        double from = digits.Min(d => d.X) - 1.2 * high, to = digits.Max(d => d.X) + 1.2 * high;
+        foreach (var s in p.Spots.Select(q => p.Whole.TryGetValue(q, out var w) ? w : q).Distinct())
+        {
+            if (s.High < 0.6 * high || s.Right < from || s.Left > to) continue;
+            int on = at.Count(c => s.Left - 1.5 <= c.X && c.X <= s.Right + 1.5);
+            if (on == 0 || on == 1 && under.Contains(s) && s.Wide > 1.55 * wide && s.Wide > 0.95 * high) return false;
+        }
+        return true;
+    }
+
+    /// <summary>The shape at a place of a piece, with its broken parts: a thin «7» of light print may be a bar over a stroke.</summary>
+    static Spot? Under(Piece p, double x)
+    {
+        var s = p.Spots.Where(q => q.Left - 1.5 <= x && x <= q.Right + 1.5).OrderByDescending(q => q.High).FirstOrDefault();
+        if (s == null) return null;
+        if (p.Whole.TryGetValue(s, out var whole)) return whole;
+        var parts = p.Spots.Where(q => q == s || Math.Min(q.Right, s.Right) - Math.Max(q.Left, s.Left) + 1 >= 0.6 * Math.Min(q.Wide, s.Wide)).ToList();
+        if (parts.Count > 1)
+        {
+            whole = new Spot { Left = parts.Min(q => q.Left), Right = parts.Max(q => q.Right), Top = parts.Min(q => q.Top), Bottom = parts.Max(q => q.Bottom), Ink = parts.Sum(q => q.Ink) };
+            whole.Runs.AddRange(parts.SelectMany(q => q.Runs));
+        }
+        else whole = s;
+        foreach (var q in parts) p.Whole[q] = whole;
+        return whole;
+    }
+
+    /// <summary>For each digit of a piece the one shape it stands on, null when it shares it with another character.</summary>
+    static DigitShapes.Glyph?[] Shapes(Piece p, PrintLetters.Said said)
+    {
+        var on = new Spot?[said.Text.Length];
+        for (int i = 0; i < on.Length; i++)
+        {
+            if (said.Text[i] == ' ') continue;
+            double x = p.Left + said.At[i] * p.Width;
+            on[i] = Under(p, x);
+        }
+        return on.Select((s, i) =>
+        {
+            if (s == null || !char.IsDigit(said.Text[i]) || on.Count(o => o == s) > 1) return null;
+            var g = new DigitShapes.Glyph { Char = said.Text[i], Sure = said.Sure[i], W = s.Wide, H = s.High, Black = s.Ink, Ink = new byte[s.Wide * s.High] };
+            foreach (var (y, from, to) in s.Runs) for (int x = from; x <= to; x++) g.Ink[(y - s.Top) * s.Wide + x - s.Left] = 1;
+            return g;
+        }).ToArray();
     }
 
     static PrintLetters.Said Look(PrintLetters letters, Piece p, int above, int high)
@@ -62,38 +128,84 @@ public static class PictureText
         int up = Math.Min(high - p.Height, above);
         var ink = new byte[p.Width * high];
         Array.Copy(p.Ink, 0, ink, up * p.Width, p.Ink.Length);
-        return Spaced(letters.Read(ink, p.Width, high), p);
+        return Spaced(Arabic(letters.Read(ink, p.Width, high), p), p);
+    }
+
+    static bool IsArabic(char c) => c is >= '٠' and <= '٩';
+
+    /// <summary>
+    /// Among Arabic digits a bar is «١», a «V» is «٧», and a dot is told by where it stands: «٠» in the middle of the digits' height,
+    /// a point on their foot.
+    /// </summary>
+    static PrintLetters.Said Arabic(PrintLetters.Said s, Piece p)
+    {
+        Spot? On(int i) { double x = p.Left + s.At[i] * p.Width; return Under(p, x); }
+        var full = Enumerable.Range(0, s.Text.Length).Where(i => s.Text[i] is >= '١' and <= '٩').Select(On).Where(q => q != null).Select(q => q!).ToList();
+        if (full.Count == 0) return s;
+        double top = full.Average(q => q.Top), foot = full.Average(q => q.Bottom), high = Math.Max(1, foot - top);
+        var text = s.Text.ToCharArray();
+        for (int i = 0; i < text.Length; i++)
+        {
+            char c = text[i];
+            bool among = i > 0 && (IsArabic(text[i - 1]) || text[i - 1] is '٫' or '٬' or '.' or ',') || i + 1 < text.Length && (IsArabic(text[i + 1]) || text[i + 1] is '٫' or '٬' or '.' or ',') || text.Length <= 2;
+            if (!among) continue;
+            if (c is 'I' or 'l' or 'i' or '|' or '1') text[i] = '١';
+            else if (c == 'V') text[i] = '٧';
+            else if (c is '.' or '٠' && On(i) is { } dot && dot.High < 0.5 * high)
+            {
+                double at = ((dot.Top + dot.Bottom) / 2.0 - top) / high;
+                if (at < 0.7) text[i] = '٠'; else if (at > 0.8) text[i] = '.';
+            }
+        }
+        return new PrintLetters.Said(new string(text), s.Sure, s.At);
     }
 
     /// <summary>
-    /// A space inside a number is told by the places of its digits, not by their looks: they stand at equal steps, and a thin «1»
-    /// has white around it («872 1»). It is dropped where the step is a digit's own, and put where a step is much longer.
+    /// A space beside a digit is told by the white itself, measured against the height of the digits: a thin «1» and a small «٠» have
+    /// more white around them than others, but less than a space («872 1» is 8721, «#23112Cash» two words).
     /// </summary>
     static PrintLetters.Said Spaced(PrintLetters.Said s, Piece p)
     {
-        var steps = new List<float>();
-        for (int i = 1; i < s.Text.Length; i++) if (char.IsDigit(s.Text[i]) && char.IsDigit(s.Text[i - 1])) steps.Add(s.At[i] - s.At[i - 1]);
-        if (steps.Count < 2) return s;
+        var highs = new List<int>();
+        for (int i = 0; i < s.Text.Length; i++)
+            if (char.IsDigit(s.Text[i]) && Under(p, p.Left + s.At[i] * p.Width) is { } on) highs.Add(on.High);
+        if (highs.Count == 0) return s;
+        // From middle to middle digits stand at one step, or at a shorter one beside a «1»: a space makes it half as long again.
+        double Middle(int i) { double x = p.Left + s.At[i] * p.Width; return p.Spots.Where(q => q.Left - 1 <= x && x <= q.Right + 1 && q.Wide < 1.2 * q.High + 3).Select(q => (q.Left + q.Right) / 2.0).DefaultIfEmpty(x).First(); }
+        var steps = new List<double>();
+        for (int i = 0, last = -1; i < s.Text.Length; i++)
+        {
+            if (s.Text[i] == ' ') continue;
+            if (last >= 0 && char.IsDigit(s.Text[i]) && char.IsDigit(s.Text[last])) steps.Add(Middle(i) - Middle(last));
+            last = i;
+        }
         steps.Sort();
-        float step = steps[steps.Count / 2];
+        double step = steps.Count >= 2 ? steps[(int)(0.6 * (steps.Count - 1))] : 0;
+        highs.Sort();
+        double high = highs[(int)Math.Round(0.8 * (highs.Count - 1))];
+        static bool Thin(char c) => c is '1' or '١' or '٠' or 'I' or 'l' or 'i' or 'ا';
         var text = new System.Text.StringBuilder();
         List<float> sure = new(), at = new();
-        void Put(char c, float p, float x) { text.Append(c); sure.Add(p); at.Add(x); }
+        void Put(char c, float q, float x) { text.Append(c); sure.Add(q); at.Add(x); }
         for (int i = 0; i < s.Text.Length; i++)
         {
             char c = s.Text[i];
-            if (c == ' ' && i > 0 && i + 1 < s.Text.Length)
+            int before = c == ' ' ? i - 1 : i, k = c == ' ' ? i + 1 : i; // the characters on both sides of a space, or of none
+            if (c != ' ' && (i == 0 || s.Text[i - 1] == ' ')) { Put(c, s.Sure[i], s.At[i]); continue; }
+            if (c != ' ') before = i - 1;
+            if (before >= 0 && k < s.Text.Length)
             {
-                char a = s.Text[i - 1], b = s.Text[i + 1];
-                bool code = char.IsDigit(a) && char.IsDigit(b) || a == '1' && b is >= 'A' and <= 'Z' || b == '1' && a is >= 'A' and <= 'Z';
-                if (code && s.At[i + 1] - s.At[i - 1] < 1.3f * step) continue;
-            }
-            if (i > 0 && c != ' ' && s.Text[i - 1] is var last && last != ' ')
-            {
-                bool digits = char.IsDigit(c) && char.IsDigit(last), edge = char.IsDigit(c) != char.IsDigit(last) && char.IsLetterOrDigit(c) && char.IsLetterOrDigit(last);
-                // «#23112 Cash»: white as wide as a space between a digit and a letter.
-                if (digits && s.At[i] - s.At[i - 1] > 1.6f * step || edge && White(p, s.At[i - 1], s.At[i]) > (c is '1' or 'I' or 'l' || last is '1' or 'I' or 'l' ? 0.5 : 0.35) * step * 1.6 * p.Width)
-                    Put(' ', s.Sure[i], (s.At[i] + s.At[i - 1]) / 2);
+                char a = s.Text[before], b = s.Text[k];
+                bool digits = char.IsDigit(a) && char.IsDigit(b), edge = char.IsDigit(a) != char.IsDigit(b) && char.IsLetterOrDigit(a) && char.IsLetterOrDigit(b);
+                if (digits || edge && (c != ' ' || a is >= 'A' and <= 'Z' || b is >= 'A' and <= 'Z'))
+                {
+                    double white = White(p, s.At[before], s.At[k]) / high;
+                    bool space = white >= (Thin(a) || Thin(b) ? 0.52 : 0.38) && (!digits || (step > 0 ? Middle(k) - Middle(before) >= 1.4 * step : white >= 0.7));
+                    double steps1 = step > 0 ? (Middle(k) - Middle(before)) / step : 0;
+                    if (digits && (step > 0 ? steps1 is > 1.2 and < 1.9 && white >= 0.3 : white is > 0.45 and < 1.1)) p.Torn = true;
+                    if (c == ' ') { if (space || !digits && white >= 0.3) Put(c, s.Sure[i], s.At[i]); continue; }
+                    if (space) Put(' ', s.Sure[i], (s.At[before] + s.At[k]) / 2);
+                }
             }
             Put(c, s.Sure[i], s.At[i]);
         }
@@ -134,8 +246,9 @@ public static class PictureText
     /// <summary>The pieces of the page, row by row, left to right.</summary>
     public static List<Piece> Pieces(MonoBitmap image)
     {
-        var page = image.Despeckled().WithoutRules();
-        var spots = Spots(page).Where(s => s.High <= 160 && !(s.High <= 3 && s.Wide > 60)).ToList();
+        var spots = Spot.Of(PictureClean.Clean(image));
+        double letter = Spot.Usual(spots);
+        spots = spots.Where(s => s.High <= 160 && s.High <= 7 * letter && !(s.High <= 3 && s.Wide > 60)).ToList();
         var pieces = new List<Piece>();
         if (spots.Count == 0) return pieces;
         var rows = Rows(spots);
@@ -183,7 +296,7 @@ public static class PictureText
 
     static Piece? Of(List<Spot> part, int rowTop, int rowBottom, int row)
     {
-        var p = new Piece { Left = part.Min(s => s.Left), Right = part.Max(s => s.Right), Top = part.Min(s => s.Top), Bottom = part.Max(s => s.Bottom), RowTop = rowTop, RowBottom = rowBottom, Row = row };
+        var p = new Piece { Left = part.Min(s => s.Left), Right = part.Max(s => s.Right), Top = part.Min(s => s.Top), Bottom = part.Max(s => s.Bottom), RowTop = rowTop, RowBottom = rowBottom, Row = row, Spots = part };
         if (p.Width < 2 && p.Height < 4) return null;
         p.Ink = new byte[p.Width * p.Height];
         foreach (var s in part)
@@ -195,12 +308,7 @@ public static class PictureText
     /// <summary>Letters stand on a row: the tall shapes make the rows, dots and signs join the row they are in or nearest to.</summary>
     static List<Row> Rows(List<Spot> spots)
     {
-        var tall = spots.Select(s => s.High).OrderBy(h => h).ToList();
-        // Dots of letters are many: the usual height is that of the shapes which carry most of the ink.
-        var weighed = spots.OrderBy(s => s.High).ToList();
-        long half = weighed.Sum(s => (long)s.Ink) / 2, sum = 0;
-        double usual = 1;
-        foreach (var s in weighed) { sum += s.Ink; if (sum >= half) { usual = s.High; break; } }
+        double usual = Spot.Usual(spots);
         var rows = new List<Row>();
         foreach (var s in spots.Where(s => s.High >= 0.55 * usual).OrderBy(s => s.Top + s.Bottom))
         {
@@ -238,44 +346,4 @@ public static class PictureText
     }
 
     static double Middle(List<Spot> spots, Func<Spot, int> of) { var v = spots.Select(of).OrderBy(x => x).ToList(); return v[v.Count / 2]; }
-
-    /// <summary>The connected shapes of ink, corners included.</summary>
-    static List<Spot> Spots(MonoBitmap m)
-    {
-        var up = new List<int>(); // the tree of joined runs
-        int Root(int i) { while (up[i] != i) i = up[i] = up[up[i]]; return i; }
-        var runs = new List<(int Y, int From, int To)>();
-        int before = 0, beforeEnd = 0;
-        for (int y = 0; y < m.Height; y++)
-        {
-            int start = runs.Count, o = y * m.Width, k = before;
-            for (int x = 0; x < m.Width;)
-            {
-                if (m.Pixels[o + x] == 0) { x++; continue; }
-                int from = x;
-                while (x < m.Width && m.Pixels[o + x] != 0) x++;
-                int me = runs.Count;
-                runs.Add((y, from, x - 1));
-                up.Add(me);
-                while (k < beforeEnd && runs[k].To < from - 1) k++;
-                for (int j = k; j < beforeEnd && runs[j].From <= x; j++) up[Root(j)] = Root(me);
-            }
-            before = start;
-            beforeEnd = runs.Count;
-        }
-        var all = new Dictionary<int, Spot>();
-        for (int i = 0; i < runs.Count; i++)
-        {
-            int root = Root(i);
-            var (y, from, to) = runs[i];
-            if (!all.TryGetValue(root, out var s)) all[root] = s = new Spot { Left = from, Right = to, Top = y, Bottom = y };
-            s.Left = Math.Min(s.Left, from);
-            s.Right = Math.Max(s.Right, to);
-            s.Bottom = Math.Max(s.Bottom, y);
-            s.Top = Math.Min(s.Top, y);
-            s.Ink += to - from + 1;
-            s.Runs.Add(runs[i]);
-        }
-        return all.Values.ToList();
-    }
 }

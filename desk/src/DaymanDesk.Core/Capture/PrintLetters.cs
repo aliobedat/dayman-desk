@@ -61,9 +61,38 @@ public sealed class PrintLetters
         public float[] At { get; }
     }
 
+    /// <summary>
+    /// Letters the printer itself made twice as wide or as high repeat every column or row: one of the two is dropped, and they have
+    /// the shape of letters again.
+    /// </summary>
+    static (byte[] Ink, int W, int H) Single(byte[] ink, int w, int h)
+    {
+        bool Pairs(int n, int first, Func<int, int, bool> same) { for (int i = first; i + 1 < n; i += 2) if (!same(i, i + 1)) return false; return true; }
+        bool Column(int a, int b) { for (int y = 0; y < h; y++) if (ink[y * w + a] != ink[y * w + b]) return false; return true; }
+        bool Row(int a, int b) { for (int x = 0; x < w; x++) if (ink[a * w + x] != ink[b * w + x]) return false; return true; }
+        // (The ink of a piece begins and ends with it, so the first pair begins at its edge. The room around it is white.)
+        if (w >= 12 && w % 2 == 0 && Pairs(w, 0, Column))
+        {
+            var o = new byte[w / 2 * h];
+            for (int y = 0; y < h; y++) for (int x = 0; x < w / 2; x++) o[y * (w / 2) + x] = ink[y * w + 2 * x];
+            (ink, w) = (o, w / 2);
+        }
+        int top = 0;
+        while (top < h && !ink.Skip(top * w).Take(w).Any(p => p != 0)) top++;
+        if (h - top >= 16 && Pairs(h, top, Row))
+        {
+            int rows = top / 2 + (h - top) / 2;
+            var o = new byte[w * rows];
+            for (int y = 0; y < (h - top) / 2; y++) Array.Copy(ink, (top + 2 * y) * w, o, (top / 2 + y) * w, w);
+            (ink, h) = (o, rows);
+        }
+        return (ink, w, h);
+    }
+
     /// <summary>ink: 1 for a black dot, 0 for white, row by row. The whole height is the band of the printed row.</summary>
     public Said Read(byte[] ink, int width, int height)
     {
+        (ink, width, height) = Single(ink, width, height);
         int w = Math.Max(4, (int)Math.Round((double)width * High / height)), full = w + 8 + (w & 1);
         var x = new float[High * full];
         Shrink(ink, width, height, x, w, full, 4);
@@ -73,10 +102,10 @@ public sealed class PrintLetters
         x = Run(_flat, x, ref h, ref full);
         foreach (var (deep, point) in _line) x = Block(deep, point, x, ref h, ref full);
         x = Run(_out, x, ref h, ref full, relu: false);
-        return Spell(x, _out.Out, full);
+        return Spell(x, _out.Out, full, w);
     }
 
-    Said Spell(float[] y, int classes, int n)
+    Said Spell(float[] y, int classes, int n, int width)
     {
         var text = new StringBuilder();
         var sure = new List<float>();
@@ -92,7 +121,7 @@ public sealed class PrintLetters
                 double all = 0;
                 for (int c = 0; c < classes; c++) all += Math.Exp(y[c * n + t] - top);
                 float p = (float)(1 / all);
-                if (best != last) { text.Append(_chars[best - 1]); sure.Add(p); at.Add((t + 0.5f) / n); }
+                if (best != last) { text.Append(_chars[best - 1]); sure.Add(p); at.Add(((t + 0.5f) * 2 - 4) / width); }
                 else if (p > sure[sure.Count - 1]) sure[sure.Count - 1] = p;
             }
             last = best;
