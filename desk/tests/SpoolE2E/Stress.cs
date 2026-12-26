@@ -35,7 +35,7 @@ static partial class Program
         foreach (var t in tills) { _raw = t.Raw; Learn(t.Name, t.Paper); Order(t.Name, t.Paper); t.Paper.Tear(); }
 
         int wrong = 0, normal = 0, normalSlips = 0, busy = 0, busySlips = 0;
-        void Measure(List<(string Name, FakePrinter Paper, bool Raw, string Speed)> on, string what, int gap, int count, bool usual)
+        List<int> Measure(List<(string Name, FakePrinter Paper, bool Raw, string Speed)> on, string what, int gap, int count, bool usual)
         {
             string log = DeskLog();
             int calls = _server.Sold.Count;
@@ -66,6 +66,7 @@ static partial class Program
                 wrong += under;
                 if (usual) { normal += count; normalSlips += slips; } else { busy += count; busySlips += slips; }
             }
+            return sent.Values.SelectMany(x => x).ToList();
         }
 
         foreach (var t in tills)
@@ -78,8 +79,11 @@ static partial class Program
         Shops.Same = false;
         _server.NoReceipts = true;
         var back = Task.Run(() => { Thread.Sleep(45_000); _server.NoReceipts = false; });
-        Measure(two, "our server down", 1000, 20, usual: true);
+        var waited = Measure(two, "our server down", 1000, 20, usual: true);
         back.Wait();
+        var clock = Stopwatch.StartNew();
+        Check("the server is back: every receipt that waited is registered, once", Until(420, () => waited.All(no => _server.Sold.Any(s => s.Invoice == no.ToString()))) && _server.Sold.Where(s => waited.Contains(int.Parse(s.Invoice))).GroupBy(s => s.Invoice).All(g => g.Count() == 1));
+        Say($"   {clock.Elapsed.TotalSeconds:0} s after it came back");
         // Twice as many threads that only burn time as there are processors.
         bool burn = true;
         for (int i = 0; i < Environment.ProcessorCount * 2; i++) new Thread(() => { while (Volatile.Read(ref burn)) { } }) { IsBackground = true }.Start();
