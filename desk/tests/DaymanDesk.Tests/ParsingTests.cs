@@ -44,6 +44,23 @@ public static class DetectionTests
         Assert.Equal<decimal?>(0.25m, ReceiptExtractor.AmountOf("المجموع: .25"), "shown in the confirmation");
     }
 
+    /// <summary>2.5.24, field (Talla): two copies of one receipt on one paper, read from a picture.</summary>
+    public static void TestTwoCopiesOnOnePaper()
+    {
+        string[] Copy(string second = "2.50") => new[] { "رقم الفاتورة 49", "تاريخ الفاتورة 26/12/2026 الوقت 21:57", "المستخدم صباحي", "وصف المادة الكمية السعر الأجمالي",
+            "شاورما 1.00 1.50 1.50", "مياه 4.00 0.25 1.00", "المجموع الكلي " + second, "خدمة التوصيل : 0780000000" };
+        var two = Copy().Concat(Copy()).ToArray();
+        var inv = ReceiptExtractor.LearnInvoice(two, 0)!.Value.field; var tot = ReceiptExtractor.LearnTotal(two, 14)!.Value.field;
+        var e = ReceiptExtractor.Extract(two, inv, tot, ocr: true);
+        Assert.Equal("49", e.InvoiceNo, "invoice"); Assert.Equal<decimal?>(2.50m, e.Total, "one total, not both copies");
+        Assert.True(e.TotalConfidence >= DeskAgent.MinConfidence && e.InvoiceConfidence >= DeskAgent.MinConfidence, "certain: " + e.TotalConfidence);
+        // The first copy's total misread, or the last one: no proof of two copies, so no certain total.
+        foreach (var bad in new[] { Copy("2.80").Concat(Copy()).ToArray(), Copy().Concat(Copy("2.80")).ToArray() })
+            Assert.True(ReceiptExtractor.Extract(bad, inv, tot, ocr: true).TotalConfidence < DeskAgent.MinConfidence, "copies that disagree");
+        Assert.Equal<decimal?>(null, ReceiptExtractor.AmountOf("AS 025 المجموع"), "0.25 that lost its point is not 25");
+        Assert.True(ReceiptExtractor.TotalLineProblem(new[] { "رقم الفاتورة 49", "AS 025 المجموع" }, 1) != null, "and cannot be confirmed");
+    }
+
     public static void TestCp864VisualReceipt()
     {
         var job = Receipts.Cp864(Receipts.Arabic);

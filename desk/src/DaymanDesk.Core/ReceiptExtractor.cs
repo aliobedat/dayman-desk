@@ -287,7 +287,7 @@ public static class ReceiptExtractor
     }
 
     /// <summary>The amount a line would give as the total (the largest amount on it), or null.</summary>
-    public static decimal? AmountOf(string raw) => PickAmount(new Line(raw).Fwd).amount;
+    public static decimal? AmountOf(string raw, bool ocr = false) => PickAmount(new Line(raw).Fwd, ocr).amount;
 
     /// <summary>
     /// Learns the invoice field from the line the owner chose. A line without letters (only the number) takes
@@ -1079,6 +1079,8 @@ public static class ReceiptExtractor
             var (val, dec) = ParseAmount(m.Value);
             if (val == null || val <= 0 || val >= 100000) continue;
             if (dec) { if (bestDec == null || val > bestDec) bestDec = val; }
+            // 2.5.24: «025» is 0.25 that lost its point (an image read), never 25.
+            else if (m.Value.Length > 1 && m.Value[0] == '0') return (null, false);
             else { if (bestInt == null || val > bestInt) bestInt = val; }
         }
         if (bestDec != null) return (bestDec, true);
@@ -1151,6 +1153,17 @@ public static class ReceiptExtractor
         }
         if (count == 0) return 0;
         bool adds = Math.Abs(items - discount + tax - total) <= SumTolerance || Math.Abs(items - discount - total) <= SumTolerance;
+        // 2.5.24: the POS sent the customer's and the shop's copy as one paper: the items stand above the last total once per
+        // copy. As many equal totals as times the items hold the total: no contradiction (and no proof either).
+        if (!adds)
+        {
+            int copies = 1 + Enumerable.Range(0, totalIdx).Count(i =>
+                TotalLabels.Any(l => Find(lines[i].Fwd, l).idx >= 0 || FindRev(lines[i], l).idx >= 0)
+                && !ContainsAny(ForExclude(lines[i].Fwd + " | " + lines[i].Rev), TotalExclude)
+                && PickAmount(lines[i].Fwd) is { hasDecimals: true, amount: decimal a } && Math.Abs(a - total) <= SumTolerance);
+            decimal tol = SumTolerance * copies;
+            if (copies > 1 && (Math.Abs(items - discount + tax - copies * total) <= tol || Math.Abs(items - discount - copies * total) <= tol)) return 0;
+        }
         return adds ? 1 : decItems == 0 ? 0 : -1;
     }
 
