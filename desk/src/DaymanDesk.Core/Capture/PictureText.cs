@@ -162,7 +162,9 @@ public static class PictureText
             char c = text[i];
             bool among = i > 0 && (IsArabic(text[i - 1]) || text[i - 1] is '٫' or '٬' or '.' or ',') || i + 1 < text.Length && (IsArabic(text[i + 1]) || text[i + 1] is '٫' or '٬' or '.' or ',') || text.Length <= 2;
             if (!among) continue;
-            if (c is 'I' or 'l' or 'i' or '|' or '1' && !(c == 'I' && i + 1 < text.Length && text[i + 1] == 'Q')) text[i] = '١';
+            // («١QD» after a number is IQD.)
+            if (c is 'I' or 'l' or 'i' or '|' or '1' or '١' && i + 2 < text.Length && text[i + 1] == 'Q' && text[i + 2] == 'D') text[i] = 'I';
+            else if (c is 'I' or 'l' or 'i' or '|' or '1') text[i] = '١';
             else if (c == 'V') text[i] = '٧';
             else if (c is '٫' or '٬' && On(i) is { } mark && mark.High < 0.7 * high)
             {

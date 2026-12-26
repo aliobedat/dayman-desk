@@ -58,6 +58,7 @@ internal static class Money
         var open = new Dictionary<char, int>();
         var zero = new HashSet<char>();
         int currency = -1, footIntegers = 0;
+        bool doubt = false;
         void Add<T>(Dictionary<T, int> d, T k, int n = 1) where T : notnull => d[k] = d.TryGetValue(k, out int c) ? c + n : n;
         foreach (var row in rows)
         {
@@ -96,6 +97,7 @@ internal static class Money
                     if (d == 3) zero.Add(m);
                     Add(dec, m, foot ? 4 : 2);
                     if (d <= 3) Add(digits, d, foot ? 2 : 1);
+                    if (d < 3 && !t.Sure) doubt = true;
                     if (t.Spaced || t.Text.IndexOf('\'') > 0) Add(dec, m, 2);
                 }
                 else if (s[first] != m) { Add(dec, m, 4); Add(thousands, s[first], 4); if (d <= 3) Add(digits, d, 2); }
@@ -114,6 +116,8 @@ internal static class Money
         // «1.00  255,000  255,000»: the decimals are the quantities', the largest number of every row has none.
         if (mark != '\0' && Largest(rows, hits) is var (with, parted) && with * 4 <= parted && parted >= 2) { mark = '\0'; digits.Clear(); }
         h.Shown = mark != '\0' || thousands.Count > 0;
+        // Iraq's dinar has no decimals: «50.500 IQD» beside «21.00» in doubt is a picture read badly, never fifty and a half.
+        if (currency == 0 && mark != '\0' && open.Count > 0 && doubt) h.Unsure = true;
         if (mark == '\0' && open.Count > 0)
         {
             char m = open.OrderByDescending(x => x.Value).First().Key;

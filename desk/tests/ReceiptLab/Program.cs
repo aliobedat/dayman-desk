@@ -15,6 +15,7 @@ using DaymanDesk.ReceiptLab;
 //   -print N       print N papers as text with their truth, no reading
 //   -shop N        one shop's day with what the reader said
 //   -fake K        a pretended reader: honest unsure total number cut notsale old clash split throw mutate
+//   -own           a sale with a proven total and its minute, whose number is in doubt, goes by the program's own mark (not in use yet)
 //   -selftest      proves that the bench catches each kind of wrong
 //   -draw DIR      writes the papers for pictures/draw.py; -pictures DIR reads the pictures it made with the real OCR (same shops,
 //                  papers, seed and countries; -country takes several: JO,IQ,AE)
@@ -58,6 +59,7 @@ try
             case "pictures": pictures = Next(); break;
             case "letters": letters = Next(); break;
             case "truth": bench.Reader = new TrueLetters(); break;
+            case "own": DaymanDesk.Core.SmartReader.OwnNames = true; break;
             case "no-ocr": noOcr = true; break;
             default:
                 int n = int.Parse(args[i]);

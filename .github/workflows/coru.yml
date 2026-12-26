@@ -1,0 +1,19 @@
+name: coru
+
+# A look at a public set of Arabic receipts: counts and shapes only. The set lives on this runner and goes with it.
+on:
+  push:
+    branches: [desk3]
+    paths: ['desk/tests/ReceiptLab/datasets/coru.py', '.github/workflows/coru.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q pillow && python3 desk/tests/ReceiptLab/datasets/coru.py OCR/test.zip Receipt/val.zip

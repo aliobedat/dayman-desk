@@ -17,6 +17,8 @@ internal sealed class NumberCandidate
     public bool Order;
     /// <summary>A barcode or a tax QR holds it too.</summary>
     public bool Coded;
+    /// <summary>«Cashier      NO 53430»: a number of its own in the next column, or the cashier's. Only what it does from paper to paper tells.</summary>
+    public bool Open;
     public LearnedNumber? Learned;
 
     /// <summary>
@@ -65,6 +67,9 @@ internal sealed class NumberFound
     public bool Certain, Made, Sure;
     public string Why = "";
     public int Row = -1;
+    /// <summary>The number as it was read, sure or not; and whether the sale goes by the program's own mark though a number may be printed.</summary>
+    public string Raw = "";
+    public bool Own, Unread;
     /// <summary>The papers of this printer always carry a number, and this one does not.</summary>
     public bool Missing;
 }
@@ -75,7 +80,63 @@ internal static class NumberReader
     /// <summary>The largest step between two sales of one till that still counts as growing.</summary>
     const long MaxStep = 50;
 
+    /// <summary>
+    /// A sale whose number is printed and not read for sure may go by the program's own mark of it. Off until Ali decides: it is
+    /// measured in the lab (-own).
+    /// </summary>
+    internal static bool OwnNames;
+
     public static NumberFound Read(Sheet s, ReaderMemory memory, CodeFacts codes, string content, TotalFound total, DayFound day)
+    {
+        var f = Printed(s, memory, codes, content, total, day);
+        if (!OwnNames) return f;
+        f.Raw = f.Made ? Unnamed(s, memory, codes) : f.No + (f.Sure || s.Exact ? "!" : "");
+        return Named(f, s, memory, content, total, day);
+    }
+
+    /// <summary>The numbers of the page that nothing explains, as they were read («!»: without doubt). A till prints the same dots again, so they read the same again, right or wrong.</summary>
+    static string Unnamed(Sheet s, ReaderMemory memory, CodeFacts codes) =>
+        string.Join(" ", Collect(s, codes).Where(c => (s.Exact ? c.Rank >= 0.9 : c.Rank > -1) && c.Text.Count(char.IsDigit) >= 3 && !memory.Numbers.Any(n => n.Key == c.Key && n.Changed == 0 && n.Same >= 1))
+            .Select(c => c.Text + (s.Exact || c.Token.Sure ? "!" : "")).Distinct().OrderBy(t => t, StringComparer.Ordinal).Take(6));
+
+    /// <summary>Another sale than the one before: a number of it, read without doubt on both, grew by a small step.</summary>
+    static bool Later(string before, string now)
+    {
+        string[] a = before.Split(' '), b = now.Split(' ');
+        return b.Any(y => y.EndsWith("!", StringComparison.Ordinal) && !a.Contains(y) && a.Any(x => x.EndsWith("!", StringComparison.Ordinal) && x.Length == y.Length && !b.Contains(x) && NumberCandidate.Growth(x.TrimEnd('!'), y.TrimEnd('!')) is > 0 and <= MaxStep));
+    }
+
+    /// <summary>
+    /// One sale, one name. The same sale again (its total with its minute, or with its numbers as read) keeps the name it had. One
+    /// that cannot be told from another gets none. A new one with a proven total and its own printed minute gets the program's mark
+    /// when its number is in doubt. The total alone never names a sale.
+    /// </summary>
+    static NumberFound Named(NumberFound f, Sheet s, ReaderMemory memory, string content, TotalFound total, DayFound day)
+    {
+        if (!total.Certain) return f;
+        bool numbered = f.Certain && !f.Made && (f.Sure || s.Exact), minute = s.Exact || day.HasTime;
+        string date = day.Time?.Date.ToString("yyMMdd", CultureInfo.InvariantCulture) ?? "", raw = f.Raw;
+        NumberFound Name(string no, bool made, string why) => new() { No = no, Certain = true, Made = made, Own = made, Sure = true, Raw = raw, Row = f.Row, Why = why };
+        var same = memory.Seen.Where(p => p.Total == total.Value && p.Date == date).ToList();
+        var before = same.LastOrDefault(p => raw.Length > 0 && p.Raw == raw && (!f.Made || p.Paper == content || p.Made))
+            ?? same.LastOrDefault(p => minute && p.Paper == content && !(numbered && p.Sure && !p.Made && p.No != f.No) && !Later(p.Raw, raw));
+        if (before != null)
+        {
+            if (!before.Sure) return numbered ? f : Doubt("like a sale before that had none");
+            // (Told only by numbers without a label, which may be the shop's own: the same sale again or another one, nobody knows.)
+            if (before.Paper != content && before.Made && f.Made) return Doubt("like a sale before, at another time");
+            return Name(before.No, before.Made, "the same sale as before");
+        }
+        if (numbered || s.Exact && f.Certain) return f;
+        if (!day.HasTime || f.Missing && (s.Exact || !f.Unread) || memory.TaughtNoNumber) return f;
+        // The same amount as a sale of today: only a number that grew says that it is another one.
+        if (!s.Exact && same.Any(p => p.Raw.Length > 0 && !Later(p.Raw, raw))) return Doubt("the same amount as a sale before, and nothing tells them apart");
+        bool twin = same.Any(p => p.Paper == content);
+        return Name("M" + content + (twin ? PaperReader.Mark(raw).Substring(0, 4) : ""), true, "own mark: " + f.Why);
+        NumberFound Doubt(string why) => new() { No = f.No, Made = f.Made, Own = true, Raw = raw, Row = f.Row, Why = why };
+    }
+
+    static NumberFound Printed(Sheet s, ReaderMemory memory, CodeFacts codes, string content, TotalFound total, DayFound day)
     {
         // A paper seen before has the number it was given then (its place may have been learned since).
         if (s.Exact && memory.Seen.FirstOrDefault(p => p.Paper == content) is { } seen)
@@ -121,7 +182,8 @@ internal static class NumberReader
         // A barcode or a tax code that is also printed.
         if (!all.Any(c => c.Order) && all.Where(c => c.Rank > -1 && c.Coded).OrderByDescending(c => c.Rank).FirstOrDefault() is { } coded) return Found(coded, true, "printed and in a code");
         // On a picture its label may be misread: a number that nothing explains may be the invoice's, so none is made with certainty.
-        bool unread = !s.Exact && all.Any(c => c.Rank > -1 && c.Text.Count(char.IsDigit) >= 3);
+        // So on any paper is a number that may be another's: it grows with the next sale, or stays and is none.
+        bool unread = all.Any(c => c.Open && !(OwnNames && s.Exact) || !s.Exact && c.Rank > -1 && c.Text.Count(char.IsDigit) >= 3);
         return Made(content, unread ? "a number whose label was not read" : "no number printed", s, total, day, memory.Numbered >= 3 || taught != null, unread);
     }
 
@@ -131,7 +193,7 @@ internal static class NumberReader
 
     static NumberFound Made(string content, string why, Sheet s, TotalFound total, DayFound day, bool missing = false, bool unread = false) => new()
     {
-        No = "M" + content, Made = true, Missing = missing, Why = why + (missing ? ", though this shop's papers have one" : ""),
+        No = "M" + content, Made = true, Missing = missing, Unread = unread, Why = why + (missing ? ", though this shop's papers have one" : ""),
         Certain = !missing && !unread && (s.Exact || total.Certain && day.HasTime),
     };
 
@@ -170,6 +232,7 @@ internal static class NumberReader
                 bool fromAbove;
                 int first = k;
                 (c.Rank, fromAbove) = Rank(s, i, k);
+                if (c.Rank == Apart) (c.Rank, c.Open) = (c.Text.Count(char.IsDigit) >= 4 ? 0.9 : -1, c.Text.Count(char.IsDigit) >= 4);
                 if (c.Rank >= 2 && !fromAbove && t.Kind == TokenKind.Number)
                     for (; k + 1 < row.Tokens.Count && Continues(row.Tokens, k + 1); k++) c.Token = Joined(c.Token, row.Tokens[k + 1]);
                 // «No 7» among the items is a remark. «Gift voucher 95250» under a total of 95250 is an amount.
@@ -218,6 +281,9 @@ internal static class NumberReader
     };
 
     public static string Plain(string s) => new(s.Where(char.IsLetterOrDigit).Select(char.ToUpperInvariant).ToArray());
+
+    /// <summary>What Worth says of a bare «No» that stands apart from another number's label on its row.</summary>
+    const double Apart = 0.9;
 
     static (double rank, bool above) Rank(Sheet s, int r, int k)
     {
@@ -291,7 +357,7 @@ internal static class NumberReader
                 if (l.From > 0 && s.Rows[r].Tokens[l.From - 1] is { Kind: TokenKind.Word } name && name.Canon.Length > 2 && !hits.Any(h => h.From <= l.From - 1 && l.From - 1 <= h.To)) return 1;
                 // «Invoice ... No»: the word before it tells which number.
                 for (int i = hits.Count - 1; i >= 0; i--)
-                    if (hits[i].To < l.From) return hits[i].Role is Role.InvoiceNo or Role.InvoiceWord or Role.Check ? 4 : hits[i].Role is Role.ReceiptWord or Role.ReceiptNo ? 3 : hits[i].Role is Role.Other or Role.Date ? -1 : 1;
+                    if (hits[i].To < l.From) return hits[i].Role is Role.InvoiceNo or Role.InvoiceWord or Role.Check ? 4 : hits[i].Role is Role.ReceiptWord or Role.ReceiptNo ? 3 : hits[i].Role is Role.Other or Role.Date ? Gap(s.Rows[r], hits[i], l) ? Apart : -1 : 1;
                 double t = Title(s, r);
                 if (t > 0) return t;
                 // «NO. 009399/SARI/01» alone on its row, or beside the date: not a street's number.
@@ -300,6 +366,13 @@ internal static class NumberReader
             case Role.Refund or Role.Policy or Role.Copy or Role.CustomerCopy or Role.Incl or Role.Excl or Role.None: return 0;
             default: return -1;
         }
+    }
+
+    /// <summary>A column's white between two labels of one row, and no number of the first one's in between.</summary>
+    static bool Gap(TextRow row, Hit a, Hit b)
+    {
+        Token x = row.Tokens[a.To], y = row.Tokens[b.From];
+        return Math.Max(y.X - x.Right, x.X - y.Right) > 3 * Math.Max(x.Height, y.Height) && !row.Tokens.Skip(a.To + 1).Take(b.From - a.To - 1).Any(t => t.Kind is TokenKind.Number or TokenKind.Code or TokenKind.Word);
     }
 
     /// <summary>A bare «No:» right under «فاتورة ضريبية»: the invoice's number.</summary>

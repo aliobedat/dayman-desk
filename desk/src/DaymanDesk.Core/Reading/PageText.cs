@@ -194,7 +194,7 @@ internal static class PageText
         var all = new List<Piece>(runs.Count);
         foreach (var r in runs)
         {
-            string t = Fold(repair == null ? r.Text : repair(r.Text));
+            string t = Parted(Fold(repair == null ? r.Text : repair(r.Text)));
             if (t.Length > 400) t = t.Substring(0, 400); // no receipt has such a piece: garbage
             all.Add(Piece.Of(r, t, from.TryGetValue(r, out int pr) ? pr : 0));
         }
@@ -213,6 +213,17 @@ internal static class PageText
                 all.RemoveAt(i + 1);
             }
         return all;
+    }
+
+    static readonly Regex DateThenTimeRx = new(@"(?<![\d/.\-])(\d{1,2}[/\-.]\d{1,2}[/\-.](?:20\d{2}|\d{2}))(?=(?:[01]?\d|2[0-3]):[0-5]\d)", RegexOptions.Compiled);
+    static readonly Regex TimeThenDateRx = new(@"(?<![\d:])((?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?)(?=20\d{2}[/\-]\d{1,2}[/\-]\d{1,2}(?!\d)|\d{2}[/\-]\d{1,2}[/\-]20\d{2}(?!\d))", RegexOptions.Compiled);
+    static readonly Regex DotLeaderRx = new(@"(?<=\p{L}{4}\.)(?=\d+(?:,\d{3})*[.,]\d{2,3}(?!\d))", RegexOptions.Compiled);
+
+    /// <summary>What a narrow paper sets without a blank: «29/04/2613:15», «16:02:522026/03/23», «TOTAL.7.400».</summary>
+    static string Parted(string s)
+    {
+        if (s.IndexOf(':') > 0) s = TimeThenDateRx.Replace(DateThenTimeRx.Replace(s, "$1 "), "$1 ");
+        return s.IndexOf('.') > 0 ? DotLeaderRx.Replace(s, " ") : s;
     }
 
     static bool IsRtl(char c) => (c >= '\u0590' && c <= '\u08FF') || (c >= '\uFB1D' && c <= '\uFEFC');

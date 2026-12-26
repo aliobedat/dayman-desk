@@ -218,6 +218,7 @@ public sealed class Bench
             int n = firsts.Count(f => f >= from && f <= to);
             Out.WriteLine($"  {name,-10} {n,6} {Count.Pc(n, firsts.Count),7}");
         }
+        Setups(all);
         Out.WriteLine("right and certain by the n-th paper of a shop");
         var line = new StringBuilder("  ");
         for (int i = 0; i < Papers; i += Papers > 24 ? Papers / 12 : 1)
@@ -272,6 +273,48 @@ public sealed class Bench
         bool bad = rate > Limit;
         Out.WriteLine(bad ? $"FAILED: {rate.ToString("0.000", CultureInfo.InvariantCulture)}% of the QRs are wrong, the limit is {Limit.ToString(CultureInfo.InvariantCulture)}%" : "OK");
         return bad ? 1 : 0;
+    }
+
+    static List<Verdict> Sales(ShopResult s) => s.Papers.Where(v => v.Truth is { Kind: Kind.Sale, Old: false, Reprint: false }).ToList();
+
+    /// <summary>
+    /// What the owner sees at setup, shop by shop: by its n-th sale, how many shops had their first right QR, how many had one on
+    /// at least 8 of 10 sales from there on, and how many had seen a wrong one. Then why the shops with none at all had none.
+    /// </summary>
+    void Setups(List<ShopResult> all)
+    {
+        Out.WriteLine();
+        Out.WriteLine($"setup, by shop ({all.Count})                      first QR    works after    saw a wrong one");
+        foreach (int n in new[] { 1, 2, 5, 10 })
+        {
+            var some = all.Select(Sales).ToList();
+            int first = some.Count(v => v.Take(n).Any(x => x.Right)), wrong = some.Count(v => v.Take(n).Any(x => x.Bad != Bad.None));
+            var on = some.Where(v => v.Count > n).ToList();
+            int works = on.Count(v => v.Skip(n).Count(x => x.Right) >= 0.8 * (v.Count - n) && v.All(x => x.Bad == Bad.None));
+            Out.WriteLine($"  after {n,2} sales {"",24} {first,5} {Count.Pc(first, all.Count),7}  {works,5} {Count.Pc(works, on.Count),7}  {wrong,5}");
+        }
+        var never = all.Where(s => !Sales(s).Any(v => v.Right)).ToList();
+        if (never.Count == 0) return;
+        Out.WriteLine("shops with no QR at all, and what each sale missed");
+        foreach (var s in never)
+            Out.WriteLine($"  {s.Seed} {s.Family} {s.Country} {s.Way}: " + string.Join(", ", Sales(s).GroupBy(Why).OrderByDescending(g => g.Count()).Select(g => $"{g.Count()} x {g.Key}")));
+        Out.WriteLine("every sale without a QR, by what it missed");
+        var none = all.SelectMany(Sales).Where(v => !v.Right).ToList();
+        foreach (var g in none.GroupBy(Why).OrderByDescending(g => g.Count())) Out.WriteLine($"  {g.Key,-46} {g.Count(),6} {Count.Pc(g.Count(), none.Count),7}");
+    }
+
+    /// <summary>The first thing that kept a sale from its QR.</summary>
+    static string Why(Verdict v)
+    {
+        var r = v.Read;
+        if (v.Bad != Bad.None) return "WRONG " + v.Bad;
+        if (r.Total == null && r.InvoiceNo == null) return "nothing read";
+        if (r.TotalWhy.Contains("do not agree") || r.InvoiceWhy.Contains("do not agree")) return (v.TotalTrue ? "" : "total misread, ") + (v.NumberTrue ? "" : "number misread, ") + "two readings do not agree";
+        bool total = r.TotalCertain, number = r.InvoiceCertain;
+        string t = total ? "" : v.TotalTrue ? "total true, not proven" : r.Total == null ? "no total" : "total misread", n = number ? "" : r.InvoiceMade ? v.Truth.Numbers.Count == 0 ? "no number printed, not sure of it" : "number not found" : v.NumberTrue ? "number true, not sure" : "number misread";
+        if (t != "" && n != "") return t + " + " + n;
+        if (t + n != "") return t + n;
+        return r.Old ? "taken for an old one" : r.Kind != PaperKind.Sale ? "taken for " + r.Kind : r.Certain ? "certain, one reading in doubt" : "other";
     }
 
     void Table(string name, List<ShopResult> all, Func<ShopResult, IEnumerable<string>> of)

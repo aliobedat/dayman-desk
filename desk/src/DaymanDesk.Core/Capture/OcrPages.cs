@@ -47,7 +47,7 @@ public static class OcrPages
         var best = sure[0];
         readings.Remove(best.Page);
         readings.Insert(0, best.Page);
-        if ((sure.Count > 1 || best.Says.Clear) && sure.All(x => x.Says.Total == best.Says.Total && x.Says.InvoiceNo == best.Says.InvoiceNo)) return best.Says;
+        if ((sure.Count > 1 || best.Says.Clear) && sure.All(x => x.Says.Total == best.Says.Total && (x.Says.InvoiceNo == best.Says.InvoiceNo || NumberReader.OwnNames && (x.Says.InvoiceMade || best.Says.InvoiceMade)))) return best.Says;
         return new ReadResult
         {
             Kind = best.Says.Kind, Total = best.Says.Total, TotalRow = best.Says.TotalRow, InvoiceNo = best.Says.InvoiceNo, InvoiceRow = best.Says.InvoiceRow,

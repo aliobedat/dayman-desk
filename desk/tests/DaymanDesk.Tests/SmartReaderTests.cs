@@ -760,6 +760,82 @@ public static class SmartReaderTests
         Assert.Equal(before, JsonSerializer.Serialize(m), "Read never changes the memory");
     }
 
+    /// <summary>«NO 53430» in the next column of the cashier's row: the cashier's number, or the sale's. What grows is the sale's.</summary>
+    static ReceiptPage Beside(string no, string total, string time, bool exact = true) => new(new[]
+    {
+        new TextRun("زعتر الجبل", 200, 0, 150, 20), new TextRun("25/12/2026", 420, 30, 100, 20), new TextRun(time, 100, 30, 60, 20),
+        new TextRun("الرقم الضريبي", 440, 60, 100, 20), new TextRun("18094031", 100, 60, 90, 20), new TextRun("الكاشير", 470, 90, 60, 20), new TextRun("NO", 180, 90, 25, 20), new TextRun(no, 100, 90, 60, 20),
+        new TextRun("قهوة", 450, 120, 50, 20), new TextRun(total, 100, 120, 60, 20), new TextRun("المجموع", 450, 150, 70, 20), new TextRun(total, 100, 150, 60, 20), new TextRun("المدفوع", 450, 180, 70, 20), new TextRun(total, 100, 180, 60, 20),
+    }, exact ? "emf" : "ocr", exact, 576);
+
+    public static void TestANumberBesideTheCashierIsTheSalesOnceItGrows()
+    {
+        var m = new ReaderMemory { Decimals = 3 };
+        string[] totals = { "2.540", "7.000", "4.500", "9.250" };
+        for (int i = 0; i < 4; i++)
+        {
+            var page = Beside((53430 + i).ToString(), totals[i], "17:4" + i);
+            var r = SmartReader.Read(page, m, Now);
+            Assert.True(i < 2 ? !r.InvoiceCertain : r.Certain && r.InvoiceNo == (53430 + i).ToString(), $"paper {i + 1}: {r.InvoiceNo} {r.InvoiceCertain} {r.InvoiceWhy}");
+            SmartReader.Remember(page, r, m, Now);
+        }
+        // A cashier's own number stays the same: never the sale's.
+        m = new ReaderMemory { Decimals = 3 };
+        for (int i = 0; i < 4; i++)
+        {
+            var page = Beside("20715", totals[i % 3], "17:4" + i);
+            var r = SmartReader.Read(page, m, Now);
+            Assert.True(r.InvoiceNo != "20715", "the cashier's number taken on paper " + (i + 1));
+            SmartReader.Remember(page, r, m, Now);
+        }
+    }
+
+    public static void TestWhatIsSetWithoutABlank()
+    {
+        foreach (var (line, hour) in new[] { ("Date 25/12/2618:05", 18), ("18:05:5225/12/2026", 18), ("Date 25/12/202618:05", 18), ("Date 2026-Dec-25 18:05", 18) })
+        {
+            var r = Read(Page("Invoice No 77", line, "Tea   2.500", "TOTAL.2.500", "CASH.10.000", "CHANGE.7.500"), new ReaderMemory { Decimals = 3 });
+            Assert.True(r.Certain && r.Total == 2.5m && r.PrintedTime?.Hour == hour && r.PrintedTime?.Date == new DateTime(2026, 12, 25), $"{line}: {r.Kind} {r.Total} {r.TotalCertain} {r.InvoiceCertain} {r.TotalWhy} {r.InvoiceNo} {r.InvoiceWhy} {r.Old} {r.PrintedTime}");
+        }
+        // The only time of the paper stands under its own label, far from the day.
+        var far = Read(Page("Pine Hardware", "TIME 6:05 PM", "SHIFT 1", "CUSTOMER ID 45492", "TILL 2", "INVOICE DATE 25/12/2026", "Tea   2.500", "TOTAL   2.500", "CASH   2.500"));
+        Assert.True(far.PrintedTime == new DateTime(2026, 12, 25, 18, 5, 0), "time " + far.PrintedTime);
+    }
+
+    public static void TestADinarWithoutDecimalsIsNeverHalved()
+    {
+        var r = Read(Ocr("رقم الفاتورة ٧٧", "25/12/2026 18:00", "سلك  ٣٦.٠٠", "قلم  ١٤٫٥٠٠", "المجموع ٥٠٫٥٠٠ IQD", "المدفوع ٥٠٫٥٠٠ IQD"), new ReaderMemory { Decimals = 3 });
+        Assert.True(!r.TotalCertain || r.Total == 50500, $"{r.Total} {r.TotalWhy}");
+    }
+
+    public static void TestAShopCalledKitchen()
+    {
+        Assert.True(Read(Page("Pine Hill Kitchen", "Invoice No 77", "25/12/2026 18:00", "Tea   0.250", "Total Due   0.250", "Credit Card   0.250")).Kind == PaperKind.Sale, "its name makes no kitchen ticket");
+        Assert.True(!Read(Page("KITCHEN ORDER", "Order 77", "25/12/2026 18:00", "2 x Tea   0.250")).Certain, "a ticket for the cook");
+    }
+
+    /// <summary>The program's own mark for a sale whose number is in doubt (off unless Ali decides): one sale, one name.</summary>
+    public static void TestOwnMarkNamesASaleOnce()
+    {
+        ReadResult Next(ReaderMemory m, ReceiptPage p) { var r = SmartReader.Read(p, m, Now); SmartReader.Remember(p, r, m, Now); return r; }
+        ReceiptPage Pic(string no, string total, string time) => Beside(no, total, time, exact: false);
+        Assert.True(!Next(new ReaderMemory { Decimals = 3 }, Pic("53430", "2.540", "17:41")).Certain, "off: no number, no QR");
+        SmartReader.OwnNames = true;
+        try
+        {
+            var m = new ReaderMemory { Decimals = 3 };
+            var a = Next(m, Pic("53430", "2.540", "17:41"));
+            Assert.True(a.Certain && a.InvoiceMade, "a proven total and its minute: " + a.InvoiceWhy);
+            Assert.Equal(a.InvoiceNo, Next(m, Pic("53430", "2.540", "17:41")).InvoiceNo);
+            Assert.True(!Next(m, Pic("53430", "2.540", "17:55")).Certain, "a reprint with a new time never gets a second QR");
+            Assert.True(!Next(m, Pic("S3430", "2.540", "17:58")).Certain, "nor one that reads otherwise");
+            var other = Next(m, Pic("53431", "7.000", "17:59"));
+            Assert.True(other.Certain && other.InvoiceNo != a.InvoiceNo, "another sale: " + other.InvoiceWhy);
+            Assert.True(!Next(new ReaderMemory { Decimals = 3 }, Pic("53430", "2.540", "")).Certain, "the total alone names nothing");
+        }
+        finally { SmartReader.OwnNames = false; }
+    }
+
     public static void TestLongPaperIsFast()
     {
         var lines = new List<string> { "Invoice No 77", "25/12/2026 18:00" };

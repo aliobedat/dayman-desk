@@ -110,7 +110,8 @@ internal static class PaperReader
         if (report >= 2 && !(report == 2 && total.Certain && s.Lines > 0) || Reports(s, known) >= 3) return PaperKind.Report;
         if (!money) return kitchen ? PaperKind.Kitchen : PaperKind.Other;
         if (prebill || check && !paid) return PaperKind.PreBill;
-        if (kitchen && !proven) return PaperKind.Kitchen;
+        // («Pine Hill Kitchen» is a shop's name: a ticket for the cook tells no payment.)
+        if (kitchen && !proven && !paid) return PaperKind.Kitchen;
         if (voucher || slip >= 2 && !proven) return PaperKind.Other;
         return total.Best != null && total.Value > 0 ? PaperKind.Sale : PaperKind.Unknown;
     }
@@ -118,7 +119,7 @@ internal static class PaperReader
     // ---- The day ----
 
     static readonly Regex DateRx = new(@"(?<![\d./\-])(\d{1,4})([-/.])(\d{1,2})\2(\d{1,4})(?![\d/]|[.\-]\d(?!\d?:))", RegexOptions.Compiled);
-    static readonly Regex NamedRx = new(@"(?<!\d)(\d{1,2})[ \-/.,]{0,3}(\p{L}[\p{L}\p{M}]{2,12}(?: ا\p{L}{3,5})?)[ \-/.,']{0,3}(\d{4}|\d{2})(?!\d)|(\p{L}{3,10})[ .\-]{1,2}(\d{1,2}),? {1,2}(\d{4})(?!\d)", RegexOptions.Compiled);
+    static readonly Regex NamedRx = new(@"(?<!\d)(\d{1,2})[ \-/.,]{0,3}(\p{L}[\p{L}\p{M}]{2,12}(?: ا\p{L}{3,5})?)[ \-/.,']{0,3}(\d{4}|\d{2})(?!\d)|(\p{L}{3,10})[ .\-]{1,2}(\d{1,2}),? {1,2}(\d{4})(?!\d)|(?<!\d)(20\d{2})[\-/. ](\p{L}{3,10})[\-/. ](\d{1,2})(?!\d)", RegexOptions.Compiled);
     static readonly Regex TimeRx = new(@"(?<![\d:.])(\d{1,2}):(\d{2})(?::\d{2})?(?:\.\d+)?\s*([AaPp]\.?\s?[Mm]\b|صباحا|مساء|ص(?!\p{L})|م(?!\p{L}))?", RegexOptions.Compiled);
 
     /// <summary>Months by the first letters that tell them apart, 12 for each language, as PageText folds them.</summary>
@@ -183,14 +184,26 @@ internal static class PaperReader
         {
             var m = TimeRx.Matches(s.Rows[r].Text).Cast<Match>().OrderBy(x => r == pick.Row && x.Index < pick.At ? 1 : 0).FirstOrDefault(x => int.Parse(x.Groups[1].Value, CultureInfo.InvariantCulture) < 24 && int.Parse(x.Groups[2].Value, CultureInfo.InvariantCulture) < 60);
             if (m == null) continue;
-            int h12 = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
-            string half = m.Groups[3].Value.ToLowerInvariant();
-            if (half.Length > 0 && h12 <= 12) h12 = h12 % 12 + (half[0] is 'p' or 'م' ? 12 : 0);
-            day.Time = best.AddHours(h12).AddMinutes(int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture));
+            day.Time = best + At(m)!.Value;
             day.HasTime = true;
             break;
         }
+        // «Time 3:26 PM» on a row further away: the only time of the paper, under its own label.
+        if (!day.HasTime && !copy)
+        {
+            var times = Enumerable.Range(0, s.Rows.Count).SelectMany(r => TimeRx.Matches(s.Rows[r].Text).Cast<Match>().Select(m => (r, m))).ToList();
+            if (times.Count == 1 && times[0] is var (row, one) && !Print(row) && s.Hits[row].Any(h => h.Role == Role.Date) && !s.Hits[row].Any(h => h.Role is Role.Policy or Role.Points or Role.Discount) && At(one) is { } at) { day.Time = best + at; day.HasTime = true; }
+        }
         return day;
+    }
+
+    static TimeSpan? At(Match m)
+    {
+        int hour = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture), minute = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
+        string half = m.Groups[3].Value.ToLowerInvariant();
+        if (hour > 23 || minute > 59) return null;
+        if (half.Length > 0 && hour <= 12) hour = hour % 12 + (half[0] is 'p' or 'م' ? 12 : 0);
+        return new TimeSpan(hour, minute, 0);
     }
 
     /// <summary>What three numbers may mean as a day: the usual order first. Hijri, Persian and Buddhist years are turned into ours.</summary>
@@ -225,10 +238,11 @@ internal static class PaperReader
     static List<DateTime> Named(Match m)
     {
         var r = new List<DateTime>();
-        bool first = m.Groups[1].Success;
-        string name = (first ? m.Groups[2] : m.Groups[4]).Value.ToLowerInvariant();
-        int day = int.Parse((first ? m.Groups[1] : m.Groups[5]).Value, CultureInfo.InvariantCulture);
-        string y = (first ? m.Groups[3] : m.Groups[6]).Value;
+        // «25 Dec 2026», «Dec 25, 2026», «2026-Dec-25».
+        var (d0, n0, y0) = m.Groups[1].Success ? (1, 2, 3) : m.Groups[4].Success ? (5, 4, 6) : (9, 8, 7);
+        string name = m.Groups[n0].Value.ToLowerInvariant();
+        int day = int.Parse(m.Groups[d0].Value, CultureInfo.InvariantCulture);
+        string y = m.Groups[y0].Value;
         int year = int.Parse(y, CultureInfo.InvariantCulture);
         int j = Array.FindIndex(Jalali, n => name == n);
         if (j >= 0 && y.Length == 4 && year < 1500) { if (Make(year, j + 1, day, true) is { } p) r.Add(p); return r; }
@@ -265,6 +279,12 @@ internal static class PaperReader
                 sb.Append('\n');
             }
         else sb.Append(total.Value).Append('|').Append(day.Time?.ToString("yyyyMMddHHmm", CultureInfo.InvariantCulture));
+        return Mark(sb.ToString());
+    }
+
+    /// <summary>A text as 10 letters and digits.</summary>
+    public static string Mark(string sb)
+    {
         ulong h64 = 14695981039346656037;
         for (int i = 0; i < sb.Length; i++) { h64 ^= sb[i]; h64 *= 1099511628211; }
         h64 ^= h64 >> 29;

@@ -84,6 +84,10 @@ public sealed class SeenPaper
     public string Day { get; set; } = "";
     public bool Made { get; set; }
     public bool Sure { get; set; }
+    /// <summary>Its total in thousandths, its printed day, and its number as it was read, sure or not.</summary>
+    public long Total { get; set; }
+    public string Date { get; set; } = "";
+    public string Raw { get; set; } = "";
 }
 
 /// <summary>A paper design this printer did not have before: another program of the same shop, or the old one after an update.</summary>
@@ -133,6 +137,9 @@ public sealed class ReaderMemory
 /// <summary>Desk 3: reads a receipt it has never seen, by its arithmetic, its layout and what changes between receipts.</summary>
 public static class SmartReader
 {
+    /// <summary>For the lab only: see NumberReader.OwnNames.</summary>
+    public static bool OwnNames { get => NumberReader.OwnNames; set => NumberReader.OwnNames = value; }
+
     /// <summary>How many papers a till remembers, to know a reprint of one.</summary>
     const int SeenPapers = 60;
     const int NumberPlaces = 40;
@@ -244,11 +251,12 @@ public static class SmartReader
         if (bare.SheetRow >= 0 && bare.Certain) Places.Learn(s, memory, bare.Value, bare.SheetRow);
         else if (bare.SheetRow >= 0 && !s.Habit.Unsure) Places.Guess(s, memory, bare.Value, bare.SheetRow);
         LearnNumbers(r.Whole, r, memory);
-        if (r.Number.Made) { if (++memory.Unnumbered >= 5) memory.Numbered = 0; }
+        if (r.Number.Own) { }
+        else if (r.Number.Made) { if (++memory.Unnumbered >= 5) memory.Numbered = 0; }
         else if (memory.Seen.Count > 0 && memory.Seen[memory.Seen.Count - 1].No == r.Number.No) memory.Numbered = 0; // it did not change: no number of a sale
         else { memory.Numbered = Math.Min(memory.Numbered + 1, 50); memory.Unnumbered = 0; }
         if (r.Number.No != null)
-            memory.Seen.Add(new SeenPaper { Paper = r.Content, No = r.Number.No, Made = r.Number.Made, Sure = r.Number.Certain, Day = now.ToString("yyMMdd", CultureInfo.InvariantCulture) });
+            memory.Seen.Add(new SeenPaper { Paper = r.Content, No = r.Number.No, Made = r.Number.Made, Sure = r.Number.Certain, Total = r.Total.Certain ? r.Total.Value : 0, Date = r.Day.Time?.ToString("yyMMdd", CultureInfo.InvariantCulture) ?? "", Raw = r.Number.Raw, Day = now.ToString("yyMMdd", CultureInfo.InvariantCulture) });
         if (memory.Seen.Count > SeenPapers) memory.Seen.RemoveRange(0, memory.Seen.Count - SeenPapers);
         memory.Sales = Math.Min(memory.Sales + 1, 100);
     }
