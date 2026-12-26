@@ -86,6 +86,15 @@ public sealed class SeenPaper
     public bool Sure { get; set; }
 }
 
+/// <summary>A paper design this printer did not have before: another program of the same shop, or the old one after an update.</summary>
+public sealed class NewDesign
+{
+    public string Layout { get; set; } = "";
+    /// <summary>Different sales of this design, each certain by itself, whose number grew from one to the next.</summary>
+    public int Sales { get; set; }
+    public string LastNo { get; set; } = "";
+}
+
 /// <summary>What the reader learned from one printer's papers. Stored in config.json, so plain properties only.</summary>
 public sealed class ReaderMemory
 {
@@ -103,6 +112,8 @@ public sealed class ReaderMemory
     public List<LearnedNumber> Numbers { get; set; } = new();
     /// <summary>The last sale papers, newest last.</summary>
     public List<SeenPaper> Seen { get; set; } = new();
+    /// <summary>Designs that are not the shop's yet, newest last.</summary>
+    public List<NewDesign> Fresh { get; set; } = new();
     /// <summary>Headings that look like «no sale» on the papers the owner showed as his sales («DELIVERY ORDER»).</summary>
     public List<string> Headings { get; set; } = new();
     /// <summary>Sale papers learned (counted up to 100).</summary>
@@ -237,6 +248,41 @@ public static class SmartReader
             memory.Seen.Add(new SeenPaper { Paper = r.Content, No = r.Number.No, Made = r.Number.Made, Sure = r.Number.Certain, Day = now.ToString("yyMMdd", CultureInfo.InvariantCulture) });
         if (memory.Seen.Count > SeenPapers) memory.Seen.RemoveRange(0, memory.Seen.Count - SeenPapers);
         memory.Sales = Math.Min(memory.Sales + 1, 100);
+    }
+
+    /// <summary>Papers of a new design before it counts as the shop's own.</summary>
+    public const int NewDesignAfter = 3;
+
+    /// <summary>
+    /// A paper unlike the shop's receipts (Alike is low). A POS that was updated, or a second program on the same printer, prints
+    /// such papers all day; a supplier's invoice or a pay slip comes once. So a design becomes the shop's own only when its papers
+    /// carry the shop's own name as the known ones do, when each is a certain sale by itself, of this very minute, with a printed number,
+    /// and when that number grew by small steps over three of them. True when this paper made it so. Nothing else is learned here.
+    /// </summary>
+    public static bool Meet(ReceiptPage page, ReaderMemory memory, DateTime now)
+    {
+        try
+        {
+            var r = Reason(page, memory, now);
+            if (r == null || r.Kind != PaperKind.Sale || r.Day.Old || !r.Total.Certain || !r.Number.Certain || r.Number.Made || r.Number.No is not { } no || !Places.SameName(r.Sheet, memory)) return false;
+            // Printed the moment it was sold: pay slips and statements of the same shop carry a day at most.
+            if (!r.Day.HasTime || r.Day.Time is not { } t || Math.Abs((t.TimeOfDay - now.TimeOfDay).TotalMinutes) > 10) return false;
+            var d = memory.Fresh.FirstOrDefault(f => Places.Alike(r.Sheet, f.Layout) >= 0.6);
+            if (d == null)
+            {
+                memory.Fresh.Add(new NewDesign { Layout = Places.LayoutOf(r.Sheet), Sales = 1, LastNo = no });
+                while (memory.Fresh.Count > 4) memory.Fresh.RemoveAt(0);
+                return false;
+            }
+            if (no == d.LastNo) return false; // the same sale again
+            d.Sales = NumberCandidate.Growth(d.LastNo, no) is > 0 and <= 50 ? d.Sales + 1 : 1;
+            d.LastNo = no;
+            d.Layout = Places.Common(r.Sheet, d.Layout);
+            if (d.Sales < NewDesignAfter) return false;
+            memory.Fresh.Remove(d);
+            return Places.Adopt(r.Sheet, memory, r.Total);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { return false; }
     }
 
     /// <summary>A till whose clock is wrong prints every new sale the same number of days away, at the time of the day it is.</summary>

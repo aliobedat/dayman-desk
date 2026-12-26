@@ -90,6 +90,34 @@ public static class SmartReaderTests
         Assert.True(r.Certain, "barcode certain " + r.InvoiceWhy);
     }
 
+    /// <summary>«25,000», «25.000», «25,000.00», «٢٥٬٠٠٠»: what the marks mean is the shop's habit, told by its own paper.</summary>
+    public static void TestThousandsAndFractions()
+    {
+        // Iraq: no fractions, whichever mark parts the thousands.
+        foreach (var (a, b, t, paid, rest) in new[] { ("10,000", "15,000", "25,000", "50,000", "25,000"), ("10.000", "15.000", "25.000", "50.000", "25.000"), ("١٠٬٠٠٠", "١٥٬٠٠٠", "٢٥٬٠٠٠", "٥٠٬٠٠٠", "٢٥٬٠٠٠"), ("١٠,٠٠٠", "١٥,٠٠٠", "٢٥,٠٠٠", "٥٠,٠٠٠", "٢٥,٠٠٠") })
+        {
+            Sure(25000m, "7712", Page("مطعم دجلة", "فاتورة رقم 7712", "25/12/2026 18:00", "كباب  " + a, "مشويات  " + b, "المجموع الكلي  " + t + " د.ع", "نقدا  " + paid, "الباقي  " + rest), "iraq " + t);
+            Sure(25000m, "7712", Page("DIJLA GRILL", "Invoice No 7712", "25/12/2026 18:00", "Kebab  " + a, "Grill  " + b, "Total  " + t + " IQD", "Cash  " + paid, "Change  " + rest), "iraq in english " + t);
+        }
+        // Jordan: three decimals. The Emirates and Saudi Arabia: two.
+        Sure(25.000m, "7712", Page("مطعم الندى", "فاتورة رقم 7712", "25/12/2026 18:00", "كباب  10.000", "مشويات  15.000", "المجموع الكلي  25.000 د.أ", "نقدا  50.000", "الباقي  25.000"), "jordan");
+        Sure(25.000m, "7712", Page("مطعم الندى", "فاتورة رقم 7712", "25/12/2026 18:00", "كباب  ١٠٫٠٠٠", "مشويات  ١٥٫٠٠٠", "المجموع الكلي  ٢٥٫٠٠٠ دينار اردني", "نقدا  ٥٠٫٠٠٠", "الباقي  ٢٥٫٠٠٠"), "jordan, arabic digits");
+        Sure(25000.00m, "7712", Page("PALM JEWELS", "Tax Invoice 7712", "25/12/2026 18:00", "Ring  10,000.00", "Chain  15,000.00", "Total AED  25,000.00", "Visa  25,000.00"), "emirates");
+        Sure(26250.00m, "7712", Page("PALM JEWELS", "Tax Invoice 7712", "25/12/2026 18:00", "Ring  10,000.00", "Chain  15,000.00", "Sub Total  25,000.00", "VAT 5%  1,250.00", "Total AED  26,250.00", "Visa  26,250.00"), "emirates with tax");
+        Sure(1250.500m, "7712", Page("مطعم الندى", "فاتورة رقم 7712", "25/12/2026 18:00", "حجز قاعة  1,200.000", "ضيافة  50.500", "المجموع  1,250.500 JOD", "نقدا  1,250.500"), "jordan with thousands");
+        // No currency on the paper: the shop's own scale decides (the program starts with dinars of three decimals, and learns another).
+        var open = Page("GRILL", "Invoice No 7712", "25/12/2026 18:00", "Kebab  10,000", "Grill  15,000", "Total  25,000");
+        Sure(25000m, "7712", open, "no currency", new ReaderMemory { Decimals = 0 });
+        Sure(25.000m, "7712", open, "no currency, a shop in Jordan", new ReaderMemory { Decimals = 3 });
+    }
+
+    /// <summary>Every amount of the foot is told from the total, in either language.</summary>
+    public static void TestTheFootOfAReceipt()
+    {
+        Sure(27.840m, "7712", Page("مطعم الندى", "رقم الطلب 91", "فاتورة رقم 7712", "25/12/2026 18:00", "كباب  2  5.000  10.000", "مشويات  1  20.000  20.000", "المجموع الفرعي  30.000", "خصم 20%  6.000", "ضريبة المبيعات 16%  3.840", "الإجمالي  27.840", "المدفوع  50.000", "الباقي  22.160"), "arabic");
+        Sure(26.46m, "INV-7712", Page("PALM CAFE", "Order No 91", "Invoice No INV-7712", "25/12/2026 18:00", "Latte  2  9.00  18.00", "Cake  1  10.00  10.00", "Sub Total  28.00", "Discount  2.80", "VAT 5%  1.26", "Grand Total  26.46", "Cash  30.00", "Change  3.54"), "english");
+    }
+
     // ---- Traps ----
 
     public static void TestWordsThatLookLikeTheTotal()

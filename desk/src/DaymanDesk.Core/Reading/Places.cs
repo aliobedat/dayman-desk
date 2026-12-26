@@ -60,19 +60,62 @@ internal static class Places
         foreach (var row in s.Rows)
         {
             if (row.Static.Length < 3 || s.ByRow[row.Index].Any(a => a.Role == Role.None) || row.Index >= s.FirstItem && row.Index <= s.ItemsEnd && s.FirstItem >= 0) continue;
-            uint h = 2166136261;
-            foreach (char c in row.Static) { h ^= c; h *= 16777619; }
-            yield return (h % 1679616).ToString("x", System.Globalization.CultureInfo.InvariantCulture);
+            yield return Mark(row.Static);
         }
     }
 
-    static string LayoutOf(Sheet s) => string.Join(" ", Marks(s).Distinct().Take(16));
+    static string Mark(string text)
+    {
+        uint h = 2166136261;
+        foreach (char c in text) { h ^= c; h *= 16777619; }
+        return (h % 1679616).ToString("x", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>How much of a design's rows this paper has.</summary>
+    public static double Alike(Sheet s, string layout)
+    {
+        var there = layout.Split(' ');
+        var here = new HashSet<string>(Marks(s));
+        return there.Length == 0 ? 0 : (double)there.Count(here.Contains) / there.Length;
+    }
+
+    /// <summary>
+    /// A row above the items that says no word of receipts («مطعم الندى», not «فاتورة ضريبية» or «Tel») stands on the known papers
+    /// too: the shop's name or its address.
+    /// </summary>
+    public static bool SameName(Sheet s, ReaderMemory memory)
+    {
+        var known = new HashSet<string>(memory.Totals.Where(p => p.Taught || p.Wins >= 2).SelectMany(p => p.Layout.Split(' ')));
+        int head = s.FirstItem >= 0 ? s.FirstItem : s.Rows.Count / 3;
+        for (int r = 0; r < head && r < s.Rows.Count; r++)
+        {
+            var row = s.Rows[r];
+            if (row.Static.Count(char.IsLetter) < 5 || !known.Contains(Mark(row.Static))) continue;
+            var own = Enumerable.Range(0, row.Tokens.Count).Where(i => row.Tokens[i].Kind == TokenKind.Word && row.Tokens[i].Canon.Length >= 3 && !s.Hits[r].Any(h => h.From <= i && i <= h.To));
+            if (own.Any()) return true;
+        }
+        return false;
+    }
+
+    /// <summary>The place of this paper's proven total, known from now on as one that three sales had.</summary>
+    public static bool Adopt(Sheet s, ReaderMemory memory, TotalFound total)
+    {
+        if (total.SheetRow < 0) return false;
+        Learn(s, memory, total.Value, total.SheetRow);
+        foreach (var p in memory.Totals)
+            if (At(s, p) is { } a && a.Row == total.SheetRow && Alike(s, p.Layout) >= 0.6) { p.Wins = Math.Max(p.Wins, 2); return true; }
+        return false;
+    }
+
+    public static string LayoutOf(Sheet s) => string.Join(" ", Marks(s).Distinct().Take(16));
 
     /// <summary>What the paper has in common with those before: the names of its items fall out.</summary>
-    static string LayoutOf(Sheet s, LearnedPlace p)
+    static string LayoutOf(Sheet s, LearnedPlace p) => Common(s, p.Layout);
+
+    public static string Common(Sheet s, string layout)
     {
         var here = new HashSet<string>(Marks(s));
-        var both = p.Layout.Split(' ').Where(here.Contains).ToList();
+        var both = layout.Split(' ').Where(here.Contains).ToList();
         return both.Count >= 2 ? string.Join(" ", both) : LayoutOf(s);
     }
 

@@ -116,7 +116,7 @@ public sealed partial class DeskAgent
                 if (p.Read.Pictures is { } content && !result.Certain && !SaleLike(result))
                 {
                     var picture = new PaperRead { Why = p.Read.Why, Kind = ReceiptKind.Image };
-                    await ReadPictureAsync(picture, _ocr == null ? null : Render(content), printer).ConfigureAwait(false);
+                    await ReadPictureAsync(picture, Blind ? null : Render(content), printer).ConfigureAwait(false);
                     var seen = Judge(picture, printer);
                     if (SaleLike(seen)) (p.Read, result) = (picture, seen);
                 }
@@ -142,8 +142,14 @@ public sealed partial class DeskAgent
                 var placed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 var work = HandlePaperAsync(p, p.Read, result, printer, lane, placed);
                 await Task.WhenAny(work, placed.Task).ConfigureAwait(false);
-                // (Another document teaches nothing: a second one like it would then pass for the shop's own.)
-                if (p.Read.Page is { } page && !result.Unlike) Learn(printer, m => SmartReader.Remember(page, result, m, TillTime));
+                // (Another document teaches nothing: a second one like it would then pass for the shop's own. A new design of the shop's
+                // own receipt is told from it by the shop's name and by a number that grows from sale to sale.)
+                if (p.Read.Page is { } page)
+                {
+                    bool adopted = false;
+                    Learn(printer, m => { if (result.Unlike) adopted = SmartReader.Meet(page, m, TillTime); else SmartReader.Remember(page, result, m, TillTime); });
+                    if (adopted) { _log.Info("a new design of the shop's receipt is known now"); await ReportAsync("info", "other", "a new design of the shop's receipt is known now", force: true).ConfigureAwait(false); }
+                }
                 if (p.Read.Outlines is { } letters && result.Certain)
                 {
                     if (Trusted(printer)) _cfg.UpdateSoon(c => { if (c.Shapes.TryGetValue(printer, out var s)) s.Learn(letters, new[] { result.Total!.Value }); });
