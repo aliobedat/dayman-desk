@@ -69,6 +69,23 @@ total word in any of the lexicon's languages. Against: words for subtotal, tax, 
 - OCR pages (`Exact` false): one misread digit must never pass. Arithmetic and the expected next number may confirm a
   read, or repair one digit only when exactly one repair fits all equations; otherwise not certain.
 
+## Receipts that arrive as pictures (26 Dec 2026)
+- `PictureClean` takes away what is no letter: frames and table lines (also ones the text touches), a grey ground, dotted lines; white on
+  black becomes black on white, a row or one cell. `PictureText` finds rows and pieces from the ink itself (a till's picture is drawn by a
+  program: straight and clean) and `PrintLetters` reads each piece: a small network of our own (`letters.bin`, 300 KB, plain C#, no package,
+  no internet), trained on open fonts and invented text only (`tests/ReceiptLab/pictures/letters`, workflow `letters`).
+- A number is `Sure` when two looks agree, every digit is clear, no shape among them was left unread, and the equal shapes of the page were
+  read as one digit (`DigitShapes`). `Torn`: it may be a part of a number, never certain. Mixed codes with O, 0, I or 1 are not sure.
+  One reading whose total and number are sure is enough (`ReadResult.Clear`); else Tesseract must say the same.
+- `DigitMemory`: the digits of a proven total are remembered per printer.
+- `CodeReader` decodes QR, Code 128 and Code 39 (bitmap, drawn squares, ESC/POS commands). Text for `TaxCodes` only: no link is opened, and a
+  code alone never makes a sale. The JoFotara layout is not published: a real one is needed.
+- `SmartReader.Meet`: a new design of the shop is adopted after three certain sales with its name, printed that minute, with a growing number.
+- Measured on 60 invented shops and fonts never used in development (720 pictures): right 23.8% before, 61.0% now; wrong among the certain
+  9.8% before, 0.53% now. With perfect letters the reader itself reaches about 91% on such shops (`-truth`): the rest is the letters.
+- PaddleOCR (PP-OCRv5 Arabic) against ours on the same pieces: Latin numbers 100 / 96.6%, Arabic words 52 / 79%, Arabic digits 41 / 75%. Not taken.
+- Weak: Arabic digits, pale print, letters the printer doubles.
+
 ## D3-2 Capture
 - `DeskConfig.Listen` switches a shop from ports to listening; `Runtime.Listen()` moves it (its printers go back to their own
   ports first). Off by default: a shop on ports keeps the old path, unchanged.
