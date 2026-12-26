@@ -39,7 +39,7 @@ static class AutoUpdate
             {
                 if (w.Item1 == c.UpdateVersion && File.Exists(w.Item2))
                 {
-                    if (Updater.Idle(rt.Server.OpenConnections, rt.Server.LastJobAt, now)) rt.RaiseUpdateReady(w.Item1, w.Item2);
+                    if (Updater.Idle(rt.Server.OpenConnections, rt.LastJobAt, now)) rt.RaiseUpdateReady(w.Item1, w.Item2);
                     else Interlocked.CompareExchange(ref _waiting, w, null);
                     return;
                 }
@@ -64,7 +64,7 @@ static class AutoUpdate
             }
             if (c.UpdateBadVersion == c.UpdateVersion && c.UpdateBadUntil > now) return;
             if (c.UpdateLastAttempt is { } last && now - last < Updater.AttemptEvery && now >= last) return;
-            if (!Updater.Idle(rt.Server.OpenConnections, rt.Server.LastJobAt, now)) return;
+            if (!Updater.Idle(rt.Server.OpenConnections, rt.LastJobAt, now)) return;
             string v = c.UpdateVersion, url = c.UpdateUrl;
             rt.Cfg.Update(x => x.UpdateLastAttempt = now);
             var dir = Path.Combine(Runtime.DataDir, "update");
@@ -116,7 +116,7 @@ static class AutoUpdate
     /// </summary>
     public static bool Apply(Runtime rt, string v, string newExe)
     {
-        if (!Updater.Idle(rt.Server.OpenConnections, rt.Server.LastJobAt, DateTimeOffset.Now))
+        if (!Updater.Idle(rt.Server.OpenConnections, rt.LastJobAt, DateTimeOffset.Now))
         {
             // WO-116b: the verified file is kept; the next heartbeat applies it once no job came for 3 minutes.
             rt.Log.Info("update: busy printing, applied at the next idle moment");

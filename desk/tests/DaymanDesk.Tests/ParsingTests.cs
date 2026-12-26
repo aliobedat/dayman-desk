@@ -468,7 +468,8 @@ public static class NonSaleTests
         public string[] Lines = Array.Empty<string>();
         public Task<IReadOnlyList<OcrLine>?> ReadAsync(MonoBitmap image) =>
             Task.FromResult<IReadOnlyList<OcrLine>?>(Lines.Select((t, i) => new OcrLine(t, i * 10, i * 10 + 8)).ToList());
-        public Task<string?> ReadLineAsync(MonoBitmap crop, string allowedChars) => Task.FromResult<string?>(null);
+        public Task<IReadOnlyList<OcrLine>?> ReadBlockAsync(MonoBitmap image) => Task.FromResult<IReadOnlyList<OcrLine>?>(null); // WO-139: no block read
+        public Task<string?> ReadLineAsync(MonoBitmap crop, string allowedChars) => Task.FromResult(PerfectLine.Of(Lines, allowedChars));
         public string? LanguageTag => "test";
     }
 
@@ -614,14 +615,20 @@ public static class MissTests
     {
         public string? Failure => null;
         public Func<int, string[]?> ByHeight = _ => null;
-        public Task<IReadOnlyList<OcrLine>?> ReadAsync(MonoBitmap image) =>
-            Task.FromResult<IReadOnlyList<OcrLine>?>((ByHeight(image.Width > 576 ? image.Height / 2 : image.Height) ?? Array.Empty<string>())
-                .Select((t, i) => new OcrLine(t, i * 10, i * 10 + 8)).ToList());
-        public Task<string?> ReadLineAsync(MonoBitmap crop, string allowedChars) => Task.FromResult<string?>(null);
+        IReadOnlyList<string>? _last;
+        public Task<IReadOnlyList<OcrLine>?> ReadAsync(MonoBitmap image)
+        {
+            var r = ByHeight(image.Width > 576 ? image.Height / 2 : image.Height);
+            if (r != null && image.Height >= 100) _last = r;
+            return Task.FromResult<IReadOnlyList<OcrLine>?>((r ?? Array.Empty<string>()).Select((t, i) => new OcrLine(t, i * 10, i * 10 + 8)).ToList());
+        }
+        public Task<IReadOnlyList<OcrLine>?> ReadBlockAsync(MonoBitmap image) => Task.FromResult<IReadOnlyList<OcrLine>?>(null); // WO-139: no block read
+        public Func<string, string?>? Line; // WO-139: a row read other than the page's value
+        public Task<string?> ReadLineAsync(MonoBitmap crop, string allowedChars) => Task.FromResult(Line != null ? Line(allowedChars) : PerfectLine.Of(_last, allowedChars));
         public string? LanguageTag => "test";
     }
 
-    static (DeskAgent, FakeHandler) PageAgent(PageOcr ocr)
+    static (DeskAgent, FakeHandler) PageAgent(PageOcr ocr, Action<ConfigStore>? config = null)
     {
         var dir = Tmp.Dir();
         var http = new FakeHandler();
@@ -630,6 +637,7 @@ public static class MissTests
             : FakeHandler.Json(200, "{}");
         var cfg = new ConfigStore(Path.Combine(dir, "config.json"));
         cfg.Update(c => { c.DeviceToken = "tok"; c.SamplesSent = DeskAgent.FirstSamples; c.FieldsConfirmed = true; c.ClaimBase = "https://daymanjo.com/c/shop/s/"; });
+        config?.Invoke(cfg);
         var agent = new DeskAgent(cfg, new DeskApiClient(new HttpClient(http), "https://t/api/desk"), new OfflineQueue(Path.Combine(dir, "q.json")),
             new RollingLog(Path.Combine(dir, "logs")), (_, _) => true, "2.5.0", () => DateTimeOffset.Parse("2026-12-11T18:00:00+03:00"), ocr);
         return (agent, http);
@@ -650,6 +658,50 @@ public static class MissTests
         Assert.Equal(1, sent.Count, "one registration");
         Assert.True(sent[0].Contains("\"invoiceNo\":\"26515\"") && sent[0].Contains("\"amount\":\"12.750\""), "joined values: " + sent[0]);
         Assert.True(r[0].NonReceipt && r[0].Status.Contains("الصفحة الأولى"), "page 1: " + r[0].Status);
+    }
+
+    public static async Task TestBrowserPagesMisreadRegistersNothing()
+    {
+        // WO-139: each page found one field; every read but the page read gives another value (26516 / 12.150): the
+        // pages still join, and nothing registers (each page's one field is re-read with the 2-of-3 rule).
+        var ocr = new PageOcr
+        {
+            ByHeight = h => h == 1600 ? new[] { "سوبرماركت النور", "رقم الفاتورة: 26515", "خبز عربي 1 0.700" }
+                : h == 400 ? new[] { "حليب 1 12.050", "الإجمالي: 12.750 د.أ" } : new[] { "رقم الفاتورة: 26516", "الإجمالي: 12.150 د.أ" },
+            Line = chars => chars.Contains('A') ? "26516" : "12.150",
+        };
+        var (agent, http) = PageAgent(ocr);
+        var p1 = agent.ProcessJobAsync(Picture(1600), 5, 1, printer: "POS");
+        await Task.Delay(300);
+        var p2 = agent.ProcessJobAsync(Picture(400), 5, 2, printer: "POS");
+        var r = await Task.WhenAll(p1, p2);
+        Assert.Equal(0, Sent(http).Count, "a misread page registers nothing: " + string.Join(" | ", Sent(http)));
+        Assert.True(r[0].NonReceipt, "page 1 still joined: " + r[0].Status);
+    }
+
+    public static async Task TestFieldsConfirmedDuringOcrRegisterNothing()
+    {
+        // WO-139: the owner confirms the fields while a receipt is read: the values the newer config extracts (5120) were
+        // never re-read; only the values ReadTwiceAsync verified (26515 / 4.000) may register.
+        var page = new[] { "رقم الطلب: 5120", "رقم الفاتورة: 26515", "الإجمالي: 4.000 د.أ" };
+        ConfigStore? cfg = null;
+        var ocr = new PageOcr { ByHeight = h => h == 600 ? page : null };
+        ocr.Line = chars =>
+        {
+            cfg!.Update(c => c.LearnedInvoice = ReceiptExtractor.LearnInvoice(page, 0)!.Value.field);
+            return chars.Contains('A') ? "26515" : "4.000";
+        };
+        var (agent, http) = PageAgent(ocr, c => cfg = c);
+        Assert.Equal("26515", ReceiptExtractor.Extract(page, ocr: true).InvoiceNo, "before the confirmation");
+        Assert.Equal("5120", ReceiptExtractor.Extract(page, ReceiptExtractor.LearnInvoice(page, 0)!.Value.field, null, ocr: true).InvoiceNo, "after it");
+        await agent.ProcessJobAsync(Picture(600), 5, 1, printer: "POS");
+        Assert.Equal(0, Sent(http).Count, "an unverified value registers nothing: " + string.Join(" | ", Sent(http)));
+
+        // Control: without the confirmation during the OCR, the verified values register.
+        ocr.Line = chars => chars.Contains('A') ? "26515" : "4.000";
+        var (agent2, http2) = PageAgent(ocr);
+        await agent2.ProcessJobAsync(Picture(600), 5, 1, printer: "POS");
+        Assert.True(Sent(http2).Count == 1 && Sent(http2)[0].Contains("\"invoiceNo\":\"26515\""), "verified values register: " + string.Join(" | ", Sent(http2)));
     }
 
     public static async Task TestNoInstantQrBetweenBrowserPages()
@@ -781,7 +833,9 @@ public static class MissTests
                 : new[] { new OcrLine("رقم الفاتورة: 26515", 10, 30) };                 // the header band read alone
             return Task.FromResult<IReadOnlyList<OcrLine>?>(r);
         }
-        public Task<string?> ReadLineAsync(MonoBitmap crop, string allowedChars) => Task.FromResult<string?>(null);
+        // WO-139: the rows read again on their own read right.
+        public Task<IReadOnlyList<OcrLine>?> ReadBlockAsync(MonoBitmap image) => Task.FromResult<IReadOnlyList<OcrLine>?>(null); // WO-139: no block read
+        public Task<string?> ReadLineAsync(MonoBitmap crop, string allowedChars) => Task.FromResult<string?>(allowedChars.Contains('A') ? "26515" : "12.750");
         public string? LanguageTag => "test";
     }
 
@@ -790,7 +844,7 @@ public static class MissTests
         var m = new MonoBitmap(576, 400);
         var rnd = new Random(3);
         for (int y = 0; y < 340; y++) for (int x = 0; x < 576; x++) if (rnd.Next(5) == 0) m.Pixels[y * 576 + x] = 1;
-        var (first, second) = await OcrText.ReadTwiceAsync(new HeaderLostOcr(), m, null, null);
+        var (first, second, _) = await OcrText.ReadTwiceAsync(new HeaderLostOcr(), m, null, null);
         var a = ReceiptExtractor.Extract(first!, ocr: true);
         var b = ReceiptExtractor.Extract(second!, ocr: true);
         Assert.Equal("26515", a.InvoiceNo, "header read alone");

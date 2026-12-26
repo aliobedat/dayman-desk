@@ -65,6 +65,12 @@ public static class SignedTests
 
     static byte[] Receipt() => Receipts.Cp864(Receipts.Arabic); // invoice 10432, total 6.670
 
+    /// <summary>One check slip of this program, the same as in the server's tests/wo146.test.mts: both sides give it the same four digits.</summary>
+    public static void TestCheckSlipVectorSharedWithTheServer()
+    {
+        Assert.Equal("9069", DeskSigner.CheckNumber("AgAB3q2-7wAAMNRRTdmB2KfYqtmI2LHYqSAxMDQzMg.NFLU0WPwCMqgjvZUaCQv93juD9h5IRkAJW-nqlcPWJvD6LgRtLvjHYJJKKA2l8pjO9xdj04RL_-OW8VoUrzeYQ"), "the digits the page shows are the digits the program waits for");
+    }
+
     /// <summary>The layout of tests/wo94.test.mts payloadOf (the server's format), and a P1363 signature over it.</summary>
     public static void TestPayloadLayoutAndSignatureVerify()
     {
@@ -72,6 +78,7 @@ public static class SignedTests
         Assert.Equal("01000200000007000030D44FBC3130343332", Convert.ToHexString(p), "big-endian v|num|seq|fils|day|invoice");
         Assert.Equal(20_782, DeskSigner.Day(DateTimeOffset.Parse("2026-11-25T23:30:00+03:00")), "the local (Amman) date");
         Assert.Equal("A 12", DeskSigner.NormalizeInvoice("  A   12 "), "trimmed, single spaces");
+        Assert.Equal("INV-12/3#4 فاتورة", DeskSigner.NormalizeInvoice("INV_12/3#4 فاتورة"), "only what the server takes");
 
         var (priv, spki) = DeskSigner.CreateKey();
         using var key = DeskSigner.Open(priv);

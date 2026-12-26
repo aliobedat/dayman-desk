@@ -1,0 +1,4 @@
+{
+  "wide": { "pools": ["p1", "p2", "p3", "p4", "p5", "p6"], "hours": 5.1, "out": "net.pt", "lr": 0.003, "batch": 96, "c": [32, 64, 112, 224], "deep": 8, "seed": 1 },
+  "deep": { "pools": ["p1", "p2", "p3", "p4", "p5", "p6"], "hours": 5.1, "out": "net.pt", "lr": 0.003, "batch": 96, "c": [28, 56, 96, 176], "deep": 11, "seed": 2 }
+}

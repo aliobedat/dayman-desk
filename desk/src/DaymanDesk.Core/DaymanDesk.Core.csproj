@@ -21,6 +21,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Desk 3: the network that reads the letters of a picture (tests/ReceiptLab/pictures/letters). -->
+    <EmbeddedResource Include="Capture\letters.bin" LogicalName="letters.bin" Condition="Exists('Capture\letters.bin')" />
     <PackageReference Include="System.Text.Json" Version="8.0.5" Condition="'$(TargetFramework)' == 'netstandard2.0'" />
   </ItemGroup>
 

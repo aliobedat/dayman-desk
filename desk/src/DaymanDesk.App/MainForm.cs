@@ -112,7 +112,7 @@ sealed class MainForm : Form
     readonly Button _unpair = Ui.Secondary("إلغاء الربط");
     readonly Pill _fieldsPill = new();
     readonly Label _fieldsStatus = Ui.Text("", Ui.Body, Ui.Ink, CardWidth - 60);
-    readonly Button _reconfirm = Ui.Secondary("إعادة تأكيد الحقول");
+    readonly Button _reconfirm = Ui.Secondary("إعادة تأكيد الحقول"), _correct = Ui.Secondary("الأرقام غير صحيحة");
     readonly LatinTextBox _url = new() { Width = 380, RightToLeft = RightToLeft.No, Font = Ui.Mono, Margin = new Padding(4, 8, 4, 4) };
     readonly Button _saveUrl = Ui.Secondary("حفظ العنوان");
 
@@ -419,13 +419,13 @@ sealed class MainForm : Form
     TabPage ReceiptsTab()
     {
         var page = new TabPage("الفواتير") { BackColor = Ui.Canvas, Padding = new Padding(20, 8, 20, 8) };
-        foreach (var (h, w) in new[] { ("الوقت", 90), ("النوع", 80), ("رقم الفاتورة", 140), ("المجموع", 100), ("الثقة", 70), ("الحالة", 360) })
+        foreach (var (h, w) in new[] { ("الوقت", 90), ("النوع", 80), ("رقم الفاتورة", 140), ("المجموع", 100), ("الثقة", 70), ("مدة القراءة", 90), ("الحالة", 360) })
             _list.Columns.Add(h, w);
         // Clean rows: taller (an empty image list sets the row height), no grid lines, columns that fill the width
         // (status widest, no horizontal scroll), and a painted header in muted text without separators.
         _list.SmallImageList = new ImageList { ImageSize = new Size(1, Ui.Px(34)) };
         _list.HeaderStyle = ColumnHeaderStyle.None;
-        int[] weights = { 90, 80, 140, 100, 70, 360 };
+        int[] weights = { 90, 80, 140, 100, 70, 90, 360 };
         var header = new Panel { Dock = DockStyle.Top, Height = Ui.Px(36), BackColor = Ui.Surface };
         _fit = Fit;
         void Fit()
@@ -485,9 +485,12 @@ sealed class MainForm : Form
             Ui.Row(Ui.Text("اسم الجهاز", Ui.Strong, Ui.Ink2), new FieldBox(_deviceName)), _pair);
         stack.Controls.Add(_pairCard);
 
-        _unpair.Click += (_, _) =>
+        _unpair.Click += async (_, _) =>
         {
             if (!Ask("سيُلغى ربط هذا الجهاز بالمحل، ولا يُطبع QR بعد الفواتير حتى تربطه من جديد. ألغِ الجهاز أيضاً من لوحة التحكم ← الإعدادات ← دايماً ديسك. هل تريد المتابعة؟")) return;
+            _unpair.Enabled = false;
+            try { await _rt.Agent.SendWaitingAsync(TimeSpan.FromSeconds(15)); } // what cannot be sent now stays this shop's
+            finally { _unpair.Enabled = true; }
             _rt.Agent.ForgetPairing();
             RefreshState();
         };
@@ -497,10 +500,13 @@ sealed class MainForm : Form
 
         _reconfirm.Click += (_, _) =>
         {
-            if (Ask("سيطلب البرنامج تأكيد سطر رقم الفاتورة وسطر المجموع في الفاتورة التالية، ولا تُسجَّل الفواتير حتى تؤكدهما. هل تريد المتابعة؟"))
+            if (Ask(_rt.Cfg.Current.Listen
+                ? "سينسى البرنامج ما تعلّمه عن فواتيرك، ويتعلّمه من جديد من الفواتير التالية. قد تخرج أول الفواتير بلا ورقة QR.\n\nإن كان رقم خاطئاً في الفاتورة فقط فاختر «لا» واضغط «الأرقام غير صحيحة». هل تريد المتابعة؟"
+                : "سيطلب البرنامج تأكيد سطر رقم الفاتورة وسطر المجموع في الفاتورة التالية، ولا تُسجَّل الفواتير حتى تؤكدهما. هل تريد المتابعة؟"))
                 _rt.RequestReconfirm();
         };
-        stack.Controls.Add(new Card("حقول الفاتورة", CardWidth, Glyph.Receipt).Add(_fieldsPill, _fieldsStatus, _reconfirm));
+        _correct.Click += (_, _) => Correct?.Invoke();
+        stack.Controls.Add(new Card("حقول الفاتورة", CardWidth, Glyph.Receipt).Add(_fieldsPill, _fieldsStatus, Ui.Row(_correct, _reconfirm)));
 
         _saveUrl.Click += (_, _) =>
         {
@@ -559,7 +565,7 @@ sealed class MainForm : Form
         {
             ("لا تُطبع الفواتير", "اضغط «إيقاف وإرجاع الطابعة» أعلاه، فترجع الطابعة إلى منفذها الأصلي وتطبع مباشرة."),
             ("لا يخرج QR بعد الفاتورة", "تأكد أن الجهاز مربوط في تبويب «الربط»، وأن صاحب المحل أكّد الحقول من لوحة التحكم، ثم انظر «آخر مشكلة» في تبويب «الحالة»."),
-            ("رقم الفاتورة أو المجموع المقروء خطأ", "اضغط «إعادة تأكيد الحقول» في تبويب «الربط»، ثم أكّد السطرين الصحيحين في الفاتورة التالية."),
+            ("رقم الفاتورة أو المجموع المقروء خطأ", "في تبويب «الربط» اضغط «الأرقام غير صحيحة» أو «إعادة تأكيد الحقول»، ثم اختر السطرين الصحيحين."),
             ("انقطع الإنترنت", "تُطبع الفواتير كالمعتاد، وتُرسل إلى الخادم عند عودة الاتصال."),
             ("لا أجد أيقونة البرنامج", "اضغط السهم ^ بجانب الساعة، أو افتح «دايماً ديسك» من قائمة Start."),
         };
@@ -659,20 +665,22 @@ sealed class MainForm : Form
     {
         var c = _rt.Cfg.Current;
         bool on = _rt.On;
-        bool printersOn = c.Active && c.Printers.Any(r => _rt.Server.IsRunning(r.Id));
+        bool printersOn = (c.Active && c.Printers.Any(r => _rt.Server.IsRunning(r.Id))) || _rt.Queues.Running;
         var net = c.Network.Route();
         bool netOn = net != null && _rt.Server.IsRunning(net.Id);
+        bool ready = c.FieldsConfirmed || c.Listen; // Desk 3 reads a receipt it was never shown
 
-        if (on && c.Paired && c.FieldsConfirmed && !c.QrEnabled) SetHeadline("يعمل: تُسجَّل الفواتير بلا QR (أوقف صاحب المحل QR من لوحة التحكم).", Ui.Warning);
-        else if (on && c.Paired && c.FieldsConfirmed && c.LastPrintKind == "image" && c.LastProblem == Problems.OcrUnavailable)
+        if (on && c.Paired && ready && !c.QrEnabled) SetHeadline("يعمل: تُسجَّل الفواتير بلا QR (أوقف صاحب المحل QR من لوحة التحكم).", Ui.Warning);
+        else if (on && c.Paired && ready && c.LastPrintKind == "image" && c.LastProblem == Problems.OcrUnavailable)
             SetHeadline("يعمل، لكن قراءة صور الفواتير غير متاحة على هذا الجهاز: بلا QR. انظر «آخر مشكلة».", Ui.Warning);
+        else if (on && c.Paired && c.Listen) SetHeadline("يعمل: يُطبع QR بعد كل فاتورة بيع على هذا الجهاز.", Ui.Success);
         else if (on && c.Paired && c.FieldsConfirmed) SetHeadline("يعمل: كل فاتورة تمر عبر دايماً ديسك ويُطبع لها QR.", Ui.Success);
         else if (on && c.Paired) SetHeadline("يعمل: " + DeskAgent.AwaitingOwner + ".", Ui.Warning);
         else if (on) SetHeadline("يعمل بلا ربط: تُطبع الفواتير كالمعتاد بلا QR. اربط الجهاز من تبويب «الربط».", Ui.Warning);
         else SetHeadline("متوقف: الطابعة تطبع مباشرة بلا دايماً ديسك.", Ui.Muted);
 
         _start.Enabled = !printersOn && !_busy;
-        _stop.Enabled = (c.Active || c.Printers.Any(r => r.RawQueueName != null) || c.Network.Enabled) && !_busy;
+        _stop.Enabled = (c.Active || c.Listen || c.Printers.Any(r => r.RawQueueName != null) || c.Network.Enabled) && !_busy;
         _printers.Enabled = !printersOn && !_busy;
         _netSave.Enabled = !_busy;
 
@@ -700,11 +708,13 @@ sealed class MainForm : Form
             _ => "لم تُطبع فاتورة بعد",
         };
         _info["QR بعد الفاتورة"].Text = !c.Paired ? "بعد ربط الجهاز" : !c.QrEnabled ? "أوقفه صاحب المحل من لوحة التحكم"
-            : !c.FieldsConfirmed ? "بعد تأكيد صاحب المحل للحقول من لوحة التحكم" : "يعمل";
+            : !ready ? "بعد تأكيد صاحب المحل للحقول من لوحة التحكم" : "يعمل";
 
         // Printers: each configured one with its state, and the network route.
         var rows = c.Printers.Where(r => !string.IsNullOrEmpty(r.PrinterName))
             .Select(r => (name: r.PrinterName!, run: _rt.Server.IsRunning(r.Id), port: r.OriginalPort)).ToList();
+        rows.AddRange(_rt.Queues.Printers.Select(p => (p, true, (string?)null)));
+        rows.AddRange(_rt.Queues.SharedFrom.Select(pc => ($"طابعة مشتركة من الجهاز {pc}: ثبّت دايماً ديسك عليه", false, (string?)null)));
         if (net != null) rows.Add(("وضع الشبكة ← " + net.DirectHost, netOn, null));
         string key = string.Join("|", rows.Select(r => r.name + r.run + r.port));
         if (key != _printerKey || _printerRows.Controls.Count == 0)
@@ -767,12 +777,16 @@ sealed class MainForm : Form
         _code.Enabled = _pair.Enabled = _deviceName.Enabled = !c.Paired;
         if (!_url.Focused) _url.Text = c.ServerUrl;
         if (!c.Paired) _fieldsPill.Set("بعد الربط", Ui.Muted, Ui.Surface2);
+        else if (c.Listen) _fieldsPill.Set("تلقائية", Ui.Success, Ui.SuccessBg);
         else if (c.FieldsConfirmed) _fieldsPill.Set("مؤكَّدة", Ui.Success, Ui.SuccessBg);
         else _fieldsPill.Set("بانتظار التأكيد", Ui.Warning, Ui.WarningBg);
         _fieldsStatus.Text = !c.Paired ? "يُطلب التأكيد في أول فاتورة بعد الربط."
+            : c.Listen ? "يفهم البرنامج الفاتورة وحده. إن بقي غير متأكد من عدة فواتير فسيظهر طلب لصاحب المحل في لوحة التحكم."
             : c.FieldsConfirmed ? "أكّد صاحب المحل سطر رقم الفاتورة وسطر المجموع. إن تغيّر شكل الفاتورة فاضغط «إعادة تأكيد الحقول»."
             : "لم تُؤكَّد بعد: اطبع فاتورة من برنامج الكاشير، ثم يؤكد صاحب المحل سطريها من لوحة التحكم.";
-        _reconfirm.Enabled = c.Paired && c.FieldsConfirmed;
+        _reconfirm.Enabled = c.Paired && ready;
+        _reconfirm.Text = c.Listen ? "تعلّم الفواتير من جديد" : "إعادة تأكيد الحقول";
+        _correct.Visible = c.Listen && c.Paired && Correct != null;
         var originals = c.Printers.Where(r => !string.IsNullOrEmpty(r.OriginalPort)).Select(r => $"«{r.PrinterName}» ← {r.OriginalPort}").ToList();
         _manualPort.Text = originals.Count > 0
             ? "إن لم تطبع الفواتير بعد الإيقاف: افتح خصائص الطابعة ← Ports واختر منفذها الأصلي: " + string.Join("، ", originals) + "."
@@ -782,7 +796,7 @@ sealed class MainForm : Form
         _confirmBanner.Visible = c.Paired && !c.FieldsConfirmed && (_rt.Agent.PendingConfirmation != null || PreviewConfirm);
         _updateBanner.Visible = c.UpdateVersion != null && c.UpdateUrl != null;
         _noJobBanner.Visible = printersOn && _startedAt is { } started && DateTimeOffset.UtcNow - started >= TimeSpan.FromMinutes(3)
-            && !(_rt.Server.LastJobAt >= started);
+            && !(_rt.LastJobAt >= started);
         _updateBanner.Set(Glyph.Update, Ui.Success, Ui.SuccessBg, Ui.Latin($"يوجد تحديث: الإصدار {c.UpdateVersion}"),
             "يحدّث البرنامج نفسه تلقائياً حين لا تُطبع فواتير. إن لم يتم، نزّله وأغلق البرنامج من الأيقونة بجانب الساعة وشغّل الملف الجديد.");
         _trayUpdate.Visible = _updateBanner.Visible;
@@ -838,6 +852,8 @@ sealed class MainForm : Form
         item.SubItems.Add(Ui.Latin(r.InvoiceNo ?? "-"));
         item.SubItems.Add(Ui.Latin(r.Total?.ToString("0.000", CultureInfo.InvariantCulture) ?? "-"));
         item.SubItems.Add(Ui.Latin(r.Kind != ReceiptKind.Unknown && !r.NonReceipt && r.Confidence > 0 ? ((int)Math.Round(r.Confidence * 100)).ToString(CultureInfo.InvariantCulture) + "%" : "-"));
+        // WO-139: how long the OCR took on an image receipt (ms), else "-".
+        item.SubItems.Add(Ui.Latin(r.OcrMs is long ms ? ms.ToString(CultureInfo.InvariantCulture) + " ms" : "-"));
         item.SubItems.Add(Ui.Latin(r.Status));
         if (!r.Registered && r.Status.Contains("بلا QR")) item.ForeColor = Ui.Muted;
         _list.Items.Insert(0, item);
@@ -864,6 +880,13 @@ sealed class MainForm : Form
 
     void StopAndRestore()
     {
+        if (_rt.Cfg.Current.Listen)
+        {
+            if (!Ask("سيتوقف دايماً ديسك على هذا الجهاز، وتعود إعدادات الطابعات كما كانت قبله. هل تريد المتابعة؟")) return;
+            RunBusy(_rt.StopAndRestore, "لم نتأكد من إرجاع إعدادات كل الطابعات. أعد المحاولة بعد لحظات.",
+                "توقف دايماً ديسك: عادت إعدادات الطابعات كما كانت، وحُذفت مهام البرنامج واختصاره. تُطبع الفواتير كالمعتاد بلا ورقة QR.");
+            return;
+        }
         if (!Ask("سترجع طابعات الفواتير إلى منافذها الأصلية، ويتوقف وضع الشبكة ودايماً ديسك عن العمل على هذا الجهاز. هل تريد المتابعة؟")) return;
         RunBusy(_rt.StopAndRestore, "لم نتأكد من إرجاع كل الطابعات. اضغط «إيقاف وإرجاع الطابعة» مرة أخرى، أو أرجع منفذ الطابعة يدوياً كما في تبويب «مساعدة».", "أُعيدت الطابعات إلى منافذها الأصلية وتوقف دايماً ديسك. تُطبع الفواتير الآن مباشرة. إن كان وضع الشبكة مفعّلاً فأعد في جهاز الكاشير عنوان الطابعة الحقيقي.", after: LoadNetwork);
     }
@@ -898,10 +921,10 @@ sealed class MainForm : Form
         }));
     }
 
-    async Task Pair()
+    async Task Pair(string? given = null)
     {
         if (!_pair.Enabled) return;
-        string code = _code.Text.Trim();
+        string code = given ?? _code.Text.Trim();
         if (DeskAgent.PairCodeProblem(code) is { } problem)
         {
             ShowPairError(problem);
@@ -951,7 +974,57 @@ sealed class MainForm : Form
 
     bool Ask(string text) => !Preview && Ui.Ask(this, text, "دايماً ديسك");
 
+    /// <summary>Desk 3: on a PC that listens the setup window is the owner's window; this one stays behind its «تفاصيل».</summary>
+    internal Action? Home;
+    /// <summary>Opens the last receipt's lines there.</summary>
+    internal Action? Correct;
+
+    internal void Balloon(string text) => _tray.ShowBalloonTip(4000, "دايماً ديسك", text, ToolTipIcon.Info);
+
+    /// <summary>The setup file was run again on a 2.x shop: pairs with its code, after a question when the PC belongs to a shop; the window opens as always.</summary>
+    internal async Task PairFromSetup(string? code)
+    {
+        ShowDetails();
+        if (code == null) return;
+        if (_rt.Cfg.Current.Paired)
+        {
+            if (!SetupSteps.OtherShop(_rt.Cfg.Current, code) || !Ask(SetupForm.MoveQuestion(_rt.Cfg.Current))) return;
+            await _rt.Agent.SendWaitingAsync(TimeSpan.FromSeconds(15)); // what cannot be sent now stays the old shop's
+            _rt.Agent.ForgetShop();
+            RefreshState();
+        }
+        if (_tabs != null) _tabs.SelectedIndex = 2;
+        await Pair(code);
+    }
+
+    /// <summary>«إزالة»: everything Desk changed on this PC goes back, and it says so; on a failure all stays as it is.</summary>
+    internal void Uninstall(IWin32Window? owner)
+    {
+        if (!Ui.Ask(owner, "سيُزال دايماً ديسك من هذا الجهاز، وتعود إعدادات الطابعات كما كانت قبله. تبقى الفواتير تُطبع كالمعتاد بلا ورقة QR. هل تريد المتابعة؟", "دايماً ديسك")) return;
+        Application.UseWaitCursor = true;
+        try { _rt.StopAndRestore(); }
+        catch (Exception ex)
+        {
+            Application.UseWaitCursor = false;
+            _rt.Log.Error("uninstall: " + ex);
+            Ui.Msg(owner, (ex is SetupException se ? se.Arabic : "لم تكتمل الإزالة.") + "\n\nلم يُحذف شيء. أعد المحاولة بعد لحظات.", "دايماً ديسك", MessageBoxIcon.Error);
+            return;
+        }
+        Application.UseWaitCursor = false;
+        // «كل شيء جاهز» must not stand behind this message.
+        foreach (var f in Application.OpenForms.Cast<Form>().Where(f => f.Visible).ToList()) f.Hide();
+        Ui.Msg(null, "أُزيل دايماً ديسك: عادت إعدادات الطابعات كما كانت، وحُذفت مهام البرنامج واختصاره وملفاته. ألغِ هذا الجهاز أيضاً من لوحة التحكم ← الإعدادات ← دايماً ديسك.", "دايماً ديسك", MessageBoxIcon.Information);
+        Installer.RemoveFiles();
+        ExitApp();
+    }
+
     void ShowWindow()
+    {
+        if (Home != null) Home();
+        else ShowDetails();
+    }
+
+    internal void ShowDetails()
     {
         ShowInTaskbar = true;
         Show();

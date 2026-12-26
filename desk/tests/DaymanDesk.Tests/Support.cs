@@ -147,3 +147,17 @@ public static class Tmp
         return d;
     }
 }
+
+/// <summary>
+/// WO-139: a test OCR's line reader that reads perfectly: the row it is asked about holds the value the last page read
+/// showed (its invoice number for the invoice characters, its total for the amount characters).
+/// </summary>
+public static class PerfectLine
+{
+    public static string? Of(IReadOnlyList<string>? page, string allowedChars, LearnedField? invoice = null, LearnedField? total = null)
+    {
+        if (page == null || page.Count == 0) return null;
+        var e = ReceiptExtractor.Extract(OcrText.Clean(page), invoice, total, ocr: true);
+        return allowedChars.Contains('A') ? e.InvoiceNo : e.Total?.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture);
+    }
+}

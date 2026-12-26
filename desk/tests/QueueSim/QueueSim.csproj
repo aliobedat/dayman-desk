@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Desk 3: the real SpoolWatcher over an invented Windows spooler, on any system.
+       dotnet run -c Release                (every scenario, exit 1 when one fails)
+       dotnet run -c Release -p:CoreTfm=net8.0 (offline) -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/DaymanDesk.Core/DaymanDesk.Core.csproj" />
+    <Compile Include="../../src/DaymanDesk.App/SpoolWatcher.cs" />
+    <Compile Include="../../src/DaymanDesk.App/DriverSlip.cs" />
+  </ItemGroup>
+</Project>

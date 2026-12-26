@@ -1,7 +1,8 @@
 // DaymanDeskSetup.exe (WO-103): the one file a shop owner downloads and double-clicks.
 // Checks Windows, installs .NET Framework 4.8 when missing (Microsoft's signed offline installer), adds the ISRG
 // roots when missing, copies the embedded DaymanDesk.exe to Program Files\DaymanDesk and starts it. The program
-// then installs its tasks and shortcut itself and shows the pairing screen.
+// then installs its tasks and shortcut itself and shows the setup window. The file is named DaymanDeskSetup-<CODE>.exe:
+// the program gets the pairing code from that name (--setup <CODE>), so the owner types nothing.
 // Plain Win32, no STL: built with MSVC, static CRT (/MT), as x86 so one file runs on 32- and 64-bit Windows.
 // --check prints what it would do and changes nothing; --check-download also downloads and verifies the .NET installer.
 #define WIN32_LEAN_AND_MEAN
@@ -34,10 +35,16 @@ static const wchar_t kInstalling[] = L"جاري تثبيت دايماً ديسك
 static const wchar_t kDownloadFailed[] = L"تعذّر تنزيل ملفات تجهيز الجهاز. تأكد من اتصال الإنترنت، ثم شغّل ملف التثبيت مرة أخرى.";
 static const wchar_t kNotTrusted[] = L"الملف الذي نزل من الإنترنت ليس من Microsoft، فلم يُشغَّل. شغّل ملف التثبيت مرة أخرى.";
 static const wchar_t kNetFailed[] = L"تعذّر تجهيز الجهاز (رمز %lu). أعد تشغيل الجهاز، ثم شغّل ملف التثبيت مرة أخرى.";
-static const wchar_t kRestart[] = L"لازم نعيد تشغيل الجهاز. اضغط موافق\n\nبعد التشغيل يكمل التثبيت وحده.";
+static const wchar_t kRestart[] = L"لازم نعيد تشغيل الجهاز. اضغط موافق\n\nبعد التشغيل يكمل التثبيت وحده. إن لم يكمل، شغّل ملف التثبيت مرة أخرى.";
 // WO-135: .NET 4.8 needs about 2.5 GB on the system drive; a full disk otherwise fails late with a bare code.
 static const wchar_t kNoSpace[] = L"المساحة الفارغة على القرص C غير كافية (أقل من 3 GB). احذف ملفات ثم شغّل ملف التثبيت مرة أخرى.";
-static const wchar_t kCopyFailed[] = L"تعذّر نسخ البرنامج. إن كان دايماً ديسك يعمل فاختر «خروج (إرجاع الطابعة)» من الأيقونة بجانب الساعة، ثم شغّل ملف التثبيت مرة أخرى.";
+static const wchar_t kCopyFailed[] = L"تعذّر نسخ البرنامج إلى المجلد:\nC:\\Program Files\\DaymanDesk\n\n"
+    L"إن كان دايماً ديسك يعمل فاختر «خروج (إرجاع الطابعة)» من الأيقونة بجانب الساعة.\n"
+    L"وإلا فقد يمنعه برنامج الحماية (مثل Windows Defender): أضف هذا المجلد فيه إلى الاستثناءات (Exclusions).\n\n"
+    L"ثم شغّل ملف التثبيت مرة أخرى.";
+static const wchar_t kStartFailed[] = L"نُسخ البرنامج، لكن Windows لم يشغّله.\n\n"
+    L"قد يمنعه برنامج الحماية (مثل Windows Defender): أضف هذا المجلد فيه إلى الاستثناءات (Exclusions):\nC:\\Program Files\\DaymanDesk\n\n"
+    L"ثم شغّل ملف التثبيت مرة أخرى.";
 
 // Microsoft's offline installer for .NET Framework 4.8 (Windows 7 SP1 to 11), as linked from dotnet.microsoft.com.
 static const wchar_t kNetHost[] = L"download.visualstudio.microsoft.com";
@@ -55,6 +62,7 @@ static const Root kRoots[] = {
 static const Root kMsRoot = { IDR_MS2011, "Microsoft Root Certificate Authority 2011", "847df6a78497943f27fc72eb93f9a637320a02b561d0a91b09e87a7807ed7c61" };
 
 static bool g_check, g_checkDownload;
+static wchar_t g_code[11]; // the pairing code from this file's name (or --code after a reboot), or empty
 static HWND g_win, g_text;
 static volatile LONG g_done;
 static int g_exit;
@@ -95,6 +103,34 @@ static void Msg(const wchar_t* text, UINT icon)
 {
     if (g_check) { Out("would show a message (icon 0x%x)", icon); return; }
     MessageBoxW(g_win, text, kTitle, MB_OK | icon | MB_RTLREADING | MB_RIGHT | MB_SETFOREGROUND);
+}
+
+// ---- the pairing code in the file name ----
+
+/// The code of «DaymanDeskSetup-<CODE>.exe»: the first run of letters and digits after the program's name that is exactly
+/// 6 or 10 characters of the server's alphabet. What browsers and people add («(1)», «_1», «- Copy», .exe.exe, lower
+/// case) is another run and is skipped; a run with anything glued to it is no code (never guess).
+static bool CodeFrom(const wchar_t* path, wchar_t (&code)[11])
+{
+    static const wchar_t kName[] = L"DAYMANDESKSETUP", kAlphabet[] = L"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+    code[0] = 0;
+    wchar_t s[MAX_PATH];
+    const wchar_t* file = path;
+    for (const wchar_t* p = path; *p; p++) if (*p == L'\\' || *p == L'/') file = p + 1;
+    size_t n = 0;
+    for (; file[n] && n < MAX_PATH - 1; n++) s[n] = file[n] >= L'a' && file[n] <= L'z' ? (wchar_t)(file[n] - 32) : file[n];
+    s[n] = 0;
+    const wchar_t* p = wcsstr(s, kName);
+    if (!p) return false;
+    for (p += wcslen(kName); *p; )
+    {
+        size_t len = 0;
+        bool valid = true;
+        for (; (p[len] >= L'A' && p[len] <= L'Z') || (p[len] >= L'0' && p[len] <= L'9'); len++) valid &= wcschr(kAlphabet, p[len]) != nullptr;
+        if (valid && (len == 6 || len == 10)) { wcsncpy_s(code, p, len); return true; }
+        p += len ? len : 1;
+    }
+    return false;
 }
 
 // ---- helpers ----
@@ -291,11 +327,13 @@ static bool SignedByMicrosoft(const wchar_t* path, HANDLE file)
 /// administrator logon runs it).
 static void ContinueAfterReboot(const wchar_t* dir)
 {
-    wchar_t self[MAX_PATH], copy[MAX_PATH], cmd[MAX_PATH + 2];
+    wchar_t self[MAX_PATH], copy[MAX_PATH], cmd[MAX_PATH + 32];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
     swprintf_s(copy, L"%s\\DaymanDeskSetup.exe", dir);
     if (!CopyFileW(self, copy, FALSE)) return;
-    swprintf_s(cmd, L"\"%s\"", copy);
+    // The copy has the plain name, so the code goes with it as an argument.
+    if (g_code[0]) swprintf_s(cmd, L"\"%s\" --code %s", copy, g_code);
+    else swprintf_s(cmd, L"\"%s\"", copy);
     HKEY k;
     if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce", 0, nullptr, 0,
             KEY_SET_VALUE | KEY_WOW64_64KEY, nullptr, &k, nullptr) == ERROR_SUCCESS)
@@ -443,6 +481,7 @@ static bool Extract(const wchar_t* dir, const wchar_t* exe, const BYTE* data, DW
 static int Run()
 {
     if (g_check) Out("DaymanDeskSetup --check: a dry run, nothing on this machine is changed");
+    Out("code: %ls", g_code[0] ? g_code : L"none");
     Status(kChecking);
     // 1. Windows 7 SP1 or newer.
     if (!IsWindows7SP1OrGreater()) { Out("windows: older than Windows 7 SP1 -> stop"); Msg(kOldWindows, MB_ICONWARNING); return 1; }
@@ -481,6 +520,7 @@ static int Run()
     bool copy = installed < kEmbedded;
     Out("install: %ls, installed %s, embedded %s (%lu bytes) -> %s", exe, a, b, n,
         copy ? (g_check ? "would copy it there and start it" : "copy and start") : (g_check ? "would start the installed one" : "start"));
+    if (g_check) Out("start: DaymanDesk.exe --setup%s%ls", g_code[0] ? " " : "", g_code);
     if (g_check) return roots ? 0 : 8;
 
     if (copy)
@@ -488,11 +528,17 @@ static int Run()
         Status(kInstalling);
         if (!Extract(dir, exe, desk, n)) { Msg(kCopyFailed, MB_ICONWARNING); return 6; }
     }
+    wchar_t args[32];
+    swprintf_s(args, g_code[0] ? L"--setup %s" : L"--setup", g_code);
     SHELLEXECUTEINFOW se = { sizeof se };
     se.lpFile = exe;
+    se.lpParameters = args;
     se.lpDirectory = dir;
     se.nShow = SW_SHOWNORMAL;
-    return ShellExecuteExW(&se) ? 0 : 9;
+    se.fMask = SEE_MASK_FLAG_NO_UI; // one message, ours
+    if (ShellExecuteExW(&se)) return 0;
+    Msg(kStartFailed, MB_ICONWARNING);
+    return 9;
 }
 
 // ---- window ----
@@ -531,12 +577,29 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int)
     if (!setDirs || !setDirs(LOAD_LIBRARY_SEARCH_SYSTEM32)) SetDllDirectoryW(L"");
     int argc;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    wchar_t self[MAX_PATH] = L"";
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    CodeFrom(self, g_code);
     for (int i = 1; argv && i < argc; i++)
     {
+        // After a reboot (RunOnce) the code comes as an argument, under the same rules.
+        if (!wcscmp(argv[i], L"--code") && i + 1 < argc)
+        {
+            wchar_t name[64];
+            _snwprintf_s(name, _TRUNCATE, L"DaymanDeskSetup-%s", argv[i + 1]);
+            CodeFrom(name, g_code);
+        }
         if (!wcscmp(argv[i], L"--check")) g_check = true;
         if (!wcscmp(argv[i], L"--check-download")) g_check = g_checkDownload = true;
     }
     if (g_check) return Run();
+    // A double click too many: the first one is at work already.
+    CreateMutexW(nullptr, TRUE, L"Local\\DaymanDeskSetup");
+    if (GetLastError() == ERROR_ALREADY_EXISTS)
+    {
+        if (HWND other = FindWindowW(L"DaymanDeskSetup", nullptr)) SetForegroundWindow(other);
+        return 0;
+    }
 
     INITCOMMONCONTROLSEX icc = { sizeof icc, ICC_PROGRESS_CLASS };
     InitCommonControlsEx(&icc);

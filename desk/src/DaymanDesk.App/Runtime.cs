@@ -5,7 +5,7 @@ using DaymanDesk.Core;
 namespace DaymanDesk.App;
 
 /// <summary>Owns the long-lived parts: config, log, listeners, agent, heartbeat.</summary>
-sealed class Runtime : IDisposable
+sealed partial class Runtime : IDisposable
 {
     public static string DataDir => _dataDir ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "DaymanDesk");
     static string? _dataDir;
@@ -56,6 +56,10 @@ sealed class Runtime : IDisposable
         Server = new PassThroughServer(new WinspoolQueue(), Log, OnForwardFailed);
         Server.JobForwarded += OnJob;
         Server.PrinterUnreachable += OnNetworkPrinterUnreachable;
+        Queues = new SpoolWatcher(Cfg, Log, new DriverSlip(Cfg, Log, DataDir));
+        Queues.JobRead += OnQueueJob;
+        Queues.SlipLost += _ => Agent.SlipLost();
+        Queues.Changed += () => StateChanged?.Invoke();
         Agent = BuildAgent();
         if (Cfg.TokenUnreadable) Agent.SetProblem(Problems.TokenUnreadable);
     }
@@ -83,7 +87,11 @@ sealed class Runtime : IDisposable
 
     DeskAgent BuildAgent()
     {
-        var a = new DeskAgent(Cfg, new DeskApiClient(_http, Cfg.Current.ServerUrl), Queue, Log, PrintSlipIfCurrent, Version, ocr: Ocr);
+        // https only; the end-to-end test's own server on this PC is plain http.
+        var url = Cfg.Current.ServerUrl;
+        if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+            && !(url.StartsWith("http://127.0.0.1:", StringComparison.Ordinal) && Environment.GetEnvironmentVariable("CI") == "true")) url = DeskApiClient.DefaultBaseUrl;
+        var a = new DeskAgent(Cfg, new DeskApiClient(_http, url), Queue, Log, PrintSlipIfCurrent, Version, ocr: Ocr) { RenderMetafile = MetafileRenderer.Render, DecodePicture = MetafileRenderer.Picture, Fonts = () => _fonts.Value };
         a.ReceiptProcessed += r => { ReceiptProcessed?.Invoke(r); StateChanged?.Invoke(); };
         a.ConfirmationNeeded += p => ConfirmationNeeded?.Invoke(p);
         a.UpdateAvailable += (v, u) => UpdateAvailable?.Invoke(v, u);
@@ -102,7 +110,7 @@ sealed class Runtime : IDisposable
 
     /// <summary>True while at least one Windows printer or «وضع الشبكة» runs through the program.</summary>
     public bool On => (Cfg.Current.Active && Cfg.Current.Printers.Any(r => Server.IsRunning(r.Id)))
-        || (Cfg.Current.Network.Route() is { } n && Server.IsRunning(n.Id));
+        || (Cfg.Current.Network.Route() is { } n && Server.IsRunning(n.Id)) || Queues.Printers.Count > 0;
 
     /// <summary>
     /// At program start: listen first, then (if the owner left it on) point the POS printers at us. WO-116b: after an
@@ -111,9 +119,12 @@ sealed class Runtime : IDisposable
     public void Start(string? updatedFrom = null)
     {
         var cfg = Cfg.Current;
-        Log.Info($"start v{Version}, active {cfg.Active}, printers {cfg.Printers.Count}, network {cfg.Network.Enabled}, paired {cfg.Paired}");
+        Log.Info($"start v{Version}, {(cfg.Listen ? "listening" : "active " + cfg.Active)}, printers {cfg.Printers.Count}, network {cfg.Network.Enabled}, paired {cfg.Paired}");
         if (Installer.RunningInstalled) MigrateToken();
-        if (cfg.Active || cfg.Network.Enabled)
+        try { DoctorPc.RestoreClockLimits(Cfg); }
+        catch (Exception ex) { Log.Warn("clock limits: " + ex.Message); }
+        if (cfg.Listen) StartListening(); // before the install below: no receipt is missed meanwhile
+        if (cfg.Active || cfg.Network.Enabled || cfg.Listen)
         {
             // An update: the owner closed the old version and ran the new file from Downloads. Install it over the
             // old copy so the tasks start this version. A failure keeps the old copy and its tasks (still safe).
@@ -275,12 +286,14 @@ sealed class Runtime : IDisposable
         _heartbeat?.Dispose();
         _heartbeat = null;
         Server.StopAll();
+        Queues.Stop();
     }
 
     /// <summary>WO-96: the hand-over was rolled back: listen again as at start.</summary>
     public void Resume()
     {
         if (Cfg.Current.Active) StartPrinters();
+        if (Cfg.Current.Listen) StartListening();
         StartNetwork();
         _heartbeat ??= new System.Threading.Timer(_ => _ = SafeHeartbeat(), null, HeartbeatEvery, HeartbeatEvery);
         StateChanged?.Invoke();
@@ -295,7 +308,7 @@ sealed class Runtime : IDisposable
         try { if (EventWaitHandle.TryOpenExisting(AutoUpdate.UpEvent, out var up)) using (up) up.Set(); }
         catch (Exception ex) { Log.Warn("update: signal failed: " + ex.Message); }
         // WO-135: an installed PC gets this version's task XML (the watchdog's restore without the exe). Best effort.
-        try { ScheduledTasks.Register(Shell, Installer.InstalledExe, $"{Environment.UserDomainName}\\{Environment.UserName}"); Log.Info("update: scheduled tasks registered again"); }
+        try { ScheduledTasks.Register(Shell, Installer.InstalledExe, Installer.TillUser); Log.Info("update: scheduled tasks registered again"); }
         catch (Exception ex) { Log.Warn("update: scheduled tasks not registered again: " + ex.Message); }
         StateChanged?.Invoke();
     }
@@ -399,6 +412,12 @@ sealed class Runtime : IDisposable
     {
         try
         {
+            if (!StopListening())
+            {
+                if (Cfg.Current.Listen) Queues.Start();
+                throw new SetupException("لم نتأكد من إرجاع إعدادات الطابعة كما كانت. تأكد أن خدمة الطباعة في Windows تعمل ثم أعد المحاولة.");
+            }
+            Cfg.Update(c => c.Listen = false);
             lock (_ports) Setup.Uninstall(Cfg);
             // «وضع الشبكة» goes too: listener, firewall rule, setting.
             Server.StopAll();
@@ -417,6 +436,7 @@ sealed class Runtime : IDisposable
     {
         _heartbeat?.Dispose();
         if (owner) try { Cfg.Update(c => c.OwnerExited = true); } catch (Exception ex) { Log.Error("exit flag: " + ex.Message); }
+        StopListening();
         try
         {
             lock (_ports)
@@ -502,6 +522,7 @@ sealed class Runtime : IDisposable
     public void Dispose()
     {
         _heartbeat?.Dispose();
+        Queues.Dispose();
         _http.Dispose();
     }
 }

@@ -1,18 +1,28 @@
-# Dayman Desk API contract (v1.5 WO-117, Ali 4 Dec 2026; v1.4 WO-97, Ali 26 Nov 2026; v1.3 WO-94, Ali 25 Nov 2026; v1.2 WO-90 and v1.1, Ali 20 Nov 2026; v1 19 Nov 2026)
+# Dayman Desk API contract (v1.6 WO-145, Ali 25 Dec 2026; v1.5 WO-117, Ali 4 Dec 2026; v1.4 WO-97, Ali 26 Nov 2026; v1.3 WO-94, Ali 25 Nov 2026; v1.2 WO-90 and v1.1, Ali 20 Nov 2026; v1 19 Nov 2026)
 
 Both the server (WO-84, WO-86 items 8-12) and the Windows program (WO-85, WO-86 items 1-7) implement exactly this.
-This file is the single source; v1.1 changes are marked **v1.1**, v1.2 changes **v1.2**, v1.3 changes **v1.3**, v1.4 changes **v1.4**, v1.5 changes **v1.5**. All are backward compatible
+This file is the single source; v1.1 changes are marked **v1.1**, v1.2 changes **v1.2**, v1.3 changes **v1.3**, v1.4 changes **v1.4**, v1.5 changes **v1.5**, v1.6 changes **v1.6**. All are backward compatible
 (an older program ignores them and keeps working unchanged; a newer program works with an older server). Base URL: `https://daymanjo.com/api/desk`
 (configurable in the program). JSON, UTF-8. Every error body: `{ "error": "<CODE>", "message": "<Arabic text>" }`.
 Every call except `pair` sends `Authorization: Bearer <deviceToken>`; a missing, wrong or revoked token → 401
-`UNAUTHORIZED` / `REVOKED`. Rate limits (Postgres counters) → 429 `RATE_LIMITED` with `retryAfterSeconds`.
+`UNAUTHORIZED` / `REVOKED`. Rate limits (Postgres counters) → 429 `RATE_LIMITED` with `retryAfterSeconds`. A body over 100,000 bytes → 413 `TOO_LARGE` (WO-119), before the token is checked.
 
 ## POST /pair
 Request `{ "code": "AB12CD", "deviceName": "كاشير 1", "appVersion": "0.1.0", "publicKey": "<base64 SPKI>" }`
 200 `{ "token": "<64 hex>", "shopName": "جمرة", "stampMode": "spend"|"visit", "codeValidityDays": 2, "qrEnabled": true, "deviceNumber": 1 }`
 404 `CODE_NOT_FOUND`, 410 `CODE_EXPIRED` (pairing codes live 10 minutes, single use).
+- **v1.6** `code` has 6 characters (typed by hand, 10 minutes) or 10 characters (an install link's, 7 days). Both are
+  single use, from `ABCDEFGHJKMNPQRSTUVWXYZ23456789`; case, spaces and dashes are ignored (`ab2cd-ef3gh` = `AB2CDEF3GH`).
 - **v1.3** `publicKey` (optional): the device's signing key, as in `/key`; a malformed one → 400 `BAD_INPUT`.
   `deviceNumber`: this device's number in the shop (1-32767, never reused), carried by its signed QR.
+
+## Install link (**v1.6**, WO-145)
+The owner's dashboard makes a link `https://daymanjo.com/desk/i/<CODE>` (10-character code, one device, 7 days). Its page
+offers the setup file at `/desk/i/<CODE>/file`, served as `DaymanDeskSetup-<CODE>.exe`. The setup reads the code from its
+own file name and pairs through `/pair`, so nothing is typed. A browser may add to the name (`DaymanDeskSetup-<CODE> (1).exe`):
+take the 10 characters after `DaymanDeskSetup-`. When the release server does not answer, the browser is sent to the plain
+file, whose name has no code: the program then asks for it (the page shows it). Opening the page or downloading the file
+uses nothing up; only `/pair` does. After a successful `/pair` the code is dead.
 
 ## POST /key (**v1.3**, WO-94)
 Request `{ "publicKey": "<base64 of the DER SubjectPublicKeyInfo of an ECDSA P-256 key>" }`
@@ -97,8 +107,19 @@ and after 7 days. `invoiceLine` / `totalLine`: the detected lines, -1 when none.
 20 calls per device per hour. 400 `BAD_INPUT` (an index outside `lines`).
 
 ## POST /heartbeat (every 5 minutes)
-Request `{ "appVersion": "1.0.0", "printKind": "text"|"image"|"unknown", "queueLength": 0, "lastForwardMs": 42, "lastProblem": "offline", "lastProblemText": "<Arabic>", "fieldsApplied": "<uuid>" }`
+Request `{ "appVersion": "1.0.0", "printKind": "text"|"image"|"unknown", "queueLength": 0, "lastForwardMs": 42, "lastProblem": "offline", "lastProblemText": "<Arabic>", "fieldsApplied": "<uuid>", "setupStage": "listening", "doctor": ["printer_offline"] }`
 200 `{ "serverTime": "<ISO>", "qrEnabled": true, "codeValidityDays": 2, "stampMode": "spend"|"visit", "latestVersion": "1.0.0", "downloadUrl": "https://...", "fieldsConfirmed": { "sampleId": "<uuid>", "invoiceLine": 3, "totalLine": 9 } }`
+- **v1.6** `setupStage` (optional): how far this install got, one of `paired`, `listening` (watching the print queue),
+  `first_paper` (a first print job arrived), `first_sale` (a first receipt was read), `qr_printed` (a first QR was printed).
+  Omitted = unchanged.
+- **v1.6** `doctor` (optional): what the program finds wrong on the PC now, up to 12 ids `[a-z_]{1,40}`; `[]` = nothing,
+  omitted = unchanged. Ids only, never free text or a name. The dashboard has an Arabic text for: `windows_old`,
+  `windows_s_mode`, `no_admin`, `disk_full`, `antivirus`, `no_internet`, `dns`, `captive_portal`, `proxy`, `tls`,
+  `server_down`, `clock_wrong`, `no_printer`, `printer_offline`, `printer_error`, `printer_shared`, `printer_direct`,
+  `spooler_off`, `queue_stuck`, `pos_bypasses_windows`, `reset_on_restart`, `ocr_broken`, `two_desks`, `qr_not_printed`,
+  `unreadable_receipts`; any other id shows a general sentence.
+  Both are shown to the owner on the device's row and in /admin. A server before v1.6 ignores them. An unknown
+  `setupStage`, or a `doctor` that is malformed or too long, counts as omitted: it never fails the heartbeat.
 - **WO-107** `stampMode`: the shop's mode now (as at `/pair`); the program words the QR slip by it. An older server omits it: the program keeps the mode it has.
 - **v1.4** `lastProblem` (code, `[a-z_]{1,40}`) and `lastProblemText` (its Arabic text, ≤ 400, scrubbed like `/fields`):
   the program's current problem, null when none, omitted = unchanged. Shown on the owner's device card and in /admin.

@@ -1,0 +1,123 @@
+name: receiptlab
+
+# D3-3: the reader against invented shops, then against public sets of real receipts. The sets live on this runner only.
+
+on:
+  push:
+    branches: [desk3-lab, desk3, desk3-reader]
+    paths: ['desk/src/DaymanDesk.Core/**', 'desk/tests/ReceiptLab/**', '.github/workflows/receiptlab.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: The newest reader
+        if: github.ref_name == 'desk3-lab'
+        run: git fetch -q --depth 1 origin desk3-reader && git checkout -q FETCH_HEAD -- desk/src/DaymanDesk.Core && git log --oneline -1 FETCH_HEAD || echo "::warning::no desk3-reader, the reader of this branch is used"
+      - name: Build
+        run: dotnet build desk/tests/ReceiptLab -c Release -p:CoreTfm=net8.0 -v q -nologo
+      - name: The bench on trial
+        run: dotnet desk/tests/ReceiptLab/bin/Release/net8.0/ReceiptLab.dll -selftest
+      - name: 1000 shops x 20 papers
+        run: dotnet desk/tests/ReceiptLab/bin/Release/net8.0/ReceiptLab.dll 1000 20 -show 25 -unsure 10 -limit 1
+
+  real:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: The newest reader
+        if: github.ref_name == 'desk3-lab'
+        run: git fetch -q --depth 1 origin desk3-reader && git checkout -q FETCH_HEAD -- desk/src/DaymanDesk.Core && git log --oneline -1 FETCH_HEAD || echo "::warning::no desk3-reader, the reader of this branch is used"
+      - name: Build
+        run: dotnet build desk/tests/ReceiptLab -c Release -p:CoreTfm=net8.0 -v q -nologo
+      - name: Fetch SROIE
+        run: |
+          mkdir -p "$RUNNER_TEMP/ds/out" && cd "$RUNNER_TEMP/ds"
+          git clone -q --depth 1 https://github.com/zzzDavid/ICDAR-2019-SROIE sroie || { echo "::warning::SROIE refused the download"; exit 0; }
+          python3 -I "$GITHUB_WORKSPACE/desk/tests/ReceiptLab/datasets/convert.py" sroie sroie out/sroie.jsonl
+      - name: Fetch WildReceipt
+        run: |
+          cd "$RUNNER_TEMP/ds"
+          curl -fsSL --retry 3 -o wild.tar https://download.openmmlab.com/mmocr/data/wildreceipt.tar || { echo "::warning::WildReceipt refused the download"; exit 0; }
+          mkdir -p wild && tar -xf wild.tar -C wild --wildcards '*.txt'
+          python3 -I "$GITHUB_WORKSPACE/desk/tests/ReceiptLab/datasets/convert.py" wildreceipt wild out/wildreceipt.jsonl
+      - name: Fetch CORD v2
+        run: |
+          cd "$RUNNER_TEMP/ds"
+          python3 -m venv venv && venv/bin/pip install -q pyarrow
+          mkdir -p cord
+          files=$(curl -fsSL --retry 3 https://huggingface.co/api/datasets/naver-clova-ix/cord-v2/tree/main/data | python3 -I -c 'import json,sys; print("\n".join(f["path"] for f in json.load(sys.stdin) if f["path"].endswith(".parquet")))') || true
+          [ -n "$files" ] || { echo "::warning::CORD refused the list of files"; exit 0; }
+          for f in $files; do
+            curl -fsSL --retry 3 -o "cord/$(basename "$f")" "https://huggingface.co/datasets/naver-clova-ix/cord-v2/resolve/main/$f" || echo "::warning::CORD refused $f"
+          done
+          venv/bin/python -I "$GITHUB_WORKSPACE/desk/tests/ReceiptLab/datasets/convert.py" cord out/cord.jsonl cord/*.parquet
+      - name: Read them
+        run: |
+          lab="dotnet desk/tests/ReceiptLab/bin/Release/net8.0/ReceiptLab.dll"
+          for f in "$RUNNER_TEMP"/ds/out/*.jsonl; do
+            $lab -data "$f" -show 40
+            $lab -data "$f" -show 0 -ocr
+          done
+
+  pictures:
+    # Receipts as pictures, painted and then read as the program does: open fonts it was not trained on, then every shape of receipt.
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Tools and fonts
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr-ara tesseract-ocr-eng libtesseract5 python3-pil python3-brotli fonts-dejavu-core libraqm0 >/dev/null
+          pip install -q --break-system-packages pillow fonttools brotli
+          mkdir -p "$RUNNER_TEMP/f/fs" "$RUNNER_TEMP/f/fonts" && cd "$RUNNER_TEMP/f"
+          for p in almarai amiri cairo ibm-plex-sans-arabic noto-kufi-arabic noto-naskh-arabic noto-sans-arabic open-sans roboto roboto-mono tajawal; do
+            npm pack -s "@fontsource/$p@6.0.0" > /dev/null && mkdir -p fs/$p && tar -xzf fontsource-$p-*.tgz -C fs/$p
+          done
+          python3 "$GITHUB_WORKSPACE/desk/tests/ReceiptLab/pictures/letters/fonts.py"
+      - name: Build
+        run: dotnet build desk/tests/ReceiptLab -c Release -p:CoreTfm=net8.0 -v q -nologo
+      - name: Unseen fonts, then the shapes
+        run: |
+          lab="dotnet desk/tests/ReceiptLab/bin/Release/net8.0/ReceiptLab.dll"; draw="python3 desk/tests/ReceiptLab/pictures/draw.py"
+          T=$RUNNER_TEMP; mkdir -p $T/held $T/forms
+          $lab 60 12 -seed 5001 -way ocr -country JO,IQ,AE,SA,KW,EG -draw $T/held && $draw $T/held $T/f/fonts --held
+          $lab 60 12 -seed 5001 -way ocr -country JO,IQ,AE,SA,KW,EG -pictures $T/held -show 20 2>/dev/null
+          $lab 70 6 -seed 9001 -way ocr -country JO,IQ,AE -draw $T/forms && $draw $T/forms $T/f/fonts --forms
+          $lab 70 6 -seed 9001 -way ocr -country JO,IQ,AE -pictures $T/forms -show 10 2>/dev/null
+
+  windows-fonts:
+    # The same, painted by Windows with its own fonts (Tahoma, Arial, Courier New...): what most tills print.
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build
+        run: dotnet build desk/tests/ReceiptLab -c Release -p:CoreTfm=net8.0 -v q -nologo
+      - name: Paint and read
+        shell: powershell
+        run: |
+          $lab = "desk/tests/ReceiptLab/bin/Release/net8.0/ReceiptLab.dll"; $dir = "$env:RUNNER_TEMP\win"
+          mkdir $dir | Out-Null
+          dotnet $lab 60 12 -seed 7001 -way ocr -country JO,IQ,AE,SA,KW,EG -draw $dir
+          powershell -NoProfile -File desk/tests/ReceiptLab/pictures/draw.ps1 $dir
+          dotnet $lab 60 12 -seed 7001 -way ocr -country JO,IQ,AE,SA,KW,EG -pictures $dir -no-ocr -show 20 -unsure 12

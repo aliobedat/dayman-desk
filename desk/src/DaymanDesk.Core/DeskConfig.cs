@@ -52,6 +52,30 @@ public sealed class PoolCode
     public DateTimeOffset Until { get; set; }
 }
 
+/// <summary>Desk 3: a printer whose Windows settings the program changed to read its queue, and how they were before.</summary>
+public sealed class ListenedPrinter
+{
+    public string Name { get; set; } = "";
+    /// <summary>«Keep printed documents» was already on: its finished jobs are the shop's, never removed.</summary>
+    public bool KeptJobs { get; set; }
+    /// <summary>«Print directly to the printer» was on.</summary>
+    public bool Direct { get; set; }
+    /// <summary>«Enable advanced printing features» was off, and the program switched it on (see DeskConfig.KeepsText).</summary>
+    public bool RawOnly { get; set; }
+}
+
+/// <summary>Desk 3: a shop this PC belonged to, while receipts of its customers still wait here to be sent.</summary>
+public sealed class FormerShop
+{
+    /// <summary>The mark of its receipts in the queue (DeskAgent.OwnerOf).</summary>
+    public string Owner { get; set; } = "";
+    /// <summary>Its device token, sealed as the current one is; null when the server refused it: they wait until this very shop pairs again.</summary>
+    public string? Token { get; set; }
+    /// <summary>Its claim address, the one thing that names a shop for sure (two may have the same name).</summary>
+    public string? ClaimBase { get; set; }
+    public string? Shop { get; set; }
+}
+
 public sealed class DeskConfig
 {
     public const int ListenPort = 9100;
@@ -70,6 +94,36 @@ public sealed class DeskConfig
     /// <summary>True while the program should hold the POS printers on their DAYMAN_ ports.</summary>
     public bool Active { get; set; }
 
+    // Desk 3: read the Windows print queue instead of standing on the printer's port. Off: the DAYMAN_ ports as before.
+    public bool Listen { get; set; }
+    /// <summary>The printers whose settings were changed for Listen; put back exactly, then removed from here.</summary>
+    public List<ListenedPrinter> Listened { get; set; } = new();
+    /// <summary>
+    /// The printers whose papers the owner said are his receipts (in the setup, or added later). Only they are read, get slips and
+    /// are spoken of to the server. Empty: the setup is not over, every printer's papers are shown to him and go nowhere.
+    /// </summary>
+    public List<string> ReceiptPrinters { get; set; } = new();
+    /// <summary>"port|driver" of each printer we read or changed: Windows may give it another name.</summary>
+    public Dictionary<string, string> PrinterPlaces { get; set; } = new();
+    /// <summary>
+    /// For a printer that came with «advanced printing features» off: its driver makes the printer's bytes before the queue, and
+    /// the text is lost. True: switched on, a drawn job kept its text and printed, so it is switched on at every start. False: it
+    /// did not help, or the POS sends its text itself: never touched again. Kept when the printers are put back.
+    /// </summary>
+    public Dictionary<string, bool> KeepsText { get; set; } = new();
+    /// <summary>"printer|driver" -> true when the printer speaks ESC/POS, false when its slip is drawn through the driver.</summary>
+    public Dictionary<string, bool> SpeaksEscPos { get; set; } = new();
+    /// <summary>What SmartReader learned, per printer (by route in a shop on ports, where it only watches).</summary>
+    public Dictionary<string, ReaderMemory> Memories { get; set; } = new();
+    /// <summary>Per printer that gets pages from a browser: the shop's own letter shapes (OutlineReader).</summary>
+    public Dictionary<string, OutlineMemory> Shapes { get; set; } = new();
+    /// <summary>Shadow of a shop on ports: what SmartReader would have read against what was registered, one day's counts.</summary>
+    public string? ShadowDay { get; set; }
+    public int ShadowSame { get; set; }
+    public int ShadowDifferent { get; set; }
+    public int ShadowOnlyNew { get; set; }
+    public int ShadowOnlyOld { get; set; }
+
     // Server
     public string ServerUrl { get; set; } = DeskApiClient.DefaultBaseUrl;
     /// <summary>The device token in memory. Never written as is when a protector is set (see ConfigStore).</summary>
@@ -81,6 +135,8 @@ public sealed class DeskConfig
     /// <summary>On disk: the token sealed with DPAPI (LocalMachine), base64.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? TokenProtected { get; set; }
+    /// <summary>Desk 3: shops this PC left with receipts unsent. They are sent with their own token, never with the current one.</summary>
+    public List<FormerShop> FormerShops { get; set; } = new();
     public string? DeviceName { get; set; }
     public string? ShopName { get; set; }
     public bool QrEnabled { get; set; } = true;
@@ -107,6 +163,11 @@ public sealed class DeskConfig
     public int? DeviceNumber { get; set; }
     public bool KeyRegistered { get; set; }
     public long NextSeq { get; set; } = 1;
+    /// <summary>
+    /// Desk 3: numbers below this are on disk as used, so a slip prints without waiting for the disk (0: none reserved). A
+    /// program that stopped before it saved NextSeq starts here.
+    /// </summary>
+    public long SeqReserved { get; set; }
 
     /// <summary>
     /// WO-118: unbound pool codes whose slip printed but that will never be bound (not a receipt, unreadable, a dropped
@@ -137,6 +198,13 @@ public sealed class DeskConfig
     public List<string> RecentInvoices { get; set; } = new();
 
     /// <summary>
+    /// WO-138: the same memory per printer route (DeskAgent's printer name, "" for one printer), newest last: two tills
+    /// with their own counters on two printers never judge each other's numbers. A route with none yet uses RecentInvoices
+    /// (the confirmed invoice and the numbers read before WO-138).
+    /// </summary>
+    public Dictionary<string, List<string>> RecentInvoicesByPrinter { get; set; } = new();
+
+    /// <summary>
     /// WO-91: «خروج» put every printer back on its own port (confirmed). The watchdog then has nothing to restore and
     /// starts no PowerShell; cleared before any printer is pointed at the program again.
     /// </summary>
@@ -164,13 +232,75 @@ public sealed class DeskConfig
     public int TodayRegistered { get; set; }
     public int TodayQr { get; set; }
     public int TodayNotRegistered { get; set; }
+    /// <summary>Desk 3: today's receipts that got no QR, by reason (Missed). How right the QRs are is another number (TodayCorrected).</summary>
+    public Dictionary<string, int> TodayMissed { get; set; } = new();
+    /// <summary>Desk 3: receipts read as certain that the owner corrected: the wrong QRs we know of.</summary>
+    public int TodayCorrected { get; set; }
     public string? LastProblem { get; set; }
     public string? LastProblemDetail { get; set; }
     public DateTimeOffset? LastProblemAt { get; set; }
 
+    // Desk 3 (contract v1.6): how far the setup went (SetupSteps), what the doctor found wrong last (null: it never ran,
+    // empty: all is well), and when the last paper of a sale was read.
+    public string? SetupStage { get; set; }
+    /// <summary>The setup began and the PC is not paired yet: its code ("" when none came), for a restart in between. Null: no setup is open.</summary>
+    public string? SetupCode { get; set; }
+    /// <summary>The code this PC was paired with (used, worth nothing now): the same setup file opened again asks no question.</summary>
+    public string? PairedCode { get; set; }
+    public List<string>? Doctor { get; set; }
+    /// <summary>Windows' limits for correcting its own clock while the doctor has lifted them; null: they are as Windows has them.</summary>
+    public Dictionary<string, int>? ClockLimits { get; set; }
+    public DateTimeOffset? LastPaperAt { get; set; }
+    /// <summary>The printers sales came through (the last three): the ones the doctor looks at.</summary>
+    public List<string> SalePrinters { get; set; } = new();
+    /// <summary>Printer -> true: its slip goes as ESC/POS bytes, false: drawn by its driver. Only where the owner said the usual way gave no paper.</summary>
+    public Dictionary<string, bool> SlipWay { get; set; } = new();
+
     // Unknown print formats already reported today (WO-89: one report per format per day).
     public string? UnknownFormatsDay { get; set; }
     public List<string> UnknownFormatsReported { get; set; } = new();
+
+    /// <summary>
+    /// The printers of this PC as Windows has them now, and what became of ours: (old, new, both). A name that is gone while exactly one
+    /// unknown printer stands on its port with its driver was renamed. A till's printer plugged in again elsewhere comes back as
+    /// «XP-80 (Copy 1)» with its driver, while the old one stays without a printer: then both are ours.
+    /// </summary>
+    public List<(string Old, string New, bool Both)> Moved(IReadOnlyList<(string Name, string Port, string Driver)> now)
+    {
+        var o = new List<(string, string, bool)>();
+        if (now.Count == 0) return o;
+        bool Ours(string n) => ReceiptPrinters.Contains(n) || Listened.Any(l => l.Name == n);
+        foreach (var old in ReceiptPrinters.Concat(Listened.Select(l => l.Name)).Distinct().ToList())
+        {
+            if (!PrinterPlaces.TryGetValue(old, out var place)) continue;
+            if (!now.Any(p => p.Name.Equals(old, StringComparison.OrdinalIgnoreCase)))
+            {
+                var same = now.Where(p => p.Port + "|" + p.Driver == place && !Ours(p.Name)).ToList();
+                if (same.Count == 1) o.Add((old, same[0].Name, false));
+            }
+            else if (ReceiptPrinters.Contains(old))
+                foreach (var p in now)
+                    if (!ReceiptPrinters.Contains(p.Name) && place.EndsWith("|" + p.Driver, StringComparison.Ordinal) && p.Name.StartsWith(old + " (", StringComparison.Ordinal)
+                        && System.Text.RegularExpressions.Regex.IsMatch(p.Name.Substring(old.Length), @"^ \(\D*\d+\)$")) o.Add((old, p.Name, true));
+        }
+        return o;
+    }
+
+    /// <summary>What is known of a printer goes to its new name; both: the old one keeps it too (its Windows settings are its own).</summary>
+    public void Follow(string old, string name, bool both)
+    {
+        void Take<T>(Dictionary<string, T> d) { if (d.TryGetValue(old, out var v)) { d[name] = v; if (!both) d.Remove(old); } }
+        Take(Memories); Take(Shapes); Take(SlipWay); Take(PrinterPlaces);
+        foreach (var list in new[] { ReceiptPrinters, SalePrinters })
+        {
+            int i = list.IndexOf(old);
+            if (i < 0) continue;
+            if (both) { if (!list.Contains(name)) list.Add(name); } else list[i] = name;
+        }
+        if (both) return;
+        Take(KeepsText);
+        foreach (var l in Listened) if (l.Name == old) l.Name = name;
+    }
 
     public bool Paired => !string.IsNullOrEmpty(DeviceToken);
     /// <summary>The raw queue on the real port; WO-91: its name tells the POS user not to pick it.</summary>
@@ -186,6 +316,18 @@ public sealed class DeskConfig
         PrintedCodes ??= new();
         VoidCodes ??= new();
         RecentInvoices ??= new();
+        RecentInvoicesByPrinter ??= new();
+        Listened ??= new();
+        KeepsText ??= new();
+        SpeaksEscPos ??= new();
+        Memories ??= new();
+        SalePrinters ??= new();
+        ReceiptPrinters ??= new();
+        FormerShops ??= new();
+        TodayMissed ??= new();
+        PrinterPlaces ??= new();
+        SlipWay ??= new();
+        Shapes ??= new();
         if (Printers.Count == 0 && !string.IsNullOrEmpty(PrinterName))
             Printers.Add(new PrinterRoute
             {
@@ -333,6 +475,7 @@ public sealed class ConfigStore
             {
                 var c = JsonSerializer.Deserialize<DeskConfig>(File.ReadAllText(path), DeskApiClient.Json);
                 c?.MigrateLegacy();
+                if (c != null && c.SeqReserved > c.NextSeq) c.NextSeq = c.SeqReserved;
                 return c;
             }
         }
@@ -378,6 +521,9 @@ public sealed class ConfigStore
     DateTime _lastBackupUtc = DateTime.MinValue;
     (string?, string?) _backupToken;
 
+    /// <summary>Changes stay in memory: another process owns the file (--doctor beside the running program).</summary>
+    public bool MemoryOnly { get; set; }
+
     public void Update(Action<DeskConfig> change)
     {
         string json;
@@ -408,12 +554,32 @@ public sealed class ConfigStore
             version = ++_serialized;
             token = (c.TokenPlain, c.TokenProtected);
         }
+        if (MemoryOnly) return;
         lock (_writeLock)
         {
             if (version <= _written) return; // a later state is already on disk
             Write(json, token);
             _written = version;
         }
+    }
+
+    int _soon;
+
+    /// <summary>
+    /// Desk 3: changes the config in memory now and writes it a moment later, for what may be lost in a power cut: a slip must
+    /// not wait for the disk while the next paper goes to the printer.
+    /// </summary>
+    public void UpdateSoon(Action<DeskConfig> change)
+    {
+        lock (_lock) change(Current);
+        if (Interlocked.Exchange(ref _soon, 1) == 1) return;
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(300).ConfigureAwait(false);
+            Interlocked.Exchange(ref _soon, 0);
+            try { Update(_ => { }); }
+            catch (Exception) { } // a full or read-only disk: the next change writes it
+        });
     }
 
     static readonly JsonSerializerOptions WriteOptions = new(DeskApiClient.Json) { WriteIndented = true };

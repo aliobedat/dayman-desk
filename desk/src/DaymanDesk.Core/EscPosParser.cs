@@ -18,11 +18,35 @@ public sealed class ParsedJob
     public int TextBytes { get; set; }
     /// <summary>Control bytes (< 0x20) that are neither a known command prefix nor a line control.</summary>
     public int UnknownControls { get; set; }
+    /// <summary>Desk 3: what the job asks the printer itself to print as a QR code or a barcode.</summary>
+    public List<string> Codes { get; } = new();
     public int RasterCommands { get; set; }
     public int RasterBytes { get; set; }
     /// <summary>The last ESC t n seen (character code table), if any.</summary>
     public int? CodeTable { get; set; }
     public bool HasCut { get; set; }
+
+    internal void Code(ReadOnlySpan<byte> data, bool code128 = false)
+    {
+        if (Codes.Count >= 12) return;
+        var b = data.ToArray();
+        if (code128 && b.Length > 2 && b[0] == '{')
+        {
+            // «{B» and «{A» name the set of letters; in «{C» a byte is two digits.
+            var s = new System.Text.StringBuilder();
+            char set = 'B';
+            for (int i = 0; i < b.Length; i++)
+            {
+                if (b[i] == '{' && i + 1 < b.Length) { i++; if (b[i] is (byte)'A' or (byte)'B' or (byte)'C') set = (char)b[i]; else if (b[i] == '{') s.Append('{'); }
+                else if (set == 'C') s.Append(b[i].ToString("00"));
+                else s.Append((char)b[i]);
+            }
+            Codes.Add(s.ToString());
+            return;
+        }
+        try { Codes.Add(new System.Text.UTF8Encoding(false, true).GetString(b)); }
+        catch (ArgumentException) { }
+    }
     /// <summary>WO-127: where the last GS V cut starts (-1: none).</summary>
     public int LastCutOffset { get; set; } = -1;
     /// <summary>WO-127: where the last printable text byte is (-1: none).</summary>
@@ -266,6 +290,8 @@ public static class EscPosParser
                 byte fn = d[p];
                 int len = d[p + 1] | (d[p + 2] << 8);
                 if (fn == (byte)'L' && job.Raster(len, d.Length - (p + 3))) Graphics(d, p + 3, len, job);
+                // GS ( k pL pH 49 80 48 data: the content of a QR code (48 to 50: PDF417, QR, others).
+                if (fn == (byte)'k' && len > 3 && len <= 4000 && p + 3 + len <= d.Length && d[p + 4] == 80 && d[p + 5] == 48) job.Code(d.Slice(p + 6, len - 3));
                 return Skip(d, p + 3, len);
             }
             case '8': // GS 8 L p1 p2 p3 p4 data
@@ -290,9 +316,11 @@ public static class EscPosParser
                 {
                     int q = p + 1;
                     while (q < d.Length && d[q] != 0) q++;
+                    if (q < d.Length && q - p is > 1 and < 100) job.Code(d.Slice(p + 1, q - p - 1));
                     return Math.Min(d.Length, q + 1);
                 }
                 if (p + 1 >= d.Length) return d.Length;
+                if (d[p + 1] is > 0 and < 100 && p + 2 + d[p + 1] <= d.Length) job.Code(d.Slice(p + 2, d[p + 1]), code128: m == 73);
                 return Skip(d, p + 2, d[p + 1]);
             }
             case 'L': case 'W': case 'P': case '$': case '\\':

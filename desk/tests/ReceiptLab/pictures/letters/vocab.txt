@@ -1,0 +1,4838 @@
+- لا تختر هذه الطابعة
+-/.
+..
+.Name}» بعد أن كانت موقوفة
+.Name}» موقوفة مؤقتاً
+.Name}» وألغِ Pause Printing.
+.ا
+//
+10 دقائق
+A-Za-z
+AaPp
+DaymanDesk إلى الاستثناءات
+DaymanDesk و C
+IADE
+Mm
+NC
+NO
+NR
+NRO
+NUM
+No
+Nr
+Nro
+Num
+OneNote ليست طابعة
+QR المطبوع لا يعمل
+QR فوري
+QR لم يُطبع
+QR مطبوع
+QR هذه الفاتورة لا يعمل
+QR هذه النسخة لا يعمل
+USB أو عنوان الطابعة
+Windows مناسب
+a c no
+a devolver
+a pagar
+abertura de caixa
+abn
+abonos
+abr
+ac no
+acc no
+accepted
+account
+account balance
+account no
+account number
+account statement
+accreditation no
+acct no
+aceptan
+acn
+acquirer
+acquisto
+actual cash
+ad
+addetto
+addition
+addition provisoire
+adedi
+adj
+adjustment
+admin fee
+admiten
+adres
+adresse
+ae
+aed
+after
+against invoice
+against invoice no
+ago
+agu
+ahorro
+ahorro total
+aid
+ajuste
+ajuste al peso
+ajuste redondeo
+aktion
+alamat
+aliquota
+aliquote
+allowed
+am
+amd
+american express
+amex
+amount
+amount before
+amount due
+amount excl
+amount paid
+amount payable
+amount received
+amount saved
+amount tendered
+amount to be paid
+amount to pay
+amt
+amt paid
+amt received
+amt tender
+amt tendered
+and
+and charges that cancel out
+anda hemat
+anda jimat
+anfangsbestand
+annulation
+annullamento
+annullato
+annullo
+antes
+antes de
+antes del
+antrian
+anulada
+anulado
+anz
+anzahl
+anzahl artikel
+anzahl belege
+anzahl bons
+anzahl kunden
+anzahl posten
+aou
+ape
+apertura de caja
+apple pay
+application label
+appr code
+approval
+approval code
+approval no
+approved
+apr
+aprobada
+aprovada
+aprovado
+ar
+ara
+aratoplam
+arqc
+arqueo
+arqueo de caja
+arred
+arrondis
+ars
+article
+article s
+articles
+articoli
+articulos vendidos
+artigo
+artigos
+artikel
+artikelanzahl
+artikelbezeichnung
+asal
+asli
+atcud
+atendente
+atendido por
+atu
+aud
+auftrag
+aug
+ausgeschlossen
+aut
+auth
+auth code
+auth no
+authorisation
+authorization
+authorization code
+autorisierungsnummer
+autorizada
+autorizado
+avantage
+avoir
+avr
+awaiting payment
+awb
+azn
+azzeramento
+b fiyat
+bag charge
+bag fee
+baisa
+baiza
+baki
+baki dipulangkan
+baki terdahulu
+baki tunai
+balance b f
+balance due
+balance returned
+bam
+bancomat
+bande z
+bank card
+bank copy
+bank transfer
+banyaknya
+bar chf
+bar copy
+bar eur
+bar gegeben
+bar order
+barang
+barang kembali
+barang yang sudah
+barcode
+bargeld
+bargeldbestand
+barra pedido
+barzahlung
+base
+base gravable
+base ht
+base imp
+batal
+batch
+batch id
+batch no
+bayar
+bayar tunai
+bayaran
+bayaran balik
+bayaran tunai
+bd
+bdt
+bediener
+bedienerabschluss
+bedient von
+bedienung
+bedienungsgeld
+before
+before discount
+before tax
+bei umtausch
+beleg
+belegdatum
+belegkopie
+belegnr
+belegnummer
+belge no
+belum dibayar
+belum lunas
+belum termasuk
+benefit
+bericht
+beschreibung
+bestell nr
+bestellbon
+bestellnummer
+bestellung nr
+betrag erhalten
+betrag gesamt
+beverage
+beverage total
+bezahlt
+bezug rechnung
+bgn
+bhd
+biaya admin
+biaya kemasan
+biaya kirim
+biaya pengiriman
+biaya servis
+bil
+bil item
+bil no
+bil sementara
+bilangan barang
+bilangan item
+bill
+bill amount
+bill count
+bill date
+bill id
+bill no
+bill not paid
+bill num
+bill number
+bill of supply
+bill preview
+bill rounding
+bill sementara
+bill total
+billno
+bills count
+bipeur
+birim
+birim fiyat
+birr
+bizum
+boleta
+boleta de venta
+boleta de venta no
+boleta n
+boleta no
+boleta nro
+bolla
+bollo
+bon
+bon cuisine
+bon de commande
+bon de commande cuisine
+bon de cuisine
+bon de fabrication
+bon de livraison
+bon de retour
+bon n
+bon no
+bon nr
+bonifico
+bonnr
+bonnummer
+bonus card
+bonus points
+bonuskarte
+boost
+branch
+branch code
+branch no
+brl
+brn
+brutto
+brutto gesamt
+bruttobetrag
+bruttosumme
+bruttoumsatz
+bs
+bukan bukti bayar
+bukan bukti pembayaran
+bukan nota
+bukan resit
+bukan struk
+buoni pasto
+buono sconto
+business reg no
+butiran
+byn
+bz
+c c
+c f
+c p
+c r no
+c s no
+c u i t
+ca brut
+ca ht
+ca net
+ca ttc
+cabang
+cad
+cae
+cai
+caisse
+caisse n
+caissier
+caixa
+caj penghantaran
+caj perkhidmatan
+caj servis
+caja
+caja no
+cajera
+cajero
+call
+call no
+camarero
+cambio
+cambios
+cambios y devoluciones
+cameriere
+cancelada
+cancelado
+cancelamento
+canceled
+cancellation
+cancelled
+cannot
+cant
+cap soc
+capital social
+card amount
+card no
+card number
+card payment
+cardholder
+cardholder copy
+cargo por servicio
+carta
+carta credito
+carta debito
+carta di credito
+carta di debito
+carte
+carte bancaire sans contact
+carte bleue
+carte client
+cash amount
+cash bill
+cash bill no
+cash change
+cash count
+cash difference
+cash drop
+cash expenses
+cash given
+cash in
+cash in drawer
+cash invoice
+cash invoice no
+cash memo
+cash memo no
+cash out
+cash over
+cash paid
+cash payment
+cash receipt
+cash received
+cash refund
+cash rounding
+cash rp
+cash sale
+cash sale no
+cash sales no
+cash sales receipt
+cash short
+cash tender
+cash tendered
+cash up
+cashier
+cashier id
+cashier name
+cashier no
+cashier report
+cashsale no
+cassa
+cassa n
+cassiere
+cawangan
+cb
+cb emv
+cb sans contact
+cbte no
+cc
+ccf
+ceci n est pas un ticket
+ceci n est pas une facture
+ced
+cel
+cells
+celular
+cent
+centime
+centimes
+cents
+certificado
+cess
+cetak semula
+cfa
+cfe no
+cgst
+change
+change amount
+change amt
+change cash
+change cash back
+change due
+change given
+change returned
+changed
+charge
+chave de acesso
+che
+check
+check no
+check number
+check print
+cheque
+chf
+chiffre d affaires
+chip read
+chiusura
+chiusura cassa
+chiusura fiscale
+chiusura z
+chk
+chk no
+cierre
+cierre de caja
+cierre de turno
+cierre diario
+cierre x
+cierre z
+cif
+cinsi
+city tax
+cl
+clerk
+client
+client copy
+cliente
+cliq
+close shift
+closing balance
+closing cash
+closing report
+closing shift
+closing summary
+clp
+club card
+cm
+cnpj
+cnss
+cny
+co no
+co reg
+co reg no
+co regn no
+cod
+cod aut
+cod fisc
+code ape
+code naf
+code tva
+codice fiscale
+codice lotteria
+collect no
+collection no
+colli
+comanda
+comanda cocina
+comanda cucina
+comanda de cocina
+comanda n
+comensales
+comercio
+commande no
+commercial reg
+commercial register
+commercial registration
+comp no
+company no
+company reg no
+company registration no
+compresa
+compreso
+comprise
+comprobante
+comprobante de informe diario
+comprobante no
+comptant
+con
+concepto
+conditions
+cons reg com
+consecutivo
+consegna
+conservare
+conserve
+conserver
+consulta de mesa
+consumidor
+conta
+contact
+contact no
+contactless
+contactless zahlung
+contado
+container charge
+contante
+contanti in cassa
+conto
+conto provvisorio
+contrat
+contribuinte
+convenience fee
+coo
+cop
+copa
+coperti
+coperto
+copia
+copia comercio
+copia conforme
+copia esercente
+copia negoziante
+copia para el cliente
+copia para el comercio
+copia simple
+copie
+copy
+copy of invoice
+copy receipt
+copy struk
+corrispettivi
+corte
+corte de caja
+corte parcial
+corte x
+count
+counted cash
+counter
+counter no
+county tax
+coupon
+coupon rabatt
+couvert
+couverts
+cover
+cover charge
+covers
+cp
+cpf
+cr no
+cr number
+crc
+credit
+credit balance
+credit card
+credit limit
+credit memo
+credit note
+credit used
+crn
+cs no
+cts
+cuadre de caja
+cubierto
+cubiertos
+cude
+cuenta
+cuenta parcial
+cuenta preliminar
+cuenta provisional
+cuf
+cufe
+cuit
+cukai
+cukai jualan
+cukai perkhidmatan
+cuota
+cuota iva
+cupom
+cupom fiscal no
+cupom no
+current balance
+cust
+cust id
+cust no
+customer
+customer card
+customer code
+customer id
+customer name
+customer no
+czk
+d./
+d/
+da
+da pagare
+dahildir
+daily closing
+daily report
+daily sales
+daily summary
+dalam tempoh
+dana
+danke
+darin
+data
+data documento
+data e hora
+data e ora
+data hora
+data ora
+data stampa
+date and time
+date d impression
+date de facture
+date time
+dated
+datum uhrzeit
+daviplata
+davon
+day
+day close
+day closing
+day end
+days
+dcto
+ddt
+de factura
+debit
+debit bca
+debit card
+debitkarte
+dec
+declined
+delivery
+delivery charge
+delivery charges
+delivery fee
+delivery note
+delivery order
+dentro de
+deposit
+deposit receipt
+des
+desc
+desc total
+desconto total
+descontos
+description
+descuentos
+desglose de impuestos
+desglose de iva
+details
+detalhe iva
+detalle
+detalle de impuestos
+detalle impuestos
+detalle iva
+deuda
+device
+device id
+devoluciones
+devolvido
+devreden
+devuelta
+devuelto
+dez
+dh
+dhs
+dias
+dibatalkan
+dibayar
+dic
+dicetak pada
+dies ist kein beleg
+dies ist keine rechnung
+diferencia de caja
+dikembalikan
+diluluskan
+dinar
+dinars
+dinheiro em caixa
+dirham
+dirhams
+disc
+disc amt
+disc item
+discount
+discount amount
+discount amt
+discounts
+discover
+diskaun
+diterima
+ditukarkan
+dkk
+dni
+do no
+doc n
+doc no
+doc nro
+doc number
+docket
+docket no
+docno
+document no
+document non fiscal
+document number
+documento
+documento annullato
+documento commerciale n
+documento commerciale no
+documento de origem
+documento di reso
+documento di riferimento
+documento n
+documento no
+documento no fiscal
+documento non fiscale
+documento original
+documento originale
+dollar
+dollars
+domicilio
+domicilio fiscal
+dong
+dont
+double
+dpp
+draft
+draft bill
+draft invoice
+driver
+druckdatum
+dscto
+dt
+dto
+due
+duit diterima
+duplicado
+duplicate
+duplicate bill
+duplicate copy
+duplicate invoice
+duplicate receipt
+duplicato
+duplikat
+dzd
+e fatura
+e invoice
+e invoice no
+e ncf
+e preis
+each
+ec
+ec cash
+ec karte
+ec lastschrift
+eco fee
+economia
+efectivo en caja
+efectivo esperado
+efectivo recibido
+eft
+eftpos
+efvo
+egp
+ein
+einschl
+einzel
+einzelpreis
+eki
+ekran
+elettronico
+em dinheiro
+emballage
+emf
+emp no
+empleado
+employee
+empregado
+en
+en Grand grand total
+en attente
+en efectivo
+en n
+encomenda
+end of day
+end of shift
+endbestand
+endbetrag
+endsumme
+ene
+enth
+enthalten
+entrega
+entregado
+entregue
+entro
+entry mode
+ep
+erhalten
+ersparnis
+erstattung
+es bediente sie
+esclusa
+escluso
+escompte
+escpos
+eserc
+esercente
+esibire
+estado de cuenta
+estimate
+estimation
+esto no es un ticket
+esto no es una factura
+estorno
+estratto conto
+etb
+eur
+euro
+euros
+ex
+exc
+exchange
+exchange return
+exchangeable
+excise
+excise tax
+excl of
+exclude
+excluded
+excluding
+exclusive
+exclusive of
+exempt
+exempt sales
+exento
+exp
+expected amount
+expected cash
+expected in drawer
+expiry
+extrato no
+eyl
+factura a
+factura b
+factura c
+factura de abono
+factura de origen
+factura de venta
+factura de venta no
+factura n
+factura nro
+factura num
+factura origen
+factura original
+factura proforma
+factura recibo
+factura rectificada
+factura rectificativa
+factura simplificada
+factura simplificada n
+factura simplificada no
+facture client
+facture d avoir
+facture d origine
+facture initiale
+facture n
+facture nr
+facture originale
+facture proforma
+facturette
+faktur asal
+faktur no
+faktur penjualan
+fat no
+fattura
+fattura no
+fattura nr
+fattura numero
+fatura
+fatura de origem
+fatura n
+fatura proforma
+fatura recibo
+fatura recibo no
+fatura simplificada
+fatura simplificada no
+fatura tarihi
+fax
+fax no
+fcfa
+feb
+fecha hora
+fecha venta
+fecha y hora
+fechamento
+fechamento de caixa
+fecho
+fecho de caixa
+fecho de turno
+fecho do dia
+fee
+fees
+fev
+filiale
+fills
+fils
+final amount
+final total
+first invoice
+first receipt
+fiyat
+fiyat teklifi
+floor
+fn
+folio
+folio fiscal
+folio no
+fond de caisse
+fondo cassa
+fondo de caja
+food
+food total
+for invoice
+for receipt
+for reference only
+for your convenience
+forma de pagamento
+forma de pago
+fr
+fr no
+frais
+frais de livraison
+frais de port
+frais de service
+frete
+fs
+fssai
+fssai no
+ft
+garson
+garsoniye
+gast
+gbp
+gedruckt
+geg
+gegeben bar
+gegen vorlage
+gel
+gen
+genehmigt
+genehmigungs nr
+genel tutar
+gerundet
+gesammelte punkte
+gesamt
+gesamt brutto
+gesamt eur
+gesamt mwst
+gesamt netto
+gesamtanzahl
+gesamtsumme
+gesamtumsatz
+gespart
+gezahlt
+ghs
+gift card
+gift card balance
+gift voucher
+giorni
+giro
+girocard
+giu
+given
+gm
+gms
+gnf
+goods
+goods returned
+goods sold
+goods total
+goods value
+google pay
+gopay
+government tax
+govt tax
+gpay
+gr
+grabpay
+grand amount
+grandtotal
+gratuity
+gratuity guide
+gravada
+gravadas
+gravado
+gross
+gross amount
+gross sales
+gross sales total
+gross total
+grows from paper to paper
+gs
+gsm
+gst
+gst amount
+gst amt
+gst analysis
+gst breakdown
+gst details
+gst id
+gst id no
+gst no
+gst number
+gst payable
+gst reg
+gst reg no
+gst registration no
+gst summary
+gst tin
+gstin
+gstin no
+guest
+guest copy
+guests
+guia de remessa
+guia de transporte
+gutschein
+gutschrift
+ha ahorrado
+hai risparmiato
+halala
+halalas
+handelsregister
+handling
+harga
+harga satuan
+harga sebelum pajak
+harga seunit
+hari
+harus dibayar
+haz
+hemat
+hesaplanan kdv
+heure
+hh
+hkd
+hold bill
+hora
+hors
+hors taxe
+hors taxes
+hotline
+hourly sales
+hp
+hr nr
+hrb
+hsn
+hst
+ht
+huf
+hutang
+i agree to pay
+i e
+i g v
+i v a
+iade edilen fatura
+iade makbuzu
+ice
+icms
+id kasir
+id nota
+id struk
+id transaksi
+identifiant fiscal
+idr
+ie
+ieps
+if
+igst
+igv
+iibb
+ils
+im
+imp consumo
+impoconsumo
+imponibile
+importe
+importe a pagar
+importe entregado
+importe iva
+importe neto
+importe pagado
+importe recibido
+importe total
+importo dovuto
+importo iva
+importo pagato
+importo ricevuto
+importo totale
+imposta
+imposte
+impostos
+imprescindible
+impreso
+impto
+impto consumo
+impuesto
+impuesto al consumo
+impuestos
+in contanti
+in two cells and in one
+inc
+incasso giornaliero
+inch
+incl of
+included
+includes
+including
+inclui
+incluidos
+inclus
+inclusa
+incluse
+inclusive
+inclusive of
+incluso
+incluye
+ind
+indispensable
+informe
+informe diario
+informe x
+informe z
+ing brutos
+inicio de actividades
+inklusive
+innerhalb
+inr
+interim bill
+inv
+inv id
+inv no
+inv num
+inv number
+invno
+invoice
+invoice amount
+invoice code
+invoice count
+invoice date
+invoice id
+invoice nr
+invoice num
+invoice number
+invoice ref
+invoice returned
+invoice serial
+invoice serial number
+invoice total
+invoiceno
+invoicenumber
+invoicetotal
+invois
+invois cukai
+invois cukai ringkas
+invois no
+ipoconsumo
+iptal
+iptal edildi
+iqd
+irr
+iskonto
+iss
+issuer
+isv
+itbis
+item count
+item qty
+item s
+item total
+item total qty
+items
+items and payment agree
+items count
+items sold
+items total
+itens
+iva
+iva totale
+jam
+jan
+janv
+jd
+jds
+jimat
+jm
+jml
+jml item
+job no
+jod
+jours
+jpy
+jualan bersih
+jualan kasar
+juil
+juin
+jul
+jumlah akhir
+jumlah barang
+jumlah bayar
+jumlah bayaran
+jumlah bersih
+jumlah cukai
+jumlah dibayar
+jumlah diskaun
+jumlah diterima
+jumlah genap
+jumlah harga
+jumlah item
+jumlah kecil
+jumlah keseluruhan
+jumlah kuantiti
+jumlah perlu bayar
+jumlah perlu dibayar
+jumlah produk
+jumlah rm
+jumlah rp
+jumlah sebelum cukai
+jumlah selepas pelarasan
+jumlah struk
+jumlah total
+jumlah transaksi
+jumlah unit
+jun
+jurujual
+juruwang
+justificatif
+justificatif no
+kabul edilmez
+kad
+kad debit
+kad kredit
+kalan
+kalem
+kampanya
+kargo
+kart
+kartenzahlung
+kartu anggota
+kartu debit
+kartu kredit
+kartu member
+kas
+kas awal
+kasa
+kasa no
+kasa raporu
+kasadaki nakit
+kasir
+kasiyer
+kasse
+kasse nr
+kassen nr
+kassenabschluss
+kassenbeleg
+kassenbeleg nr
+kassenbericht
+kassenbestand
+kassenbon
+kassenbon aufbewahren
+kassenbon nr
+kassendifferenz
+kassensturz
+kassierer
+kassiererin
+kd
+kdv dahil toplam
+kdv siz toplam
+kdv toplam
+kedai
+kein beleg
+kein kassenbeleg
+kein kassenbon
+keine rechnung
+kellner
+kemasan
+kembali
+fa ش
+kembalian
+kes
+keterangan
+kg
+kgs
+khr
+kitchen copy
+kitchen order
+kitchen print
+kitchen ticket
+kmbali
+knet
+kod kelulusan
+kode transaksi
+komplain
+kostenvoranschlag
+kot
+kot no
+kr
+kredi
+kredi k
+kreditkarte
+krs
+krw
+ksh
+kunde
+kunden nr
+kundenkarte
+kundennummer
+kur
+kurs
+kurus
+kurye
+kuver
+kw
+kwd
+kwitansi
+kzt
+label
+lak
+lane
+laporan harian
+laporan jualan
+laporan penjualan
+laporan z
+last balance
+last invoice
+last receipt
+lastschrift
+layaway
+lb
+lbp
+lbs
+le
+lectura x
+lectura z
+lecture x
+lecture z
+lei federal
+leitura x
+leitura z
+less
+less discount
+lettura giornaliera
+lettura x
+level
+lic no
+licence no
+license
+license no
+lieferdatum
+lieferkosten
+lieferschein
+lines
+lira
+livraison
+lkr
+llamar
+local
+local tax
+loja
+lot
+loyalty
+loyalty card
+loyalty discount
+loyalty id
+loyalty no
+loyalty number
+loyalty points
+ls
+lt
+ltr
+lug
+lyd
+m pesa
+mad
+mada
+maestro
+mag
+magasin
+mai
+makbuz no
+mancia
+mar
+marca da bollo
+markdown
+markt
+mars
+masa
+masa no
+master
+master card
+mastercard
+mata ganjaran
+matrah
+matricola rt
+matricule fiscal
+may
+may be
+mb way
+mdl
+mediante
+mehrwertsteuer
+mei
+meio de pagamento
+member
+member card
+member discount
+member id
+member no
+membership card
+membership no
+memo no
+merchandise
+merchandise total
+merchant copy
+merchant id
+merchant no
+mersis
+mersis no
+mesa
+mesa no
+mesera
+mesero
+mesin
+mf
+mf no
+mg
+mga
+miktar
+min no
+mit karte
+mitarbeiter
+mkd
+ml
+mm
+mmk
+mnt
+mob
+mobile
+mobile no
+modal awal
+money back
+monnaie
+monnaie rendue
+montant ht
+montant total
+montant total ttc
+montant ttc
+montant tva
+monto
+monto a pagar
+monto pagado
+monto recibido
+monto total
+more than the total
+mpesa
+mrz
+multibanco
+multinet
+municipality fee
+municipality tax
+must
+mwst betrag
+mwst gesamt
+mwst satz
+mwst total
+mxn
+myr
+n articoli
+n commande
+n d appel
+n de facture
+n documento
+n factura
+n facture
+n fattura
+n i t
+n ordine
+n pezzi
+n scontrini
+n scontrino
+n siret
+n ticket
+n transazione
+n tva
+nachdruck
+nachlass
+naf
+nama barang
+nama pelanggan
+name of item
+national id
+nb articles
+nb clients
+nb couverts
+nb d articles
+nb tickets
+nbre articles
+ncf
+ne sont
+negozio
+nequi
+net amount
+net amount due
+net amt
+net and tax
+net balance
+net bill
+net ht
+net of tax
+net of vat
+net payable
+net sale
+net sales
+net sales total
+net total
+net ttc
+net tutar
+neto a pagar
+neto gravado
+nets
+nett
+nett amount
+nett amt
+nett payable
+nett total
+netto
+netto gesamt
+netto summe
+nettobetrag
+nettosumme
+nettoumsatz
+new balance
+nf e no
+nfc e n
+nfc e no
+nfce n
+nfce no
+ngn
+nib
+nif
+nif cliente
+nis
+nit
+no
+no antrian
+no artigos
+no auto
+no autorisation
+no bil
+no bill id
+no bipeur
+no boleta
+no bon
+no caixa
+no caja
+no cash refund
+no certificado
+no client
+no cliente
+no commande
+no comprobante
+no contribuinte
+no cukai
+no cupom
+no da nota
+no da nota fiscal
+no de artigos
+no de commande
+no de factura
+no de facture
+no de items
+no de orden
+no de table
+no de ticket
+no de tickets
+no de transaction
+no de tva
+no do cupom
+no do pedido
+no doc
+no documento
+no es factura
+no es un ticket
+no exchange
+no factura
+no facture
+no faktur
+no fatura
+no giliran
+no gst
+no hay
+no hp
+no invoice
+no invoice id
+no kad
+no kasir
+no kwitansi
+no meja
+no member
+no mesa
+no mesin
+no nota
+no nota fiscal
+no note
+no number printed
+no of bills
+no of guests
+no of invoices
+no of item
+no of items
+no of receipts
+no of sales
+no of transactions
+no orden
+no order
+no pedido
+no pendaftaran
+no pesanan
+no prazo
+no recibo
+no referencia
+no referensi
+no refund
+no refunds
+no resit
+no return
+no returns
+no rujukan
+no sale
+no se admiten
+no serie
+no signature required
+no siret
+no sst
+no struk asal
+no syarikat
+no telp
+no ticket
+no tique
+no trans
+no trx
+no tva
+no urut
+no venda
+nok
+nombor
+nombor bil
+nombor invois
+nombor resit
+nombor transaksi
+nombre articles
+nombre de clients
+nombre de couverts
+nombre de tickets
+nombre de ventes
+nomor antrian
+nomor bill
+nomor faktur
+nomor invoice
+nomor kwitansi
+nomor meja
+nomor nota
+nomor pesanan
+nomor struk
+nomor transaksi
+non fiscal
+non fiscal receipt
+non fiscale
+non refundable
+non riscosso
+non si effettuano
+non taxable
+non valido ai fini fiscali
+nontaxable
+nos
+not
+not a receipt
+not a tax invoice
+not a tax receipt
+not a valid receipt
+not an invoice
+not an official receipt
+not paid
+not settled
+not yet paid
+nota
+nota asal
+nota credito
+nota de consumo
+nota de entrega
+nota de venta
+nota de venta no
+nota di credito
+nota fiscal
+nota fiscal n
+nota fiscal no
+nota kredit
+nota no
+nota pesanan
+nota retur
+nota sementara
+note
+note no
+note provisoire
+nov
+npr
+npwp
+nr
+nro
+nro comprobante
+nro doc
+nro factura
+nro ticket
+nro transaccion
+nt
+ntn
+ntn no
+num
+num aut
+num factura
+number
+number of guests
+number of invoices
+number of items
+number of receipts
+number of sales
+number of transactions
+numero articoli
+numero de tique
+numero fattura
+numero ordine
+numero scontrini
+numero scontrino
+numero verde
+nur mit
+nzd
+oca
+ocr
+oct
+odenecek
+oe
+offen
+offener betrag
+offer
+official receipt
+official receipt no
+offre commerciale
+offre de
+offre de prix
+ohne
+okt
+old balance
+omr
+onay kodu
+onay no
+one digit repaired
+ongkir
+ongkos kirim
+online
+only
+op exonerada
+op exoneradas
+op gravada
+op gravadas
+open drawer
+opening balance
+opening cash
+opening float
+operador
+operator
+operator id
+operatore
+operazione approvata
+or no
+ora
+ord
+ord no
+orden
+orden de venta
+orden no
+order
+order dapur
+order date
+order id
+order number
+order ref
+order ticket
+order time
+order total
+ordine n
+orig invoice
+orig invoice no
+orig receipt
+orig receipt no
+orig ticket
+original
+original beleg
+original bill
+original bill no
+original copy
+original invoice no
+original invoice number
+original order
+original receipt
+original receipt no
+original receipt number
+original rechnung
+original sale
+original ticket
+original ticket no
+originalbeleg
+originalbon
+originale
+originales
+originalrechnung
+origine
+orijinal
+orijinal fatura
+ott
+out
+output tax
+outstanding
+outstanding balance
+over short
+ovo
+oz
+p i
+p iva
+p o box
+p u
+p unit
+p unitario
+p v
+packaging
+packing
+packing charge
+packing list
+packing slip
+paga con
+pagado
+pagamento
+pagamento contante
+pagamento contanti
+pagamento elettronico
+page
+pago
+pago efectivo
+pagobancomat
+pagos
+paid
+paid amount
+paid and change below
+paid cash
+paid in
+paid in cash
+paid less change
+paid out
+paiement
+paiement accepte
+paisa
+paise
+pajak resto
+pajak restoran
+pan
+pan no
+para cambios
+para cualquier
+para devoluciones
+parcial de mesa
+parked sale
+particulars
+partita iva
+parziale
+pas un ticket de caisse
+password
+patente
+pax
+pay
+pay in
+pay out
+pay this amount
+payable
+payable amount
+payment
+payment amount
+payment due later
+payment received
+payment voucher
+payments
+payouts
+paypal
+paytm
+pcs
+pedido
+pedido cozinha
+pedido de cozinha
+pedido no
+pelanggan
+pelarasan
+pelarasan pembundaran
+pelayan
+pembatalan
+pembayaran
+pembundaran
+pemulangan
+pen
+penawaran
+pendiente de pago
+pending payment
+pengembalian
+penggenapan
+penghantaran
+penjimatan
+penjualan
+penjualan bersih
+penjualan kotor
+perihal
+permit no
+personas
+personel
+personen
+persons
+pesanan dapur
+pesos
+petty cash
+pezzi
+phone
+phone no
+phone number
+php
+piaster
+piasters
+piastre
+piastres
+pick up no
+pickup no
+pieces
+piezas
+pin verified
+pix
+pkr
+plate no
+platform fee
+plazo
+please
+please pay
+pln
+pm
+po box
+po no
+point
+points balance
+points card
+points earned
+por pagar
+portes
+pos
+pos id
+pos no
+postcard
+postcode
+posten
+potongan
+potongan harga
+pound
+pounds
+poupou
+pourboire
+ppn
+pramusaji
+prazo
+prc
+pre conto
+pre cuenta
+pre factura
+pre struk
+prebill
+precio
+precio unitario
+preconta
+preconto
+prefactura
+preisvorteil
+prep ticket
+prepaid
+preparation
+presentar
+presentare
+presupuesto
+preventivo
+prezzo
+prezzo euro
+prezzo unitario
+price
+price quote
+prima
+print date
+print date time
+print time
+printed
+printed and in a code
+printed at
+printer
+privilege card
+prix
+prix unitaire
+pro forma
+product
+producto
+products
+produit
+produto
+proforma
+proforma fatura
+proforma invoice
+proforma rechnung
+programa certificado
+promo
+promo diskon
+promotion
+propina voluntaria
+protocolo
+provisional
+provisional bill
+provisoire
+provizyon
+pst
+pt
+pto vta
+ptu no
+pu
+pu ttc
+pulangan
+pump
+pump no
+punkte
+punkte gesamt
+punktesaldo
+punktestand
+punti accumulati
+punto de venta
+punto vendita
+puntos acumulados
+pvp
+pyg
+pz
+qar
+qirsh
+qr
+qris
+qst
+qtd
+qtd artigos
+qtd de itens
+qtd itens
+qtd total de itens
+qtde
+qtde total de itens
+qty s
+qty total
+quadro de iva
+quantidade de itens
+quantidade total de itens
+quantity
+queue
+queue no
+queue number
+quittung nr
+quittungsnummer
+quotation
+quotation no
+quotation only
+quote
+r u c
+r u t
+rabais
+rango
+rapor
+raporu
+rapport
+rapport x
+rapporto
+rapporto finanziario
+rapporto z
+rate
+rated
+rc
+rcp no
+rcpt
+rcpt no
+rcs
+re nr
+re print
+re printed
+rea
+reader error
+rebaja
+rebate
+rec no
+recargo
+recebido
+receipt
+receipt count
+receipt date
+receipt id
+receipt nr
+receipt num
+receipt number
+receipt ref
+receiptno
+receipts count
+received
+recette du jour
+rechn nr
+rechnung
+rechnung no
+rechnung nummer
+rechnungs nr
+rechnungsbetrag
+rechnungsdatum
+rechnungskopie
+rechnungsnr
+rechnungsnummer
+rechnungssumme
+recibido
+recibo de caja
+recibo n
+recibo no
+recibo original
+reembolso
+ref
+ref bank
+ref factura
+ref no
+ref number
+ref ticket
+referans no
+reference
+reference no
+reference number
+referencia
+refers to invoice
+refund amount
+refund change
+refund invoice
+refund of invoice
+refund receipt
+refundable
+refunded
+refunding
+refunds total
+reg
+reg imprese
+reg no
+register
+register id
+register no
+registradora
+registration no
+registration number
+reimpreso
+reintegro
+rekap
+rekap penjualan
+remaining
+remaining amount
+remboursable
+remboursement
+remises
+rendu monnaie
+reparto
+report
+reporte
+reporte x
+reporte z
+reprint copy
+reprint time
+reprinted
+reprinted at
+reprinted on
+resi
+resit
+resit asal
+resit no
+reso
+reso cliente
+reso merce
+restguthaben
+resto contanti
+resto euro
+resumen de ventas
+resumen impuestos
+resumen iva
+resumo de impostos
+resumo do dia
+resumo do iva
+retail invoice
+retour
+retour article
+retour client
+retour marchandise
+retoure
+retouren
+retourenbeleg
+retur penjualan
+return
+return invoice
+return of goods
+return of invoice
+return receipt
+returnable
+returned
+returned goods
+returned invoice
+returns
+reward card
+reward no
+reward points
+rewards card
+rewards no
+rfc
+rg nr
+rial
+rials
+ricevuta
+ricevuta fiscale
+ricevuta fiscale n
+ricevuta n
+ricevuta no
+ricevuta originale
+ricevuto
+riepilogo iva
+rif documento
+rif fattura
+rif scontrino
+rimborso
+risparmio
+riyal
+riyals
+rm
+rmb
+rnc
+rnd adj
+ro
+roc
+roc no
+ron
+room
+room no
+round
+round adj
+round off
+rounded off
+rounded total
+rounding adj
+rounding adjustment
+rounding amount
+rounding amt
+rounding diff
+roundoff
+rows above
+rp
+rrn
+rs
+rsd
+rt
+rtn
+rub
+ruc
+rueckgeld
+rupees
+rut
+rwf
+s charge
+s price
+s t
+s total
+saat
+safe drop
+sahaja
+sala
+saldo
+saldo actual
+saldo akhir
+saldo awal
+saldo de pontos
+saldo de puntos
+saldo final
+saldo finale
+saldo inicial
+saldo iniziale
+saldo pendiente
+saldo poin
+saldo punti
+sale
+sale id
+sale invoice
+sale invoice no
+sale no
+sale number
+sale return
+sale total
+sales
+sales by category
+sales id
+sales invoice
+sales invoice no
+sales no
+sales order
+sales person
+sales receipt
+sales receipt no
+sales receipt number
+sales report
+sales return
+sales service tax
+sales slip
+sales summary
+sales tax
+sales total
+salesman
+salesperson
+salinan
+salinan pedagang
+salinan toko
+salle
+samsung pay
+sangria
+sans
+sans contact
+sans valeur fiscale
+sar
+sat no
+satis
+satuan
+saved
+saving
+savings
+schicht
+schichtabschluss
+sconti
+sconto cliente
+scontrino
+scontrino di reso
+scontrino di riferimento
+scontrino fiscale n
+scontrino no
+scontrino non fiscale
+scontrino nr
+scontrino reso
+sebut harga
+sede legale
+sek
+selepas
+selisih kas
+sem
+sem iva
+senha
+sep
+sept
+seq no
+sequence
+sequence no
+ser charge
+seri no
+serial
+serial no
+serial number
+serie
+seriennummer
+serv
+serv charge
+serv chg
+served by
+server
+serveur
+serveuse
+service charge
+service chg
+service fee
+service tax
+servicio
+servis
+servis bedeli
+servizio
+set
+setcard
+setelah
+setoran
+sgd
+sgst
+shift
+shift close
+shift closing
+shift end
+shift id
+shift no
+shift report
+shift summary
+shipping
+shop
+shop no
+shopeepay
+short over
+si effettuano
+si no
+sie sparen
+signatur
+signature
+simplified tax invoice
+simulation
+sin
+sin impuestos
+sin iva
+sin ticket
+sin valor fiscal
+since
+siren
+siret
+sisa
+sistema pos no
+skonto
+sku
+slip
+slip no
+sodexo
+sold by
+sold items
+solde caisse
+solde points
+soles
+solo
+som
+soma
+somme
+son tutar
+sortie de caisse
+soum
+sous
+soustotal
+spedizione
+spese di consegna
+spese di spedizione
+sr
+srv chg
+ss
+ssm
+ssm no
+sst
+sst id
+sst no
+sst reg no
+st nr
+staff
+staff id
+stamp duty
+stamp fee
+stan
+stars
+state tax
+statement
+statement of account
+station
+steuer
+steuer nr
+steueraufstellung
+steuerbetrag
+steuernummer
+stk
+store
+store credit
+store id
+store no
+storniert
+stornierung
+storno
+stornobeleg
+stornorechnung
+strictly
+strn
+strn no
+struk
+struk asal
+struk no
+struk retur
+su ahorro
+su cambio
+su pago
+su vuelto
+sub
+sub amount
+sub tot
+sub total
+sub totale
+sub ttl
+subjumlah
+subtotal
+subttl
+sucursal
+sudah termasuk
+sugerencia de propina
+suggested gratuity
+suggested tips
+sum
+sum total
+summary report
+summe artikel
+summe brutto
+summe eur
+summe mwst
+summe netto
+supplemento
+suprimento
+sur facture
+sur ticket
+surat jalan
+surcharge
+suret
+sus puntos
+suspended
+svc
+svc charge
+svc chg
+syp
+ta nr
+tab no
+table
+table bill not paid
+table n
+table number
+tage
+tagen
+tagesbericht
+tagesumsatz
+tagihan
+tagihan sementara
+tahsilat
+take away charge
+takeaway charge
+tanggal
+tanggal cetak
+tanggal jam
+tarifa iva
+tarikh cetak
+tarikh invois
+tarikh masa
+tarj
+tarjeta
+tarjeta bancaria
+tarjeta cliente
+tarjeta de cliente
+tarjeta fidelidad
+tarjeta socio
+tarjeta visa
+taslak
+tasso
+taux
+taux tva
+tavolo n
+tax
+tax amount
+tax amt
+tax analysis
+tax breakdown
+tax code
+tax date
+tax details
+tax id
+tax inside
+tax invoice
+tax invoice no
+tax invoice number
+tax invoice summary
+tax no
+tax number
+tax rate
+tax reg
+tax reg no
+tax registration no
+tax registration number
+tax specification
+tax summary
+tax total
+taxa de entrega
+taxa entrega
+taxa iva
+taxable
+taxable amount
+taxable sales
+taxable supplies
+taxable value
+taxamount
+taxas de iva
+taxe
+taxes
+taxtotal
+tbl
+tc no
+tckn
+tef
+teklif
+tel
+tel no
+telefon
+telefone
+telefono
+telephone
+telepon
+telp
+tem
+temporary bill
+tender
+tendered
+tendered amount
+term
+term id
+terminal
+terminal copy
+terminal id
+terminal no
+terminal nr
+terms
+teslimat
+tessera
+test print
+tfno
+tgl
+tgl cetak
+tgl jam
+tgl transaksi
+thank you
+thb
+the number of the last sale
+the place of the proven totals
+the place the shop showed
+the same paper as before
+the shop says there is none
+theke
+thekenbon
+this is not a receipt
+this is not a tax invoice
+this is not an invoice
+tic sic no
+ticaret sicil no
+ticket
+ticket avoir
+ticket de caisse n
+ticket de caisse no
+ticket de origen
+ticket de retour
+ticket de venta
+ticket devuelto
+ticket id
+ticket initial
+ticket no
+ticket nro
+ticket num
+ticket number
+ticket origen
+ticket original
+ticket provisoire
+ticket restaurant
+ticket x
+ticket z
+tickets restaurant
+tid
+tidak boleh
+tidak dapat
+tidak termasuk
+tienda
+tiket dapur
+till
+till no
+timbrado
+timbre
+timbre fiscal
+time
+time in
+time out
+times
+tin
+tin no
+tin number
+tip
+tip guide
+tip suggestion
+tip suggestions
+tipo iva
+tips
+tique
+tique de venta
+tique n
+tiquete
+tiquete no
+tisch nr
+tischnummer
+titre restaurant
+tk
+tl
+tlf
+tnd
+tng
+to pay
+token
+token no
+toko
+toman
+top
+top kdv
+top up
+top up receipt
+topkdv
+topl
+toplam
+toplam adet
+toplam indirim
+toplam iskonto
+toplam kdv
+toplam miktar
+toplam puan
+toplam tutar
+toplam vergi
+tot
+tot complessivo
+tot euro
+total
+total a cancelar
+total after adj
+total after round
+total after rounding
+total after rounding adj
+total akhir
+total amount
+total amount due
+total amount payable
+total amount rounded
+total amt
+total amt payable
+total amt rounded
+total ars
+total articles
+total artigos
+total barang
+total bayar
+total before
+total before discount
+total before tax
+total belanja
+total bill
+total bills
+total bruto
+total brutto
+total bs
+total card sales
+total cash sales
+total cb
+total change
+total charge
+total charges
+total chf
+total clp
+total cop
+total cost
+total cuenta
+total da compra
+total da conta
+total de descontos
+total de itens
+total de iva
+total de la venta
+total de pontos
+total de vendas
+total desconto
+total descontos
+total descuento
+total descuentos
+total dibayar
+total discount
+total discounts
+total diskon
+total do iva
+total dos produtos
+total du ticket
+total due
+total efectivo
+total eur
+total euro
+total euros
+total ex
+total excl
+total exento
+total factura
+total facture
+total final
+total fr
+total general
+total geral
+total gravado
+total gst
+total harga
+total harus dibayar
+total hors taxe
+total hors taxes
+total ht
+total idr
+total igv
+total imposto
+total impostos
+total impuestos
+total invoice
+total invoices
+total item
+total item s
+total items
+total items price
+total items vendidos
+total itens
+total iva
+total iva inc
+total iva incl
+total keseluruhan
+total less what was taken off
+total mxn
+total net
+total net ht
+total nett
+total no of items
+total number of items
+total outstanding
+total pagado
+total pagar
+total pago
+total paid
+total pajak
+total payable
+total payment
+total pcs
+total pembayaran
+total penjualan
+total pesos
+total pieces
+total piezas
+total poin
+total points
+total price
+total productos
+total produk
+total produtos
+total puntos
+total qty
+total qty item
+total qty s
+total quantity
+total receipts
+total received
+total refund
+total refunds
+total remise
+total remises
+total returns
+total rm
+total rounded
+total rounding
+total rp
+total s
+total sale
+total sales
+total saving
+total savings
+total sebelum diskon
+total sebelum pajak
+total sem iva
+total sin impuestos
+total sin iva
+total soles
+total sst
+total tagihan
+total tax
+total taxes
+total tender
+total tendered
+total ticket
+total to be paid
+total to pay
+total transactions
+total transaksi
+total tributos
+total tva
+total unidades
+total units
+total us
+total value
+total vat
+total venta
+total ventas
+total voids
+total yang harus dibayar
+totalamount
+totale
+totale a pagare
+totale articoli
+totale da pagare
+totale documento
+totale dovuto
+totale eur
+totale euro
+totale fattura
+totale generale
+totale imponibile
+totale incasso
+totale iva
+totale iva compresa
+totale pagato
+totale parziale
+totale pezzi
+totale punti
+totale sconti
+totale sconto
+totale scontrino
+totale senza iva
+totale vendite
+totalvat
+totalwithvat
+totl
+touch n go
+tourism tax
+toutes taxes comprises
+tps
+trace nr
+tracking no
+training
+training mode
+tran id
+tran no
+trans
+trans date
+trans id
+trans no
+transaction
+transaction count
+transaction date
+transaction id
+transaction n
+transaction number
+transaksi
+transaksi disetujui
+transaktion genehmigt
+transaktionsnr
+transaktionsnummer
+transazione autorizzata
+transazione eseguita
+transfer
+transferencia
+treuepunkte
+trib aprox
+trib aprox r
+tributos
+tributos incidentes
+tributos totais incidentes
+trn
+trn no
+trocas
+trocas somente
+troco r
+trx
+trx id
+trx no
+try
+tse
+tse seriennummer
+tse transaktion
+tse transaktionsnummer
+tsi
+ttc
+ttl
+ttl ttc
+tukar
+tunai rp
+turno
+tutar toplam
+tutup hari
+tutup kasir
+tutup kaunter
+tutup shift
+tva intracom
+tva intracommunautaire
+tvr
+twd
+twint
+two charges
+two payments
+txn
+txn id
+txn no
+tzs
+u price
+uah
+uang di laci
+uang diterima
+uang kembali
+uang kembalian
+uang muka
+uang tunai
+ud
+uds
+ugx
+uhr
+uhrzeit
+uid
+uid nr
+ukupno
+umsatz
+umsatz gesamt
+umsatzsteuer
+umtausch nur
+un
+unbezahlt
+unidades
+unionpay
+unit
+unit price
+units
+unpaid
+unpaid bill
+until
+upi
+uprice
+ursprungsbeleg
+ursprungsrechnung
+us
+usd
+user
+user id
+username
+ust
+ust id
+ust id nr
+ust idnr
+ust satz
+ustid
+ustidnr
+usuario
+utilizador
+uyu
+uzs
+v d
+v unit
+val aprox tributos
+valid
+valid until
+valor
+valor a pagar
+valor a pagar r
+valor antes de iva
+valor aprox dos tributos
+valor aproximado dos tributos
+valor do desconto
+valor do icms
+valor dos produtos
+valor entregue
+valor item
+valor pagado
+valor pago
+valor recebido
+valor recibido
+valor total
+valor total dos produtos
+valor total r
+valor venta
+value of supply
+vardiya
+vat
+vat amount
+vat analysis
+vat breakdown
+vat details
+vat exempt
+vat exempt sales
+vat id
+vat invoice
+vat no
+vat number
+vat rate
+vat reg
+vat reg no
+vat registration
+vat registration no
+vat registration number
+vat specification
+vat summary
+vat tin
+vat total
+vatable
+vatable sales
+vatamount
+vattotal
+vd
+vehicle no
+venda
+venda a dinheiro no
+venda no
+vendas
+vendas brutas
+vendedor
+vendeur
+vendeuse
+vendite
+vendite lorde
+vendite nette
+ventas
+ventas brutas
+ventas netas
+ventes
+ventes brutes
+ventes nettes
+ventilation tva
+vergi
+vergi dairesi
+vergi no
+vergidahil
+vergiler dahil toplam
+vergisiz tutar
+verilen
+verpackung
+versand
+versandkosten
+versato
+version
+via
+via cliente
+via consumidor
+via cozinha
+via estabelecimento
+virement
+visa
+visa card
+visa debit
+vkn
+vl item
+vl total
+vl unit
+vnd
+void
+void receipt
+voided
+vom umtausch
+vor
+vorabrechnung
+vorgang
+vorgangs nr
+vorgangsnummer
+vos points
+voucher
+voucher discount
+voucher no
+vu nr
+vu nummer
+vuelta
+vueltas
+vuelto
+w o
+waiter
+waktu
+waktu cetak
+wallet
+wang baki
+warenwert
+warenwert netto
+web order
+wechselgeld
+whatsapp
+wifi
+will be
+with
+within
+without
+won
+word
+x abfrage
+x abschlag
+x bericht
+x bon
+x de caisse
+x lecture
+x okuma
+x raporu
+x read
+x reading
+x report
+xX
+xaf
+xof
+xps
+yang dijual
+yape
+yen
+you pay
+you save
+you saved
+your change
+your savings
+yyMMdd
+yyyyMMddHHmm
+z abschlag
+z bericht
+z bon
+z caisse
+z de caisse
+z no
+z raporu
+z read
+z reading
+zahlart
+zahlbetrag
+zahlung
+zahlung erfolgt
+zar
+zeit
+zero rated
+zero rated sales
+zip
+zu beleg
+zu beleg nr
+zu bezahlen
+zu bon
+zu bon nr
+zu rechnung
+zu rechnung nr
+zu zahlen
+zw summe
+zweitschrift
+zwischenbeleg
+zwischenrechnung
+zwischentotal
+zws
+zzgl
+zzgl mwst
+} إلى {a
+} مباشرة، لا عبر Windows
+} وأضف المجلد C
+}» يطبع على المنفذ {serial
+}، فطُبعت الفاتورة بلا QR
+«{name}» لا تصلح طابعةَ فواتير
+، ثم شغّل ملف التثبيت.
+، يُسجَّل عند عودة الاتصال
+آئٹم
+آخر فاتورة
+آدرس
+آرڈر
+أجرة التوصيل
+أجور التوصيل
+أجور النقل
+أرسل لنا التقرير.
+أسعار عرض
+أعدنا تشغيل الطابعة «{paused
+أقصر من حد الفاتورة
+ألغى صاحب المحل كودها
+أمر بيع
+أمر قصير للطابعة
+أمين الصندوق
+أو 10
+أوقف الحماية في «{f.Freezers
+أوقف صاحب المحل QR
+أول فاتورة
+أيام
+أُلغي ربط الجهاز
+إجمالي الأصناف
+إجمالي الحساب
+إجمالي الخصم
+إجمالي الخصومات
+إجمالي السعر
+إجمالي السلع
+إجمالي الضريبة
+إجمالي الطلب
+إجمالي العدد
+إجمالي الفاتورة
+إجمالي القطع
+إجمالي القيمة
+إجمالي الكميات
+إجمالي الكمية
+إجمالي المبلغ
+إجمالي المبلغ المستحق
+إجمالي المبيعات
+إجمالي المدفوع
+إجمالي المرتجعات
+إجمالي المواد
+إجمالي النقاط
+إجمالي النقدي
+إجمالي ضريبة القيمة المضافة
+إذن تسليم
+إرجاع
+إرجاع بضاعة
+إشعار دائن
+إضافات
+إعادة طباعة
+إغلاق
+إغلاق الشفت
+إغلاق الصندوق
+إغلاق اليوم
+إغلاق يومي
+إفرادي
+إقفال
+إكرامية
+إلغاء
+إلى فاتورة رقم
+إن كان برنامج الحماية{
+إنستا باي
+إيداع
+إيصال بيع
+إيصال رقم
+إيصال مرتجع
+ائتمان
+اب
+ابان
+ابريل
+ابطال
+ابل باي
+ar Change الباقي
+اجمالي
+اجمالي العام
+اجمالي النهائي
+اخر فاتوره
+ادا شدہ رقم
+ادا کی گئی رقم
+ur Cash نقد رقم
+ادائیگی
+اذار
+اذر
+ارجاع
+ارديبهشت
+ارزش افزوده
+استبدال
+استرجاع
+استرداد
+اسفند
+اسم الزبون
+اسم الصنف
+اسم العميل
+اسم المادة
+اشتراک
+اشعار دائن
+اشیاء
+ur Incl سمیت
+اصل بل نمبر
+اصل رسید
+ur Policy واپس نہیں
+اصلي
+اصليه
+اصناف
+اغسطس
+اغلاق
+اغلاق وردية
+افتح {
+افتح خصائص الطابعة «{direct
+افتح خصائص الطابعة «{stuck
+افتح نافذة الطابعة «{paused
+اكتوبر
+ال
+الأشخاص
+الأصل
+الأصناف
+الإجمالي الأولي
+الإجمالي الجزئي
+الإجمالي الخاضع للضريبة
+الإجمالي الصافي
+الإجمالي الفرعي
+الإجمالي الكلي
+الإجمالي المستحق
+الإجمالي المطلوب
+الإجمالي النهائي
+الإغلاق اليومي
+الإنترنت مقطوع عن هذا الجهاز
+الإيصال الأصلي
+الاتصال بدايماً يعمل
+الاجمالي
+الاصناف
+البائع
+الباقي
+الباقي المستحق
+الباقي للزبون
+الباقي للعميل
+الباقي نقدا
+البرنامج «{f.Freezers
+البرنامج «{f.NetworkPrinting
+البرنامج «{serial
+البطاقة الضريبية
+البون
+البيان
+التاريخ
+التاريخ والوقت
+التسلسل
+التفاصيل
+التنزيلات
+التوتال
+التوصيل
+التوفير
+الجرسون
+الجملة
+الجهاز
+الجهاز غير متصل بالشبكة
+الجهاز غير مربوط بالمحل
+الحارس
+الحساب
+الخاضع للضريبة
+الخصومات
+الدفع
+الدفع بواسطة
+الدفعة
+الدين
+الدين السابق
+الراجع
+الراجع للزبون
+الرجاء
+الرصيد الافتتاحي
+الرصيد الجديد
+الرصيد الحالي
+الرصيد الختامي
+الرصيد بعد
+ar Points نقاط
+الرقم
+الرقم التسلسلي
+الرقم الضريبي
+الرقم القومي
+الرقم المتسلسل
+الرقم المرجعي
+الرقم المرجعي للفاتورة
+الرقم الموحد
+الرقم الوطني
+الرقم الوطني للمنشأة
+الرقم اليومي
+الرمز {r.Status}
+الرمز البريدي
+الزبون
+السائق
+الساعة
+السعر
+السعر الإفرادي
+السعر الكلي
+السعر النهائي
+السلعة
+الشبكة تطلب تسجيل الدخول
+الشبكة لا تجد عناوين المواقع
+الشحن
+الصافي
+الصافي المطلوب
+الصافي النهائي
+الصافي للدفع
+الصالة
+الصفحة الأولى من فاتورة طويلة
+الصنف
+الضرائب
+الضريبة المضافة
+الضريبه
+الطابع الجبائي
+الطابعات جاهزة
+الطابعة «{bad.Name}» فيها عطل
+الطابعة «{direct
+الطابعة «{off.Name}» غير متصلة
+الطابعة «{paused
+الطابعة «{stuck
+الطابعة لم تُجب
+الطباعة
+الطلب
+العجز والزيادة
+العمولة
+العميل
+الغرفة
+الفاتورة أعرض من الورق
+الفاتورة المرتجعة
+الفاتوره
+الفرعي
+الفكة
+القرص C ممتلئ
+القسم
+القطع
+القيمة
+ar Sub المجموع الفرعي
+القيمة الإجمالية
+القيمة الصافية
+القيمة الكلية
+القيمة المضافة
+الكابتن
+الكاشير
+الكل
+الكميات
+الكمية
+الكميه
+المادة
+المبلغ
+المبلغ الإجمالي
+المبلغ الباقي
+المبلغ الخاضع للضريبة
+المبلغ الصافي
+المبلغ الفرعي
+ar Tax الضريبة
+المبلغ الفعلي
+المبلغ الكلي
+المبلغ المتبقي
+المبلغ المدفوع
+المبلغ المستحق
+المبلغ المستلم
+المبلغ المطلوب
+المبلغ المطلوب دفعه
+المبلغ المقبوض
+المبلغ النقدي
+المبلغ النهائي
+المبلغ الواجب دفعه
+المبلغ الواصل
+المبلغ خارج الحد
+المبيعات
+المتبقي
+المتوقع
+المتوقع في الدرج
+المجموع
+المجموع الأولي
+المجموع الجزئي
+المجموع الصافي
+المجموع العام
+المجموع الكلي
+المجموع المطلوب
+المجموع النهائي
+المحاسب
+المحطة
+المحل
+المدفوع
+المدفوع نقدا
+المدفوعات
+المرتجع للزبون
+المرتجع للعميل
+المرجع
+ar InvoiceWord فاتورة
+المرجع للزبون
+المرجع للعميل
+المستحق
+المستحق الدفع
+المستحق للدفع
+المستخدم
+المستلم
+المستودع
+المسدد
+المسلسل
+المصروفات
+المطلوب
+المطلوب دفعه
+المطلوب للدفع
+المقبوض
+المنتج
+المندوب
+المنشأة
+المنفذ {detail
+الموجود يحفظ ملفات فقط
+الموظف
+النادل
+النسخة الأصلية
+النقاط المكتسبة
+ar Qty عدد
+النقد الفعلي
+النقد المتوقع
+النقل
+الواجب الدفع
+الواجب دفعه
+الواصل
+الوحدة
+الوصف
+الوقت
+الويتر
+الى فاتوره رقم
+اليوم
+امتیازات
+fa Qty تعداد
+انتهت صلاحية رمز الربط
+انستاباي
+انسخ التقرير وأرسله لنا
+انعام
+انوائس
+ur ReceiptNo رسید نمبر
+انوائس نمبر
+اهلا
+اول فاتوره
+ايار
+ايلول
+اپريل
+اگست
+ایزی پیسہ
+این فاکتور نیست
+این ٹی این
+بابەت
+باج
+باجی فرۆش
+باركود
+باطل شد
+باطل شده
+باقي
+باقي المبلغ
+باقی
+باقی رقم
+باقی پول
+بال
+بانتظار الدفع
+بدل خدمة
+بدل فاقد
+بدهی
+بدهی قبلی
+بدون
+بدون احتساب
+بدون فاتورة
+برانچ
+برنامج الحماية لا يمنعنا
+برگشت از فروش
+برگشت فروش
+fa Slip تراکنش موفق
+برگشتی
+بستن شیفت
+بستن صندوق
+بسته بندی
+بطاقة ائتمان
+بطاقة الائتمان
+بطاقة الزبون
+بطاقة العضوية
+بطاقة العميل
+بطاقة النادي
+ar Date التاريخ
+بطاقة النقاط
+بطاقة الولاء
+بطاقة بنكية
+بطاقه
+بعد
+بعد از
+fa Excl قبل از
+بعد الحسم
+بعد الخصم
+بعد الضريب
+بعد الضريبه
+بقایا
+بقایا رقم
+بقشيش
+بقیه
+بقیہ رقم
+ur Debt سابقہ بقایا
+بل
+بل کی رقم
+بلا 0 ولا 1 ولا O ولا I ولا L
+بلا QR
+بلا QR، تُرسل لاحقاً
+بلوں کی تعداد
+بنك
+بهمن
+بون
+بون رقم
+بيسا
+بيسة
+بيسه
+بينيفت
+بچت
+بچت
+ur Service سروس چارجز
+بڕ
+بڕی دراو
+بڕی کۆتایی
+بە کارت
+ku Change ماوە
+بەرواری پسوولە
+ku Copy کۆپی
+بەکارهێنەر
+تاريخ البيع
+تاريخ الجهاز خاطئ
+تاريخ الطباعة
+تاريخ الطلب
+تاريخ الفاتورة
+تاریخ فاکتور
+تایید شد
+fa Origin فاکتور اصلی
+تبدیل
+تبدیلی
+تحضير
+تحفظ ملفاً ولا تطبع ورقاً
+تحليل الضريبة
+تحويل
+تحويل بنكي
+تخفيض
+تخفیفات
+تخمینہ
+تدريب
+تدوير
+تذكرة رقم
+ترخيص
+ترسیل
+ur Paid ادا شدہ
+ترمینال
+تسجيل ضريبي
+تسعير
+تسلسل الفاتورة
+تسليم الصندوق
+تسليم وردية
+تسویه نشده
+تشرين الاول
+تشرين الثاني
+تعداد
+تعداد اشیاء
+تعداد اقلام
+تعداد فاکتور
+تعداد نفرات
+fa Item شرح
+تعداد کالا
+تعداد کل
+تعذّر إنشاء المنفذ 127.0.0.1
+تعذّر إنشاء مهمة الحماية
+تعذّر الربط
+تعذّر الوصول إلى طابعة الشبكة{
+تعذّر تثبيت الإصدار الجديد.
+تعذّر تحليل الفاتورة
+تعذّرت قراءة قائمة الطابعات.
+تغليف
+تغيّر عنوان هذا الجهاز من {a
+تفاصيل الضريبة
+تفصیل
+تقرير
+تقرير إغلاق أو وردية
+تقرير المبيعات
+تقرير دايماً ديسك
+تقفيل
+تلفن
+تلفن همراه
+تلفون
+تليفون
+تمت العملية بنجاح
+تمت الموافقة
+تموز
+تنزيل
+توتال
+توصيل
+توفير
+توقيع
+تومان
+تومن
+تير
+تەلەفۆن
+ثم اكتب رمز الربط.
+ج م
+جاز کیش
+ur Change بقایا
+جبر
+جبر الكسر
+جبر الكسور
+جرام
+جرد
+جم
+جمع
+جمع تخفیف
+جمع تعداد
+جمع جزء
+جمع فاکتور
+جمع قابل پرداخت
+جمع قبل از تخفیف
+جمع مالیات
+fa Discount تخفیف
+جمع مبلغ
+جمع نهایی
+جمع کالاها
+جمع کل فاکتور
+جمع کل قابل پرداخت
+جملة الفاتورة
+جنوري
+جنيه
+جنيهات
+جوال
+جولائي
+جون
+جۆر
+جی ایس ٹی
+حامل البطاقة
+حبات
+حبة
+حتمی رقم
+حتي
+حد الطلبات
+حدّث Windows إلى إصدار أحدث
+حركة الصندوق
+حزيران
+حساب الطاولة
+حساب سابق
+حساب طاولة
+حساب مبدئي
+حسم
+حق خدمت
+خادم دايماً متوقف مؤقتاً
+خالص فاکتور
+خالص فروخت
+خالص قابل پرداخت
+خالص پرداختی
+خدمة التوصيل
+خدمة الطباعة في Windows متوقفة
+خدمة الطباعة محذوفة من Windows
+خدمه
+خرداد
+خزمەتگوزاری
+خصم
+خطأ داخلي
+خلال
+د إ
+د ا
+د ب
+د ك
+د ل
+د.ا
+دا
+داخستنی سندوق
+داشکان
+داشکێنراو
+دانە
+داواکاری
+ku Other مێز
+دايما
+دب
+دت
+دج
+درا
+درا
+ku Cash نەختینە
+دراهم
+دراو
+درهم
+دریافت شده
+دریافتی
+دسمبر
+دع
+دفع
+دفع الكتروني
+دفع بالبطاقة
+دفع كاش
+دفع نقدي
+دفعات
+ar Cash نقدا
+دفعة على الحساب
+دك
+دل
+دليفري
+دم
+دمغة
+دن
+دن کے اندر
+دنانير
+دوبارہ پرنٹ
+دور
+دولار
+دون
+ar Summary ملخص الضريبة
+دووبارە چاپکراو
+دي
+ديسمبر
+ديليفري
+دينار
+دينار اردني
+ذمة
+ذمم
+ذیلی میزان
+ur Tax ٹیکس
+ر س
+ر ع
+ر ق
+رابط QR غير صالح
+رخصة
+رد مبيعات
+ردیف
+رس
+رسم دمغة
+رسم طابع
+رسوم
+رسوم إدارية
+رسوم إضافية
+رسوم التحصيل
+رسوم التغليف
+رسوم التوصيل
+رسوم الخدمة
+رسوم الشحن
+رسوم بلدية
+رسید شماره
+رسید فروش
+fa No شماره
+رصيد أول المدة
+رصيد افتتاحي
+رصيد الإغلاق
+رصيد الصندوق
+رصيد العميل
+رصيد النقاط
+رصيدك من النقاط
+رع
+رفض الخادم الفاتورة
+رفضها
+رفضها الخادم
+رق
+رقم
+رقم الإيصال
+رقم الإيصال الأصلي
+رقم الانتظار
+رقم البطاقة
+رقم البون
+رقم البيع
+رقم التذكرة
+رقم الترخيص
+رقم التسجيل
+رقم التسجيل الضريبي
+رقم التفويض
+رقم الجهاز
+رقم الجوال
+رقم الحساب
+رقم الدور
+رقم الرخصة
+رقم الزبون
+رقم السجل
+رقم السجل التجاري
+رقم السند
+رقم الشيك
+رقم الصندوق
+رقم الطلب
+رقم العضوية
+رقم العملية
+رقم العميل
+رقم الفاتورة الأصلية
+رقم الفاتورة الالكترونية
+رقم الفاتورة التسلسلي
+رقم الفاتورة الضريبية
+رقم الفاتورة المرتجعة
+رقم الفاتوره
+رقم الفرع
+رقم القسيمة
+رقم القيد
+رقم الكاشير
+رقم الكشف
+رقم المبيعات
+رقم المرجع
+رقم المستخدم
+رقم المستند
+رقم المعاملة
+رقم الموافقة
+رقم الموبايل
+رقم الموظف
+رقم الهاتف
+رقم الوردية
+رقم الوصل
+رقم اليوم
+رقم طلب
+رقم فاتورة الأصل
+رقم فاتورة المبيعات
+رقم فاتوره
+رقم مخفي
+رقمك
+رمز التفويض
+رمز الربط 6 خانات
+رمز الموافقة
+رند
+روز
+روزانہ رپورٹ
+رونوشت
+fa Refund مرجوعی
+روپيه
+روپے
+ريال
+ريال ايراني
+ريالات
+ریفنڈ
+ریٹ
+زمان
+زمان چاپ
+زيارتكم
+زين كاش
+زیڈ رپورٹ
+س ت
+سابقہ بیلنس
+ur Qty تعداد
+ساعت
+سب ٹوٹل
+سبتمبر
+ستمبر
+سجل
+سجل تجاري
+سجّلها الكاشير يدوياً
+سحب
+سرراست
+fa Paid پرداخت شده
+سروس
+سروس چارج
+سرویس
+سریال
+fa InvoiceWord فاکتور
+سعر القطعة
+ar Incl شامل
+سعر الوحدة
+سعر عرض
+سعرالصرف
+سفارش
+سفارش آشپزخانه
+سفارش شماره
+سفري
+سلپ نمبر
+ur InvoiceWord بل
+سم
+سنت
+سنتيم
+سند
+سند تسليم
+سند رقم
+سند صرف
+سند قيد
+سند مرتجع
+سود شما
+سياسه
+سیلز ٹیکس
+سیلزمین
+سے پہلے
+سەرجەم
+سەرجەمی گشتی
+ش
+fa Order شماره سفارش
+ش فاکتور
+ش فیش
+fa SerialNo شماره تراکنش
+شارع
+شامل
+شامل ہے
+ur Excl کے بغیر
+شاملا
+شاملة
+شباط
+شبكة
+شحن رصيد
+شراء مقبول
+شرح
+شرح کالا
+شرط
+شروط
+شعبه
+شغّلنا خدمة الطباعة في Windows
+شفت
+شكرا
+شكرا
+ar Report عدد الحركات
+شماره اشتراک
+شماره اقتصادی
+شماره ثبت
+شماره رسید
+شماره سریال
+شماره سند
+شماره صورت حساب
+شماره صورتحساب
+شماره قبض
+شماره مرجع
+شماره میز
+شماره نوبت
+شماره پایانه
+شماره پیگیری
+شناسه ملی
+شهريور
+شيك
+شيك رقم
+شيك مبدئي
+شيكل
+شیفت
+fa Date تاریخ
+شے
+ص ب
+صافي
+صافي الإجمالي
+صافي الفاتورة
+صافي القيمة
+صافي المبلغ
+صافي المبيعات
+صافي المجموع
+صافي المستحق
+صافی رقم
+صالح
+صباحا
+صحّحنا تاريخ الجهاز وساعته
+صراف
+صرف
+صندوق
+صندوق دار
+صندوقدار
+صورة
+صورة طبق الأصل
+صورت حساب
+صورتحساب
+صيغة صورة غير معروفة
+صيغة غير معروفة
+ض ق م
+ض م
+ضريب
+ضريبة البلدية
+ضريبة الخدمة
+ضريبة الدخل
+ضريبة القيمة المضافة
+ضريبة المبيعات
+ضريبة خاصة
+ضريبة عامة
+ضريبه
+ضريبه
+ar Discount الخصم
+طابع
+طابع جبائي
+ar Round التقريب
+طابعة مشتركة من جهاز آخر
+طاولة
+طاولة رقم
+طاوله
+طبع في
+طبعت في
+طبق الأصل
+طريقة الدفع
+طلب #
+طلب تحضير
+طلب رقم
+طلب شراء
+طلب مطبخ
+طلب مطبخ أو تحضير
+طلبية
+طوابع
+طُبع شيء بعدها
+طُبعت فاتورة بعدها
+ظرف
+عدد
+عدد اشیاء
+ur Item تفصیل
+عدد الأشخاص
+عدد الأصناف
+عدد الإيصالات
+عدد السلع
+عدد العمليات
+عدد الفواتير
+عدد القطع
+عدد المبيعات
+عدد المنتجات
+عدد المواد
+عدد الوجبات
+عرض أسعار
+عرض سعر
+علاوہ
+ur InvoiceNo بل نمبر
+عملة نقدية
+ar Card بطاقة
+عملية مقبولة
+عملية ناجحة
+عمولة
+عن فاتورة
+عن فاتورة رقم
+عوارض
+عودت
+عەدەد
+ku Item کاڵا
+غرام
+غم
+غير
+غير خاضع للضريبة
+غير شامل
+غير شاملة
+غير صالح كفاتورة
+غير صالحة كفاتورة
+غير مدفوع
+غير مدفوعة
+غير مدفوعه
+غير مربوط
+غير مسددة
+غير معروف
+غير نهائية
+غيّرنا «{direct
+غیر ادا شدہ
+ku Grand کۆی گشتی
+فاتورة أولية
+فاتورة إرجاع
+فاتورة الأصل
+فاتورة البيع الأصلية
+فاتورة بيع
+فاتورة رقم
+فاتورة زبون
+فاتورة صورة
+فاتورة ضريبية
+فاتورة ضريبية رقم
+فاتورة ضريبية مبسطة
+فاتورة ضريبية مبسطة رقم
+فاتورة غير نهائية
+فاتورة كاش
+فاتورة مؤقتة
+فاتورة مبدئية
+فاتورة مبدئية قبل الدفع
+فاتورة مبسطة
+فاتورة مبيعات
+فاتورة مبيعات رقم
+فاتورة مبيعات نقدية
+فاتورة مرتجع
+فاتورة مرتجعات
+فاتورة مكررة
+فاتورة ملغاة
+فاتورة ملغية
+فاتورة نقدا
+فاتورة نقدية
+فاتوره
+فاتوره رقم
+فاتوره مبدئيه
+فاتوورە
+فاكس
+فاكس ليس طابعة فواتير
+فاکتور برگشتی
+فاکتور شماره
+فاکتور فروش
+فاکتور موقت
+فبراير
+فتح الصندوق
+فرع
+فرعي
+فرق التقريب
+فرق الصندوق
+فروردين
+فروري
+فروش
+فروش خالص
+فروش ناخالص
+فروشنده
+فروقات
+ar Paid المدفوع
+فرۆشیار
+فلس
+فلسا
+فلوس
+فودافون كاش
+فون
+فون نمبر
+فيزا
+فی
+فیش
+فیش آشپز
+fa PreBill پیش فاکتور
+فیش آشپزخانه
+فیش شماره
+قابل ادا رقم
+قبض
+قبل
+قبل الدفع
+قراءة الفواتير جاهزة
+قراءتا الصورة مختلفتان
+قرش
+قروش
+قسيمة
+قيمة الأصناف
+قيمة البضاعة
+قيمة التقريب
+قيمة التوصيل
+قيمة الحسم
+قيمة الخصم
+قيمة الضريبة
+قيمة الطلب
+قيمة الفاتورة
+قيمة المواد
+قيمه
+قُرئت مع الصفحة التالية
+قیمت
+قیمت نهایی
+قیمت واحد
+قیمت کل
+fa Sub جمع اقلام
+قەرز
+قەرزی پێشوو
+قەرزی کۆن
+كاش
+كاشير
+كانون الاول
+كانون الثاني
+كجم
+كريدت
+كسور
+كشف
+كشف حساب
+كشف حساب الطاولة
+كشف حساب يومي
+كشف طاولة
+كشف مبدئي
+كشف مبيعات
+كغ
+كغم
+كلغ
+كليك
+كميات
+كمية الأصناف
+كميه
+كوبون
+كوبون خصم
+كود الموافقة
+كي نت
+كيلو
+لا
+لا أكواد جاهزة
+لا اتصال
+لا ترد
+لا تستبدل
+لا تسترد
+لا تشبه فواتير المحل
+لا تصلح فاتورة
+لا تصلح كفاتورة
+لا تعتبر فاتورة
+لا تفعل شيئاً
+لا توجد أي طابعة في Windows
+لا منفذ لها
+لا يرد
+لا يستبدل
+لا يسترد
+لا يشمل
+لا يعتبر فاتورة
+لا يمكن
+لا يوجد
+لتر
+لس
+لق
+لقد وفرت
+لل
+للاستفسار
+للتواصل
+للتوصيل
+للحجز
+للدفع
+للطلب
+للفاتورة رقم
+للمراجعة فقط
+للمطبخ
+لم تدفع
+لم تسدد
+لم تصل أي فاتورة إلى Windows
+لم تُقرأ الفاتورة
+لم تُقرأ صورة الفاتورة
+لم تُوجد الطابعة «{name}».
+لم يتأكد البرنامج من المجموع
+لم يتم الدفع
+لم يتم الدفع بعد
+لم يدفع بعد
+لم يسدد
+ar Slip نسخة التاجر
+ليرة
+ليره
+ليس إيصال
+ليس فاتورة
+ليست فاتورة
+ليست فاتورة بيع
+لە ماوەی
+مؤقتة
+مئي
+مارس
+مارچ
+ماستر
+ماستر كارد
+مالیات ارزش افزوده
+مالیات بر ارزش افزوده
+مالیات و عوارض
+مانده
+مانده از قبل
+fa Points امتیاز
+مانده حساب
+ماوە
+مايو
+مبدئي
+مبدئية
+مبدئيه
+مبلغ الخصم
+مبلغ الضريبة
+مبلغ الفاتورة
+مبلغ تخفیف
+مبلغ خالص
+مبلغ دریافتی
+مبلغ قابل پرداخت
+مبلغ ناخالص
+مبلغ نقدي
+مبلغ نهایی
+مبلغ واحد
+مبلغ پرداختی
+fa Total جمع کل
+مبلغ کل
+مبلغ کل
+ur کل
+مبلغ کل فاکتور
+مبلغ کل قابل پرداخت
+مبيعات
+مبيعات اليوم
+مبيعات مرتجعة
+متبقي
+متضمن
+متضمنة
+مثل PDF
+مجموع
+مجموع اقلام
+مجموع الأصناف
+مجموع الحسم
+ar Service خدمة
+مجموع الخصم
+مجموع الذمة
+مجموع السلع
+مجموع الضريبة
+مجموع الطلب
+مجموع العدد
+مجموع الفاتورة
+مجموع القطع
+مجموع القيمة
+مجموع الكلي
+مجموع الكميات
+مجموع الكمية
+مجموع المبيعات
+مجموع المدفوع
+مجموع المرتجعات
+مجموع المواد
+مجموع النقاط
+مجموع النهائي
+مجموع تخفیف
+مجموع ضريبة القيمة المضافة
+مجموع کل
+مجموعی
+مجموعی رقم
+محفظة
+مدفوع
+مدى
+مذكرة تسليم
+مرتجع
+مرتجع مبيعات
+مرتجع من فاتورة
+مرتجع من فاتورة رقم
+مرتجعات
+مرتجعات مبيعات
+مرجوع
+مرداد
+مردود
+مردودات
+مردودات مبيعات
+مساء
+مستحق
+مستخدم
+مسترد
+مستلم
+مسجّلة
+مسجّلة على جهاز آخر
+مسودة
+مشتری
+مشمول
+ar Excl قبل
+مصاريف
+مصاريف إدارية
+مطبخ
+مطعم
+مطلوب
+مع
+مع الضريب
+معاد الطباعة
+ar Refund مرتجع
+معاد طباعتها
+معرف التاجر
+معرف الجهاز
+ar Voucher سند قبض
+معفى من الضريبة
+مفوض
+مقبولة
+مقدار
+مقدار
+ku ژ
+مكرر
+مكررة
+مل
+ملخص المبيعات
+ملخص الوردية
+ملخص اليوم
+ملغاة
+ملغي
+ملغية
+ملم
+مم
+من حروف إنجليزية وأرقام
+من دون
+من فاتورة رقم
+من فاتوره رقم
+منذ
+منسوخ
+مهر
+مهلت
+fa Report گزارش
+موبائل
+موبائل نمبر
+موبايل
+موبایل
+موجودی اول
+موجودی صندوق
+مورخہ
+ur Copy نقل
+موصول
+موظف
+موقت
+مۆبایل
+میز
+میزان
+مێز
+مەتبەخ
+ku PreBill نرخنامە
+ناخالص
+fa Tax مالیات
+نام غذا
+fa Incl با احتساب
+نام مشتری
+نام کالا
+ناونیشان
+ناوی کاڵا
+ناوی کڕیار
+ناگیرێتەوە
+ku Report ڕاپۆرت
+نرخ
+نرخی کۆتایی
+ku Total کۆ
+نسبة الضريبة
+نسخة
+نسخة أصلية
+ar Copy نسخة مكررة
+نسخة البنك
+نسخة التحضير
+ar PreBill تسعيرة
+نسخة الزبون
+نسخة المشتري
+نسخة المطبخ
+نسخة ثانية
+نسخة معادة
+نسخة من فاتورة سابقة
+نسخه دوم
+نسخه پذیرنده
+نص
+نعم
+نفرات
+نقاط
+نقاط الولاء
+نقاط هذه الزيارة
+نقاطك
+نقد
+نقد
+ur Card کارڈ
+نقد ادائیگی
+نقد وصول
+نقدا
+نقدي
+نقدية
+نقطة
+نقطة البيع
+نقل
+نهاية الوردية
+نهاية اليوم
+نهايه الورديه
+نهايه اليوم
+نوبت
+fa Other میز
+نوفمبر
+نومبر
+نيسان
+نہیں ہوگا
+نہیں ہوگی
+نەدراو
+هاتف
+هذا السطر ليس المجموع النهائي
+هذا ليس إيصال
+هذا ليس إيصالا
+هذه ليست فاتورة
+هزینه ارسال
+هزینه بسته بندی
+هزینه حمل
+fa Round رند
+هزینه پیک
+هللات
+هللة
+همراه
+هەڵوەشاوە
+واتس
+واتساب
+واجب الادا
+واریز
+وال
+واپس
+واپس شدہ
+واپس یا تبدیل
+ur Report رپورٹ
+واپسی
+واپسی بل
+ur Origin اصل بل
+واپسی رقم
+وجه نقد
+fa Card کارتخوان
+وردية
+ورديه
+ورقة فحص، بلا نقاط
+ورقة كود QR لا تخرج من الطابعة
+وصل
+وصل بيع
+وصل رقم
+وصلت فاتورتان معاً
+وصول
+وصول رقم
+وصول شدہ
+وفرت
+وقت
+وقت الطلب
+ویٹر
+وەرناگیرێتەوە
+وەرگیراو
+وەسڵ
+وەسڵی فرۆشتن
+وەسڵی ژمارە
+يرجى
+يشمل
+يعمل مع تشغيل الجهاز
+يمكن
+يناير
+ينتهي
+يورو
+يوليو
+يونيو
+ٹوٹل
+ٹوٹل بل
+ur Sub ذیلی کل
+ٹوٹل رقم
+ٹوکن
+ٹوکن نمبر
+ur Other ٹیبل نمبر
+ٹیبل
+پارەدان
+پارەی داواکراو
+پارەی ماوە
+پارەی وەرگیراو
+پارەی گەڕاوە
+پایان روز
+پایان شیفت
+پتہ
+پذیرنده
+پرداخت
+پرداخت با کارت
+پرداخت نشده
+پرداخت نقدی
+پرداختی
+پرچی نمبر
+پس از
+پس گرفته
+پس گرفته نمی شود
+پسولە
+پسولە ژمارە
+پسوولەی فرۆشتن
+ku No ژمارە
+پسوولەی ژمارە
+پسوولەی کاتی
+پوز
+پيسے
+پچھلا بقایا
+پیشفاکتور
+چاپ مجدد
+چھوٹ
+ڈسکاؤنٹ
+ڈپلیکیٹ
+ڈیبٹ کارڈ
+ڈیلیوری
+ڈیلیوری چارجز
+ڕاپۆرتی ڕۆژانە
+ڕێکەوت
+ژ
+ku Order ژمارەی داواکاری
+ژ وەسڵ
+ژ پسوولە
+ژمارە وەسڵ
+ژمارە پسوولە
+ژمارەی
+ژمارەی تەلەفۆن
+ku Date بەروار
+ژمارەی دانە
+ژمارەی مۆبایل
+ژمارەی مێز
+ژمارەی وەسڵ
+ژمارەی پسولە
+ژمارەی پسوولەکان
+ژمارەی کاڵا
+کاؤنٹر
+ur Date تاریخ
+کات
+کاتژمێر
+کاربر
+کارت
+کارت بانکی
+کارت به کارت
+fa Cash نقدی
+کارت خوان
+کاش
+کاش
+ru с
+کاشیەر
+کاشێر
+کالا
+کاپی
+ur Refund واپسی
+کد اقتصادی
+کد رهگیری
+کد مشتری
+کد پستی
+کرایه
+کریڈٹ کارڈ
+کرێی گەیاندن
+کسٹمر
+کل اشیاء
+کل بل
+ur Total کل
+کل تعداد
+کل رعایت
+کل رقم
+کل فروخت
+کل فروش
+fa Kitchen آشپزخانه
+کل قابل ادائیگی
+کل قیمت
+کل مبلغ
+کل میزان
+کل واجب الادا
+کل ٹیکس
+کلوزنگ
+کوٹیشن
+کچن
+کچن آرڈر
+ur PreBill کچا بل
+کڕیار
+کھاتہ
+کۆتا نرخ
+کۆی بەرهەم
+کۆی فرۆش
+کۆی قەرز
+ku Qty دانە
+کۆی نرخ
+کۆی وەسڵ
+کۆی پارە
+کۆی پسوولە
+کۆی پێش داشکاندن
+ku Tax باج
+کۆی کاڵا
+کۆی کۆتایی
+کۆی گشتی بڕ
+کۆی گشتی پارە
+کیش
+کیش میمو
+کیشیئر
+کیشیر
+گارسون
+گاہک
+گاہک کا نام
+گرد کردن
+گرینڈ ٹوٹل
+گزارش روزانه
+گزارش صندوق
+گزارش فروش
+گشتی
+گۆڕینەوە
+گەڕاندنەوەی کاڵا
+گەڕانەوەی پارە
+ku Debt قەرز
+گەڕاوە
+گەڕێنراوە
