@@ -57,6 +57,7 @@ try
             case "draw": draw = Next(); break;
             case "pictures": pictures = Next(); break;
             case "letters": letters = Next(); break;
+            case "truth": bench.Reader = new TrueLetters(); break;
             case "no-ocr": noOcr = true; break;
             default:
                 int n = int.Parse(args[i]);

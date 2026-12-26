@@ -199,7 +199,7 @@ internal static class TotalReader
     /// «3,500 LBP 1٬82» cut by the print path), or when a subtotal is larger than it and nothing was taken off.
     /// </summary>
     static bool Doubtful(Sheet s, Arithmetic math, Candidate best) =>
-        best.At.Any(a => Word(a) >= 2.4 && s.Numbers[a.Row].Any(b => b != a && !b.Money && !b.Token.Unit && b.Role != Role.Qty && (b.Token.Text.IndexOfAny(PageText.Seps) > 0 || !s.Exact && Math.Abs(b.At - a.At) == 1)))
+        best.At.Any(a => Word(a) >= 2.4 && s.Numbers[a.Row].Any(b => b != a && !b.Money && !b.Token.Unit && b.Role != Role.Qty && (b.Token.Text.IndexOfAny(PageText.Seps) > 0 || !s.Clean && Math.Abs(b.At - a.At) == 1)))
         || s.Amounts.Any(a => a.Money && a.Role == Role.Sub && !a.Borrowed && !a.Negative && a.Row > math.ItemsEnd && a.Units > best.Value && !Leads(math, a.Units, best.Value));
 
     /// <summary>Another amount with an equation of its own. (The net and the tax beside it in a table's last row are none.)</summary>

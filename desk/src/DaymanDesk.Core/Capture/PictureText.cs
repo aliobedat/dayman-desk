@@ -24,13 +24,13 @@ public static class PictureText
     }
 
     /// <summary>A digit weaker than this in either look is a guess.</summary>
-    public static float Least = float.Parse(Environment.GetEnvironmentVariable("LEAST") ?? "0.9");
+    public const float Least = 0.75f;
 
     /// <summary>
     /// The page as the letters say it; null without them. Every piece is looked at twice: with the room of its row, and alone, where
     /// it is a little larger. A number is sure when both looks give the same digits and signs, and every one of them clearly.
     /// </summary>
-    public static ReceiptPage? Read(MonoBitmap image, PrintLetters? letters = null, IEnumerable<string>? codes = null)
+    public static ReceiptPage? Read(MonoBitmap image, PrintLetters? letters = null, IEnumerable<string>? codes = null, DigitMemory? known = null)
     {
         letters ??= PrintLetters.Shipped;
         if (letters == null) return null;
@@ -44,11 +44,12 @@ public static class PictureText
             if (Weakest(b) > Weakest(a) && Digits(a.Text) != Digits(b.Text)) (a, b) = (b, a);
             all.Add((p, a, b, Shapes(p, a)));
         }
-        DigitShapes.Check(all.SelectMany(x => x.Shapes).Where(g => g != null).Select(g => g!).ToList());
+        DigitShapes.Check(all.SelectMany(x => x.Shapes).Where(g => g != null).Select(g => g!).Concat(known?.Known() ?? Enumerable.Empty<DigitShapes.Glyph>()).ToList());
         var runs = new List<TextRun>();
+        var numbers = new List<IReadOnlyList<DigitShapes.Glyph>>();
         foreach (var (p, a, b, shapes) in all)
         {
-            bool sure = false;
+            bool sure = false, torn = false;
             string seen = a.Text;
             if (b is { } second)
             {
@@ -61,12 +62,21 @@ public static class PictureText
                     if (char.IsDigit(chars[i])) backed &= shapes[i] is { Backed: true };
                 }
                 seen = new string(chars);
-                sure = !p.Torn && Whole(p, a) && Weakest(new PrintLetters.Said(seen, weak, a.At)) >= Least && (Digits(seen) == Digits(second.Text) ? backed || Clear(second) : false);
+                // Its numbers, for the shop's memory: digits with only marks between them, each on a shape of its own.
+                for (int i = 0; i < chars.Length;)
+                {
+                    if (!char.IsDigit(chars[i])) { i++; continue; }
+                    var number = new List<DigitShapes.Glyph?>();
+                    for (; i < chars.Length && (char.IsDigit(chars[i]) || chars[i] is '.' or ',' or '٫' or '٬'); i++) if (char.IsDigit(chars[i])) number.Add(shapes[i]);
+                    if (number.All(g => g != null)) numbers.Add(number.Select(g => g!).ToList());
+                }
+                torn = p.Torn || Twofold(seen);
+                sure = !torn && Whole(p, a) && Weakest(new PrintLetters.Said(seen, weak, a.At)) >= Least && (Digits(seen) == Digits(second.Text) ? backed || Clear(second) : false);
             }
             string text = Logical(seen);
-            if (text.Length > 0) runs.Add(new TextRun(text, p.Left, p.RowTop, p.Width, Math.Max(1, p.RowBottom - p.RowTop + 1)) { Sure = sure });
+            if (text.Length > 0) runs.Add(new TextRun(text, p.Left, p.RowTop, p.Width, Math.Max(1, p.RowBottom - p.RowTop + 1)) { Sure = sure, Torn = torn });
         }
-        return new ReceiptPage(runs, "ocr", exact: false, image.Width, codes);
+        return new ReceiptPage(runs, "ocr", exact: false, image.Width, codes) { Digits = numbers };
     }
 
     /// <summary>Every shape as tall as a digit that stands among the digits was read as something, and none holds two digits read as one.</summary>
@@ -90,7 +100,10 @@ public static class PictureText
     /// <summary>The shape at a place of a piece, with its broken parts: a thin «7» of light print may be a bar over a stroke.</summary>
     static Spot? Under(Piece p, double x)
     {
-        var s = p.Spots.Where(q => q.Left - 1.5 <= x && x <= q.Right + 1.5).OrderByDescending(q => q.High).FirstOrDefault();
+        // (The one it is in the middle of; a small part of a broken letter only when nothing taller is there.)
+        var here = p.Spots.Where(q => q.Left - 1.5 <= x && x <= q.Right + 1.5).ToList();
+        int tall = here.Count == 0 ? 0 : here.Max(q => q.High);
+        var s = here.OrderBy(q => Math.Abs((q.Left + q.Right) / 2.0 - x) + (q.High * 2 < tall && q.Left <= x && x <= q.Right && here.Any(o => o.High == tall && o.Left <= x && x <= o.Right) ? 1000 : 0)).FirstOrDefault();
         if (s == null) return null;
         if (p.Whole.TryGetValue(s, out var whole)) return whole;
         var parts = p.Spots.Where(q => q == s || Math.Min(q.Right, s.Right) - Math.Max(q.Left, s.Left) + 1 >= 0.6 * Math.Min(q.Wide, s.Wide)).ToList();
@@ -149,8 +162,13 @@ public static class PictureText
             char c = text[i];
             bool among = i > 0 && (IsArabic(text[i - 1]) || text[i - 1] is '٫' or '٬' or '.' or ',') || i + 1 < text.Length && (IsArabic(text[i + 1]) || text[i + 1] is '٫' or '٬' or '.' or ',') || text.Length <= 2;
             if (!among) continue;
-            if (c is 'I' or 'l' or 'i' or '|' or '1') text[i] = '١';
+            if (c is 'I' or 'l' or 'i' or '|' or '1' && !(c == 'I' && i + 1 < text.Length && text[i + 1] == 'Q')) text[i] = '١';
             else if (c == 'V') text[i] = '٧';
+            else if (c is '٫' or '٬' && On(i) is { } mark && mark.High < 0.7 * high)
+            {
+                double at = ((mark.Top + mark.Bottom) / 2.0 - top) / high;
+                if (at < 0.4) text[i] = '٬'; else if (at > 0.75) text[i] = '٫';
+            }
             else if (c is '.' or '٠' && On(i) is { } dot && dot.High < 0.5 * high)
             {
                 double at = ((dot.Top + dot.Bottom) / 2.0 - top) / high;
@@ -202,7 +220,7 @@ public static class PictureText
                     double white = White(p, s.At[before], s.At[k]) / high;
                     bool space = white >= (Thin(a) || Thin(b) ? 0.52 : 0.38) && (!digits || (step > 0 ? Middle(k) - Middle(before) >= 1.4 * step : white >= 0.7));
                     double steps1 = step > 0 ? (Middle(k) - Middle(before)) / step : 0;
-                    if (digits && (step > 0 ? steps1 is > 1.2 and < 1.9 && white >= 0.3 : white is > 0.45 and < 1.1)) p.Torn = true;
+                    if (digits && (step > 0 ? steps1 is > 1.28 and < 1.6 && white >= 0.36 : white is > 0.45 and < 1.1)) p.Torn = true;
                     if (c == ' ') { if (space || !digits && white >= 0.3) Put(c, s.Sure[i], s.At[i]); continue; }
                     if (space) Put(' ', s.Sure[i], (s.At[before] + s.At[k]) / 2);
                 }
@@ -224,6 +242,24 @@ public static class PictureText
             most = Math.Max(most, now);
         }
         return most;
+    }
+
+    /// <summary>
+    /// What reads in two ways however clear its dots are: a code of mixed letters and digits with an «O», «0», «I» or «1» in it, both
+    /// kinds of digits in one number, and three digits after a space (a thousand, or another number).
+    /// </summary>
+    static bool Twofold(string s)
+    {
+        foreach (var word in s.Split(' '))
+        {
+            int turns = 0;
+            for (int i = 1; i < word.Length; i++) if (char.IsDigit(word[i]) && word[i - 1] is >= 'A' and <= 'z' && char.IsLetter(word[i - 1]) || char.IsDigit(word[i - 1]) && word[i] is >= 'A' and <= 'z' && char.IsLetter(word[i])) turns++;
+            if (turns >= 2 && word.Any(c => c is 'O' or '0' or 'I' or 'l' or '1' or 'Q' or 'D') && !word.EndsWith("QD", StringComparison.Ordinal) && !word.EndsWith("JD", StringComparison.Ordinal)) return true;
+            if (word.Any(IsArabic) && word.Any(c => c is >= '0' and <= '9')) return true;
+        }
+        for (int i = 1; i + 3 < s.Length; i++)
+            if (s[i] == ' ' && char.IsDigit(s[i - 1]) && char.IsDigit(s[i + 1]) && char.IsDigit(s[i + 2]) && char.IsDigit(s[i + 3]) && (i + 4 == s.Length || !char.IsDigit(s[i + 4]) && s[i + 4] != ':')) return true;
+        return false;
     }
 
     static string Digits(string s) => new(s.Where(c => c != ' ').SkipWhile(c => !char.IsDigit(c)).ToArray());

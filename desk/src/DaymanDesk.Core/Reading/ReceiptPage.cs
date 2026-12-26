@@ -17,6 +17,8 @@ public sealed class TextRun
     public bool Bold { get; }
     /// <summary>A picture's text: every digit in it was read twice, the same, with no other character near. (A page that is not Exact only.)</summary>
     public bool Sure { get; init; }
+    /// <summary>A picture's text whose number may be only a part of one («114 500»): no sum makes it certain.</summary>
+    public bool Torn { get; init; }
     public double Right => X + Width;
     public double Middle => Y + Height / 2;
 }
@@ -46,6 +48,8 @@ public sealed class ReceiptPage
     public double Width { get; }
     /// <summary>The content of QR codes and barcodes found in the job (a tax QR carries the total, a barcode the invoice number).</summary>
     public IReadOnlyList<string> Codes { get; }
+    /// <summary>A picture: the shapes of each number's digits.</summary>
+    internal List<IReadOnlyList<DigitShapes.Glyph>>? Digits { get; init; }
     /// <summary>The runs by printed row, top to bottom, each row left to right.</summary>
     public IReadOnlyList<IReadOnlyList<TextRun>> Rows { get; }
     /// <summary>Each row as one line of text, right to left when its letters are Arabic, two spaces between pieces.</summary>

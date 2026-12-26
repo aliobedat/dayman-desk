@@ -79,7 +79,7 @@ public static class PictureClean
             {
                 if (s.High >= 1.1 * usual && s.Wide >= 1.3 * usual && s.Ink >= 0.55 * s.High * s.Wide && s.High * s.Wide - s.Ink >= 12 && Edged(s)) any |= Invert(m, s, usual);
                 else if (s.Wide > 5 * usual && s.High <= 0.4 * usual || s.High > 4 * usual && s.Wide <= 0.4 * usual) { Wipe(m, s); any = true; }
-                else if (s.Wide >= 1.5 * usual && s.High >= 1.3 * usual && s.Ink < 0.55 * s.High * s.Wide && (s.Wide >= 6 * usual || Holds(spots, s))) any |= Unframe(m, s, usual);
+                else if (s.Wide >= 1.5 * usual && s.High >= 1.3 * usual && s.Ink < 0.55 * s.High * s.Wide && (s.Wide >= 6 * usual || Holds(spots, s))) any |= Unframe(m, s, usual, s.High < 2.2 * usual && !Holds(spots, s));
             }
             if (!any) break;
         }
@@ -113,9 +113,10 @@ public static class PictureClean
 
     /// <summary>
     /// The long straight strokes of a frame or a table, across and down, when they are thin. Where a letter's stroke goes through a
-    /// line, the letter keeps it.
+    /// line, the letter keeps it. word: it is no higher than a word and holds nothing, so only a line as wide as all of it goes:
+    /// a stretched «المجمـــــوع» has its letters at both ends of the stroke.
     /// </summary>
-    static bool Unframe(MonoBitmap m, Spot s, double usual)
+    static bool Unframe(MonoBitmap m, Spot s, double usual, bool word)
     {
         int w = s.Wide, h = s.High, thin = Math.Max(3, (int)(0.35 * usual));
         var ink = new bool[w * h];
@@ -123,6 +124,7 @@ public static class PictureClean
         var across = new bool[w * h];
         var down = new bool[w * h];
         int longX = (int)Math.Max(24, Math.Min(3 * usual, 0.9 * w)), longY = (int)Math.Max(14, Math.Min(1.7 * usual, 0.9 * h));
+        if (word) longX = Math.Max(longX, (int)(0.93 * w));
         foreach (var (y, from, to) in s.Runs) if (to - from + 1 >= longX) for (int x = from; x <= to; x++) across[(y - s.Top) * w + x - s.Left] = true;
         for (int x = 0; x < w; x++)
             for (int y = 0; y < h;)

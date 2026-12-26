@@ -15,13 +15,13 @@ public static class OcrPages
     /// both once more as one block at another size.
     /// </summary>
     /// <param name="agreed">Takes one reading; true when that is enough.</param>
-    public static async Task ReadAsync(IOcr? ocr, MonoBitmap bmp, Func<ReceiptPage?, bool> agreed, PrintLetters? letters = null)
+    public static async Task ReadAsync(IOcr? ocr, MonoBitmap bmp, Func<ReceiptPage?, bool> agreed, PrintLetters? letters = null, DigitMemory? known = null)
     {
         letters ??= PrintLetters.Shipped;
         var found = CodeReader.InPicture(bmp);
         var codes = found.Where(f => f.Text != null).Select(f => f.Text!).ToList();
         bmp = CodeReader.Without(bmp, found);
-        if (letters != null && agreed(PictureText.Read(bmp, letters, codes))) return;
+        if (letters != null && agreed(PictureText.Read(bmp, letters, codes, known))) return;
         if (ocr == null) return;
         var clean = bmp.Despeckled();
         int h = clean.TextLineHeight();

@@ -325,7 +325,9 @@ public sealed partial class DeskAgent
         }
         try
         {
-            await OcrPages.ReadAsync(_ocr, bmp, Agreed).ConfigureAwait(false);
+            DigitMemory? digits;
+            lock (_reader) digits = MemoryOf(printer) is { } m ? new DigitMemory { Shapes = m.Digits.Shapes.ToList() } : null;
+            await OcrPages.ReadAsync(_ocr, bmp, Agreed, known: digits).ConfigureAwait(false);
         }
         catch (Exception ex) { _log.Error("ocr failed: " + ex.GetType().Name + ": " + ex.Message); }
         r.OcrMs = watch.ElapsedMilliseconds;

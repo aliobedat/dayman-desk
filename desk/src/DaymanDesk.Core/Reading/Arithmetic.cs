@@ -288,7 +288,7 @@ internal sealed class Arithmetic
                 if (!_targets.TryGetValue(v, out var at))
                 {
                     // Rounded without a word: 364999.68 printed as 365000.00. (OCR: it would hide a misread digit.)
-                    if (round != null || sign > 0 || !_s.Exact) continue;
+                    if (round != null || sign > 0 || !_s.Clean) continue;
                     long whole = _targets.Where(t => Coarser(sum, t.Key, nearest: true) && t.Value.Any(a => a.Row > baseRow && a.Role is Role.Grand or Role.Total)).Select(t => t.Key).FirstOrDefault();
                     if (whole == 0) continue;
                     at = _targets[whole];
@@ -673,7 +673,7 @@ internal sealed class Arithmetic
     void TaxInside()
     {
         var taxes = _s.Amounts.Where(a => a.Money && a.Role == Role.Tax && a.Units > 0).Select(a => a.Units).Distinct().ToList();
-        if (taxes.Count is 0 or > 8 || !_s.Exact) return;
+        if (taxes.Count is 0 or > 8 || !_s.Clean) return;
         var rates = _s.Rates.Count > 0 ? _s.Rates : Known.ToList();
         foreach (var v in _targets.Keys.ToList())
         {

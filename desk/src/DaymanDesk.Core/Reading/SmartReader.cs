@@ -112,6 +112,8 @@ public sealed class ReaderMemory
     public List<LearnedNumber> Numbers { get; set; } = new();
     /// <summary>The last sale papers, newest last.</summary>
     public List<SeenPaper> Seen { get; set; } = new();
+    /// <summary>How the shop's printer draws its digits (receipts printed as pictures).</summary>
+    public DigitMemory Digits { get; set; } = new();
     /// <summary>Designs that are not the shop's yet, newest last.</summary>
     public List<NewDesign> Fresh { get; set; } = new();
     /// <summary>Headings that look like «no sale» on the papers the owner showed as his sales («DELIVERY ORDER»).</summary>
@@ -163,7 +165,7 @@ public static class SmartReader
                 TotalCertain = total && r.Total.Certain, TotalWhy = r.Total.Why, TotalRow = r.Total.Row,
                 InvoiceNo = r.Number.No, InvoiceCertain = r.Number.Certain, InvoiceMade = r.Number.Made, InvoiceWhy = r.Number.Why, InvoiceRow = r.Number.Row,
                 PrintedTime = r.Day.Time, Old = r.Day.Old,
-                Clear = total && (r.Total.Best!.Solid >= 2 || r.Total.Best.At.Any(a => a.Token.Sure)) && (r.Number.Made || r.Number.Sure),
+                Clear = total && r.Total.Best!.At.Any(a => !a.Token.Torn) && (r.Total.Best!.Solid >= 2 || r.Total.Best.At.Any(a => a.Token.Sure)) && (r.Number.Made || r.Number.Sure),
             };
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -236,6 +238,7 @@ public static class SmartReader
         var bare = TotalReader.Read(s, null, r.Codes.Total);
         bool again = memory.Seen.Any(p => p.Paper == r.Content);
         if (again || r.Kind != PaperKind.Sale) return;
+        if (page.Digits != null && r.Total.Certain && r.Total.Best is { Solid: >= 2 }) memory.Digits.Learn(page.Digits, r.Total.Value / 1000m);
         LearnDay(r.Day, memory, now);
         if (r.Day.Old && memory.AwaySeen < 3) return;
         if (bare.SheetRow >= 0 && bare.Certain) Places.Learn(s, memory, bare.Value, bare.SheetRow);

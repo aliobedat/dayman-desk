@@ -1,5 +1,63 @@
 namespace DaymanDesk.Core;
 
+/// <summary>The digits as one shop's printer draws them: learned only from totals that the arithmetic of a receipt proved. Stored with the reader's memory.</summary>
+public sealed class DigitMemory
+{
+    const int Most = 160;
+
+    public sealed class Shape
+    {
+        public string C { get; set; } = "";
+        public int W { get; set; }
+        public int H { get; set; }
+        /// <summary>Its dots row by row, eight to a byte, base64.</summary>
+        public string Ink { get; set; } = "";
+    }
+
+    public List<Shape> Shapes { get; set; } = new();
+
+    internal IEnumerable<DigitShapes.Glyph> Known()
+    {
+        foreach (var s in Shapes)
+        {
+            byte[] bits;
+            try { bits = Convert.FromBase64String(s.Ink); } catch (FormatException) { continue; }
+            if (s.C.Length != 1 || s.W <= 0 || s.H <= 0 || bits.Length < (s.W * s.H + 7) / 8) continue;
+            var g = new DigitShapes.Glyph { Char = s.C[0], Sure = 0.9995f, W = s.W, H = s.H, Ink = new byte[s.W * s.H], Proven = true };
+            for (int i = 0; i < g.Ink.Length; i++) if ((bits[i >> 3] >> (i & 7) & 1) != 0) { g.Ink[i] = 1; g.Black++; }
+            yield return g;
+        }
+    }
+
+    /// <summary>The paper's total is proven: the digits it is printed with are what they were read as.</summary>
+    internal void Learn(IEnumerable<IReadOnlyList<DigitShapes.Glyph>> numbers, decimal total)
+    {
+        var known = Known().ToList();
+        foreach (var number in numbers)
+        {
+            string s = string.Concat(number.Select(g => g.Char is >= '٠' and <= '٩' ? (char)(g.Char - '٠' + '0') : g.Char));
+            if (s.Length < 2 || !Is(s, total)) continue;
+            foreach (var g in number)
+            {
+                if (g.Sure < 0.5f || known.Any(k => DigitShapes.Same(k, g))) continue; // (one it knows as another digit was put right, or left the number unsure)
+                var bits = new byte[(g.Ink.Length + 7) / 8];
+                for (int i = 0; i < g.Ink.Length; i++) if (g.Ink[i] != 0) bits[i >> 3] |= (byte)(1 << (i & 7));
+                Shapes.Add(new Shape { C = g.Char.ToString(), W = g.W, H = g.H, Ink = Convert.ToBase64String(bits) });
+                known.Add(g);
+            }
+        }
+        if (Shapes.Count > Most) Shapes.RemoveRange(0, Shapes.Count - Most);
+    }
+
+    /// <summary>The digits alone, without marks: «1250» of 1.250, 12.50 or 1,250.</summary>
+    static bool Is(string digits, decimal total)
+    {
+        for (int k = 0; k <= 3; k++, total *= 10)
+            if (total == Math.Floor(total) && digits.TrimStart('0') == total.ToString("0", System.Globalization.CultureInfo.InvariantCulture)) return true;
+        return false;
+    }
+}
+
 /// <summary>
 /// Desk 3: the digits of a printed page check each other. A program draws the same digit the same way every time, so shapes that are
 /// equal must have been read as one digit, and shapes that differ as two. A «٣» read once as «٢» stands among its equals and is put
@@ -16,10 +74,14 @@ internal static class DigitShapes
         public byte[] Ink = Array.Empty<byte>();
         /// <summary>It has equals on the page that were read the same.</summary>
         public bool Backed;
+        /// <summary>From the shop's memory.</summary>
+        public bool Proven;
     }
 
     /// <summary>Two dots in ten may differ: where the letter fell between the printer's dots.</summary>
     const double Equal = 0.13, Other = 0.24;
+
+    public static bool Same(Glyph a, Glyph b) => Far(a, b) < Equal;
 
     public static void Check(List<Glyph> all)
     {
@@ -34,6 +96,11 @@ internal static class DigitShapes
         foreach (var group in groups.Where(g => g.Count > 1))
         {
             var votes = group.GroupBy(g => g.Char).Select(v => (Char: v.Key, Weight: v.Sum(g => -Math.Log(1.001 - g.Sure)), Most: v.Max(g => g.Sure))).OrderByDescending(v => v.Weight).ToList();
+            if (group.Where(g => g.Proven).Select(g => g.Char).Distinct().ToList() is { Count: 1 } told)
+            {
+                foreach (var g in group) (g.Char, g.Sure, g.Backed) = (told[0], Math.Max(g.Sure, 0.995f), true);
+                continue;
+            }
             bool clear = votes.Count == 1 || votes[0].Weight >= 3 * votes.Skip(1).Sum(v => v.Weight) && votes[0].Most > 0.9;
             foreach (var g in group)
             {

@@ -58,6 +58,34 @@ public static class Pictures
     }
 }
 
+/// <summary>The same papers with every letter given right (-truth): what the reader would do with perfect eyes, the ceiling of any OCR here.</summary>
+public sealed class TrueLetters : IReader
+{
+    public object NewMemory() => new ReaderMemory();
+    static ReceiptPage Page(Paper p)
+    {
+        var runs = new List<TextRun>();
+        double y = 0, col = 10;
+        foreach (var r in p.Sheet.Rows)
+        {
+            double h = 17 * r.Scale;
+            foreach (var c in r.Cells)
+            {
+                string t = c.Text.Trim();
+                if (t.Length == 0) continue;
+                double w = Math.Min(t.Length * col * r.Scale * 0.9, p.Sheet.W * col), free = Math.Max(0, c.Width * col - w), x = c.Col * col + ((int)c.Align == 1 ? free / 2 : (int)c.Align == 2 ? free : 0);
+                if (p.Sheet.Rtl) x = p.Sheet.W * col - x - w;
+                runs.Add(new TextRun(t, x, y, w, h, r.Bold));
+            }
+            y += h * 1.4;
+        }
+        return new ReceiptPage(runs, "emf", true, p.Sheet.W * col, p.Page.Codes);
+    }
+    public ReadResult Read(Paper p, object m) { p.Page = Page(p); return SmartReader.Read(p.Page, (ReaderMemory)m, p.Now); }
+    public void Remember(Paper p, ReadResult r, object m) => SmartReader.Remember(p.Page, r, (ReaderMemory)m, p.Now);
+    public bool Teach(Paper p, int invoiceRow, int totalRow, object m) => SmartReader.Teach(p.Page, invoiceRow, totalRow, (ReaderMemory)m, p.Now);
+}
+
 /// <summary>The program's reading of a picture: several readings, two must agree.</summary>
 public sealed class PictureReader : IReader
 {
@@ -83,7 +111,7 @@ public sealed class PictureReader : IReader
             pages.Add(page);
             Interlocked.Increment(ref Readings);
             return All().Certain;
-        }, _letters).GetAwaiter().GetResult();
+        }, _letters, memory.Digits).GetAwaiter().GetResult();
         var says = All();
         Interlocked.Add(ref Ticks, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
         Interlocked.Increment(ref Papers);

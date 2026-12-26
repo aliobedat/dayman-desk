@@ -7,6 +7,8 @@ internal sealed class Sheet
 {
     public ReceiptPage Page = null!;
     public bool Exact => Page.Exact;
+    /// <summary>Exact, or a picture whose amounts were all read without doubt: a small rule may then look at one of them.</summary>
+    public bool Clean => Exact || Amounts.Where(a => a.Money).All(a => a.Token.Sure);
     public List<TextRow> Rows = null!;
     public List<Hit>[] Hits = null!;
     public Dictionary<string, int> Langs = null!;
