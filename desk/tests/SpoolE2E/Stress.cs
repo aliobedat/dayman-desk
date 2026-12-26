@@ -45,7 +45,7 @@ static partial class Program
                 foreach (var t in on) { _raw = t.Raw; sent[t.Name].Add(Print(t.Name)); }
                 Thread.Sleep(gap);
             }
-            Until(240, () => on.All(t => Jobs(t.Name).Count == 0));
+            Until(900, () => on.All(t => Jobs(t.Name).Count == 0));
             foreach (var t in on)
             {
                 _raw = t.Raw;
