@@ -43,13 +43,15 @@ sealed class SpoolWatcher : IDisposable
         /// <summary>When it was seen first, and seen on the printer (Environment.TickCount).</summary>
         public int SeenAt = Environment.TickCount, BeganAt;
         public bool Ended;
+        /// <summary>How often it could not be read.</summary>
+        public int Tries;
         /// <summary>A printer command: it does not come between a receipt and its slip.</summary>
         public bool Nothing;
     }
 
     sealed class PrinterQueue
     {
-        public string Name = "", Driver = "";
+        public string Name = "", Formerly = "", Driver = "";
         public IntPtr Handle, Change;
         /// <summary>The shop itself keeps printed documents: its jobs stay.</summary>
         public bool KeptJobs;
@@ -112,6 +114,8 @@ sealed class SpoolWatcher : IDisposable
     volatile string[] _shared = Array.Empty<string>();
     Thread? _thread;
     long _lastJobTicks;
+    /// <summary>Look for the printers now.</summary>
+    bool _find;
 
     /// <summary>Raised on the watcher's thread, per printer in print order. Must return at once.</summary>
     public event Action<SpoolJob>? JobRead;
@@ -160,8 +164,9 @@ sealed class SpoolWatcher : IDisposable
         {
             try
             {
-                if (first || printersAt.Elapsed >= PrintersEvery)
+                if (first || _find || printersAt.Elapsed >= PrintersEvery)
                 {
+                    _find = false;
                     printersAt.Restart();
                     FindPrinters();
                     first = false;
@@ -171,7 +176,7 @@ sealed class SpoolWatcher : IDisposable
                 // The first 60 printers wake the thread at once, any other within a second.
                 var waiting = queues.Where(q => q.Change != IntPtr.Zero).Take(60).ToList();
                 var handles = new[] { _stop.SafeWaitHandle.DangerousGetHandle() }.Concat(waiting.Select(q => q.Change)).ToArray();
-                int hit = SpoolNative.Wait(handles, queues.Any(q => q.Soon) ? 10u : 1000u);
+                int hit = SpoolNative.Wait(handles, _find || queues.Any(q => q.Soon) ? 10u : 1000u);
                 if (hit == 0) break;
                 if (hit > 0) SpoolNative.NotifyAgain(waiting[hit - 1].Change); // asked again before looking: nothing is missed
             }
@@ -277,7 +282,10 @@ sealed class SpoolWatcher : IDisposable
         {
             _cfg.Update(c => c.Follow(old, name, both));
             _log.Info($"queue: «{old}» is " + (both ? "also " : "now ") + $"«{name}»");
-            if (!both && _queues.TryGetValue(old, out var q)) { Drop(q); _queues.Remove(old); }
+            if (both || !_queues.TryGetValue(old, out var q)) continue;
+            _queues.Remove(old);
+            // The same queue under another name: its handle stays good, and nothing that is known of its jobs is lost.
+            if (_queues.ContainsKey(name)) Drop(q); else { (q.Name, q.Formerly) = (name, old); _queues[name] = q; }
         }
         // (Its own port may have changed under the same name.)
         var places = now.Where(p => _cfg.Read(c => (c.ReceiptPrinters.Contains(p.Name) || c.Listened.Any(l => l.Name == p.Name)) && !(c.PrinterPlaces.TryGetValue(p.Name, out var at) && at == p.Port + "|" + p.Driver))).ToList();
@@ -361,7 +369,8 @@ sealed class SpoolWatcher : IDisposable
                     continue;
                 }
                 if (j.Has(SpoolNative.Deleting | SpoolNative.Deleted)) { k.Read = true; continue; }
-                ReadJob(q, j, k);
+                // The printer may have just got another name: look for it now, and read again.
+                if (!ReadJob(q, j, k) && ++k.Tries < 20) { _find = true; break; }
                 k.Read = true;
             }
             WatchSwitch(q, j, k);
@@ -534,22 +543,28 @@ sealed class SpoolWatcher : IDisposable
         catch (Exception ex) { _log.Error("slip lost handler: " + ex.Message); }
     }
 
-    void ReadJob(PrinterQueue q, SpoolNative.Job j, Known k)
+    /// <summary>False: Windows did not give its data.</summary>
+    bool ReadJob(PrinterQueue q, SpoolNative.Job j, Known k)
     {
-        if (q.Handed.Contains((j.Id, j.Submitted))) { _log.Warn($"queue: job {j.Id} on «{q.Name}» seen as new again: not read twice"); return; }
+        if (q.Handed.Contains((j.Id, j.Submitted))) { _log.Warn($"queue: job {j.Id} on «{q.Name}» seen as new again: not read twice"); return true; }
         var data = SpoolNative.Read(q.Handle, q.Name, j.Id);
-        if (data == null) { _log.Warn($"queue: job {j.Id} on «{q.Name}» could not be read (over {SpoolNative.MaxJob >> 20} MB, or gone)"); return; }
+        if (data == null)
+        {
+            if (k.Tries is 0 or 19) _log.Warn($"queue: job {j.Id} on «{q.Name}» could not be read (over {SpoolNative.MaxJob >> 20} MB, or gone)" + (k.Tries == 0 ? ": again" : ""));
+            return false;
+        }
         // A drawer kick or a status query right after a receipt must not stop its slip.
         if (data.Length < SmallestPaper || (j.Datatype.StartsWith("RAW", StringComparison.OrdinalIgnoreCase) && DeskAgent.PrintsNothing(data)))
         {
             lock (q.Lock) k.Nothing = true;
-            return;
+            return true;
         }
         Interlocked.Exchange(ref _lastJobTicks, DateTimeOffset.UtcNow.UtcTicks);
         q.Handed.Add((j.Id, j.Submitted));
         if (q.Handed.Count > 500) q.Handed.RemoveRange(0, 250);
         try { JobRead?.Invoke(new SpoolJob { Printer = q.Name, Id = j.Id, Datatype = j.Datatype, Data = data, Order = k.Order, Of = k }); }
         catch (Exception ex) { _log.Error("queue: job handler: " + ex.Message); }
+        return true;
     }
 
     /// <summary>
@@ -703,7 +718,7 @@ sealed class SpoolWatcher : IDisposable
 
     volatile PrinterQueue[] _live = Array.Empty<PrinterQueue>();
 
-    PrinterQueue? Find(string printer) => _live.FirstOrDefault(q => q.Name == printer);
+    PrinterQueue? Find(string printer) => _live.FirstOrDefault(q => q.Name == printer) ?? _live.FirstOrDefault(q => q.Formerly == printer);
 
     /// <summary>
     /// Puts a slip in the queue behind its receipt, where it waits until nothing can come between them (QueuedSlip). False, with
@@ -718,14 +733,14 @@ sealed class SpoolWatcher : IDisposable
         var mine = new QueuedSlip { Receipt = receipt, Of = of };
         try
         {
-            h = SpoolNative.Open(receipt.Printer);
+            h = SpoolNative.Open(q.Name);
             lock (q.Lock)
             {
                 var jobs = Listed(q, h);
                 if (Decide(q, jobs, mine).Late is { } late) { _log.Info($"slip: for job {receipt.Id} not printed: {late}"); return false; }
             }
             bool raw = GoesRaw(q, slip);
-            job = raw ? new RawSlipJob(receipt.Printer, slip) : _slips.Drawn(receipt.Printer, slip);
+            job = raw ? new RawSlipJob(q.Name, slip) : _slips.Drawn(q.Name, slip);
             uint id = job.Begin();
             if (id == 0) { _log.Warn("slip: the printer did not take it"); return false; }
             lock (q.Lock) { mine.Id = id; q.Slips[id] = mine; }

@@ -61,7 +61,9 @@ static class Eyes
             else
             {
                 var c = SpoolReader.Read(job, Glyphs);
-                foreach (var picture in new[] { 1000, 1400, 700, 2000 }.SelectMany(size => Paint(c, size)))
+                // (The last look takes the picture for nothing but a QR, square by square: about 1 of 300 perfect codes finds this reader blind
+                // otherwise, while OpenCV reads it. Two such slips, taken from Windows, gave the right receipts.)
+                foreach (var (picture, pure) in new[] { (1000, false), (1400, false), (700, false), (2000, false), (1000, true), (2000, true) }.SelectMany(t => Paint(c, t.Item1).Select(p => (p, t.Item2))))
                     using (picture)
                     {
                         if (url != null) continue;
@@ -69,7 +71,7 @@ static class Eyes
                         var b = new byte[bits.Stride * bits.Height];
                         System.Runtime.InteropServices.Marshal.Copy(bits.Scan0, b, 0, b.Length);
                         picture.UnlockBits(bits);
-                        var reader = new ZXing.BarcodeReaderGeneric { Options = { TryHarder = true, PossibleFormats = new[] { ZXing.BarcodeFormat.QR_CODE } } };
+                        var reader = new ZXing.BarcodeReaderGeneric { Options = { TryHarder = true, PureBarcode = pure, PossibleFormats = new[] { ZXing.BarcodeFormat.QR_CODE } } };
                         url ??= reader.Decode(new ZXing.RGBLuminanceSource(b, picture.Width, picture.Height, ZXing.RGBLuminanceSource.BitmapFormat.BGRA32))?.Text;
                     }
                 if (url == null) return $"?({c.Kind} {c.Why}, {c.Metafiles.Count} emf, {c.Outlines.Count} shapes, {c.Outlines.Count(o => o.EvenOdd)} even-odd: {Grid(c)})";

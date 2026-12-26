@@ -8,18 +8,19 @@ using DaymanDesk.Core;
 // Does a slip ever come out under another receipt, or twice, or is a receipt held up? And how many receipts get theirs?
 // Arguments: none (all of Runs), the start of a name, or one run by its numbers: rounds of six receipts, freezes per 1000 calls and
 // their milliseconds, milliseconds on the printer, between two receipts, and to draw and to close the till's document (0 0: bytes).
-var Runs = new (string Name, int Rounds, int Freezes, int FreezeMs, int PrintMs, int GapMs, int DrawMs, int OpenMs, double Least, bool Restarts)[]
+var Runs = new (string Name, int Rounds, int Freezes, int FreezeMs, int PrintMs, int GapMs, int DrawMs, int OpenMs, double Least, string Also)[]
 {
-    ("normal: bytes, a receipt a second", 5, 0, 0, 300, 1000, 0, 0, 100, false),
-    ("normal: drawn, a receipt a second", 5, 0, 0, 300, 1000, 20, 15, 100, false),
-    ("normal: drawn, a busy PC", 5, 20, 30, 300, 1000, 20, 15, 100, false),
-    ("burst: bytes, 40 ms apart", 20, 0, 0, 100, 40, 0, 0, 100, false),
-    ("burst: drawn, 40 ms apart", 20, 0, 0, 100, 40, 15, 10, 100, false),
-    ("pressure: drawn, 40 ms apart, printer 30 ms", 60, 0, 0, 30, 40, 15, 10, 0, false),
-    ("pressure: the same on a freezing PC", 100, 20, 30, 30, 40, 15, 10, 0, false),
-    ("pressure: bytes on a freezing PC, printer 5 ms", 100, 20, 30, 5, 40, 0, 0, 0, false),
-    ("pressure: drawn on a freezing PC, printer 100 ms", 40, 20, 30, 100, 40, 15, 10, 0, false),
-    ("the program is started again and again", 30, 0, 0, 60, 30, 15, 10, 0, true),
+    ("normal: bytes, a receipt a second", 5, 0, 0, 300, 1000, 0, 0, 100, ""),
+    ("normal: drawn, a receipt a second", 5, 0, 0, 300, 1000, 20, 15, 100, ""),
+    ("normal: drawn, a busy PC", 5, 20, 30, 300, 1000, 20, 15, 100, ""),
+    ("burst: bytes, 40 ms apart", 20, 0, 0, 100, 40, 0, 0, 100, ""),
+    ("burst: drawn, 40 ms apart", 20, 0, 0, 100, 40, 15, 10, 100, ""),
+    ("pressure: drawn, 40 ms apart, printer 30 ms", 60, 0, 0, 30, 40, 15, 10, 0, ""),
+    ("pressure: the same on a freezing PC", 100, 20, 30, 30, 40, 15, 10, 0, ""),
+    ("pressure: bytes on a freezing PC, printer 5 ms", 100, 20, 30, 5, 40, 0, 0, 0, ""),
+    ("pressure: drawn on a freezing PC, printer 100 ms", 40, 20, 30, 100, 40, 15, 10, 0, ""),
+    ("the program is started again and again", 30, 0, 0, 60, 30, 15, 10, 0, "restarts"),
+    ("the printer gets another name again and again", 12, 0, 0, 100, 40, 0, 0, 100, "renames"),
 };
 
 if (args.Length < 7)
@@ -28,7 +29,7 @@ if (args.Length < 7)
     foreach (var r in Runs.Where(r => args.Length == 0 || r.Name.StartsWith(args[0])))
     {
         using var p = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, (Path.GetFileNameWithoutExtension(Environment.ProcessPath!) == "dotnet" ? $"\"{typeof(DeskConfig).Assembly.Location.Replace("DaymanDesk.Core", "QueueSim")}\" " : "")
-            + $"{r.Rounds} {r.Freezes} {r.FreezeMs} {r.PrintMs} {r.GapMs} {r.DrawMs} {r.OpenMs} {r.Least.ToString(System.Globalization.CultureInfo.InvariantCulture)} {(r.Restarts ? 1 : 0)}") { RedirectStandardOutput = true })!;
+            + $"{r.Rounds} {r.Freezes} {r.FreezeMs} {r.PrintMs} {r.GapMs} {r.DrawMs} {r.OpenMs} {r.Least.ToString(System.Globalization.CultureInfo.InvariantCulture)} {r.Also}") { RedirectStandardOutput = true })!;
         string said = p.StandardOutput.ReadToEnd();
         p.WaitForExit();
         if (p.ExitCode != 0) bad++;
@@ -39,7 +40,7 @@ if (args.Length < 7)
 
 int[] a = args.Take(7).Select(int.Parse).ToArray();
 double least = args.Length > 7 ? double.Parse(args[7], System.Globalization.CultureInfo.InvariantCulture) : 0;
-bool restarts = args.Length > 8 && args[8] == "1";
+string also = args.Length > 8 ? args[8] : "";
 (SpoolNative.PrintMs, SpoolNative.Drawn, SpoolNative.DrawMs, SpoolNative.OpenMs) = (a[3], a[5] + a[6] > 0, a[5], a[6]);
 var random = new Random(5);
 if (a[1] > 0) SpoolNative.Freeze = () => { lock (random) return random.Next(1000) < a[1] ? a[2] : 0; };
@@ -83,7 +84,8 @@ for (int round = 0; round < a[0]; round++)
         var data = Encoding.ASCII.GetBytes(name + " a receipt of a till with some text");
         if (SpoolNative.Drawn) new Thread(() => SpoolNative.Till(name, data)) { IsBackground = true }.Start(); else SpoolNative.Till(name, data);
         Thread.Sleep(a[4]);
-        if (restarts && i == 3)
+        if (also == "renames" && i == 1) SpoolNative.Rename("Till " + round);
+        if (also == "restarts" && i == 3)
         {
             SpoolNative.Stopping = true;
             watcher.Stop();
@@ -112,7 +114,7 @@ for (int i = 0; i < paper.Count; i++)
 int came = paper.Where(x => x[0] == 'R').Distinct().Count(), again = paper.Count(x => x[0] == 'R') - came;
 double coverage = 100.0 * right.Count / receipts;
 // (A kept slip is counted by the program as printed: its own count must be what is on the paper.)
-bool counts = restarts || told - lost == slips;
+bool counts = also == "restarts" || told - lost == slips;
 bool ok = wrong == 0 && twice == 0 && came == receipts && again == 0 && SpoolNative.Waiting() == 0 && coverage >= least && counts;
 Console.WriteLine($"{receipts} receipts, {came} came out, {right.Count} with their slip ({coverage:0.0}%), under another receipt {wrong}, twice {twice}, the program counted {told - lost}, left waiting {SpoolNative.Waiting()}"
     + $" ({SpoolNative.Jumped} documents jumped, {SpoolNative.Halted} slips paused on the printer)");

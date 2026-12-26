@@ -74,7 +74,9 @@ static class SpoolNative
         return r;
     }
 
-    public static byte[]? Read(IntPtr h, string name, uint id) { Thread.Sleep(1); lock (L) return Of(id)?.Data; }
+    public static byte[]? Read(IntPtr h, string name, uint id) { Thread.Sleep(1); lock (L) return name == P.Name ? Of(id)?.Data : null; }
+    /// <summary>The owner gives the printer another name.</summary>
+    public static void Rename(string name) { lock (L) P.Name = name; }
     public static bool Pause(IntPtr h, uint id) => Do(id, j => { if ((j.Status & Printing) != 0) Halted++; j.Status |= Paused; });
     public static bool Resume(IntPtr h, uint id) => Do(id, j => j.Status &= ~Paused);
     public static bool Delete(IntPtr h, uint id) => Do(id, j => { if ((j.Status & Printing) != 0) j.Status |= Deleting; else Queue.Remove(j); });
