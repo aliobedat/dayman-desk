@@ -1110,7 +1110,7 @@ public static class ReceiptExtractor
     static int CheckSum(List<Line> lines, int totalIdx, decimal total)
     {
         decimal items = 0, discount = 0, tax = 0;
-        int count = 0;
+        int count = 0, decItems = 0;
         for (int i = 0; i < totalIdx; i++)
         {
             var line = lines[i];
@@ -1147,10 +1147,11 @@ public static class ReceiptExtractor
             if (lineTotal == null) return 0;
             items += lineTotal.Value;
             count++;
+            if (hasDec) decItems++;
         }
         if (count == 0) return 0;
         bool adds = Math.Abs(items - discount + tax - total) <= SumTolerance || Math.Abs(items - discount - total) <= SumTolerance;
-        return adds ? 1 : -1;
+        return adds ? 1 : decItems == 0 ? 0 : -1;
     }
 
     /// <summary>WO-129: the amounts of a line (dates and times skipped), each with whether it has decimals.</summary>
