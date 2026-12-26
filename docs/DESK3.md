@@ -165,6 +165,9 @@ up), and one let go while its receipt waits or prints comes out right behind it.
 - a newer paper went: the paused slip is deleted, counted in `TodayMissed` («late»);
 - the PC answers slower than half the time the quickest paper takes on this printer, while other papers are about: it stays paused. Alone
   for 0.3 s: let go;
+- the program stops, or was killed: slips not on the printer yet are taken back, nobody would watch over them. A receipt that still waits
+  is read again at the next start and gets the same QR;
+- a renamed printer keeps its queue and all that is known of it; a job that could not be read is read again;
 - if one comes out wrong all the same, the log says «IT CAME OUT UNDER ANOTHER PAPER» and it is never counted as a QR.
 Also tried and refused: an empty slip never gets the printer, and linking it to its receipt (`JOB_INFO_3`) made Windows throw a drawn
 receipt away.
