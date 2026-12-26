@@ -382,10 +382,13 @@ public static class ReceiptExtractor
         return null;
     }
 
+    public const string TotalUnclear = "لم يقرأ البرنامج المجموع بوضوح في هذه الفاتورة، وقد تكون الفاصلة العشرية ضائعة. اضغط «لاحقاً» واطبع فاتورة أخرى بمبلغ مختلف.";
+
     /// <summary>The reason «تأكيد الحقول» refuses a line for the total, or null when it can be learned.</summary>
     public static string? TotalLineProblem(IReadOnlyList<string> lines, int index)
     {
         if (index < 0 || index >= lines.Count) return "اضغط أولاً على سطر المجموع في الفاتورة.";
+        if (AmountOf(lines[index]) == null && lines[index].Any(char.IsDigit)) return TotalUnclear;
         if (AmountOf(lines[index]) == null) return "السطر المختار للمجموع لا يحوي مبلغاً. اختر السطر الذي يظهر فيه المجموع النهائي.";
         if (NotPayable(lines, index)) return "هذا السطر ليس المجموع النهائي: هو الباقي أو المدفوع أو النقد أو المجموع الفرعي أو الضريبة. اختر سطر المجموع الذي يدفعه الزبون.";
         if (LearnTotal(lines, index) == null) return "لا يستطيع البرنامج تمييز سطر المجموع هذا في الفواتير التالية: لا عنوان فيه ولا في السطر الذي فوقه. اختر السطر الذي يظهر فيه المجموع مع عنوانه.";
@@ -1098,6 +1101,7 @@ public static class ReceiptExtractor
     /// <summary>WO-129: how much a total confirmed by its item lines gains.</summary>
     const double SumBonus = 0.1;
 
+    static readonly Regex LostPointRx = new(@"(?<![\d.,:/\-])0\d{2,3}(?![\d.,:/\-])", RegexOptions.Compiled);
     static readonly Regex PercentRx = new(@"\d+(?:[.,]\d+)?\s*%|%\s*\d+(?:[.,]\d+)?", RegexOptions.Compiled);
 
     /// <summary>
@@ -1139,6 +1143,7 @@ public static class ReceiptExtractor
             }
             bool whole = !hasDec && nums.Count == 3 && Enumerable.Range(0, 3).Any(z => nums[(z + 1) % 3].value * nums[(z + 2) % 3].value == nums[z].value);
             if (ContainsAny(excl, TotalExclude) || (!hasDec && !whole)) continue;
+            if (LostPointRx.IsMatch(line.Fwd)) return 0; // «1.00 025 025»: an item amount that lost its point proves nothing
             if (nums.Count != 3) return 0;
             decimal? lineTotal = null;
             for (int z = 0; z < 3 && lineTotal == null; z++)
@@ -1158,13 +1163,62 @@ public static class ReceiptExtractor
         if (!adds)
         {
             int copies = 1 + Enumerable.Range(0, totalIdx).Count(i =>
-                TotalLabels.Any(l => Find(lines[i].Fwd, l).idx >= 0 || FindRev(lines[i], l).idx >= 0)
+                CoreKey(lines[i].Key) == CoreKey(lines[totalIdx].Key) && CoreKey(lines[i].Key).Length > 0
                 && !ContainsAny(ForExclude(lines[i].Fwd + " | " + lines[i].Rev), TotalExclude)
                 && PickAmount(lines[i].Fwd) is { hasDecimals: true, amount: decimal a } && Math.Abs(a - total) <= SumTolerance);
             decimal tol = SumTolerance * copies;
             if (copies > 1 && (Math.Abs(items - discount + tax - copies * total) <= tol || Math.Abs(items - discount - copies * total) <= tol)) return 0;
         }
         return adds ? 1 : decItems == 0 ? 0 : -1;
+    }
+
+    static readonly Regex PlainDigitsRx = new(@"(?<![\d.,/:])[0-9]{2,7}(?![\d.,/:])", RegexOptions.Compiled);
+
+    /// <summary>
+    /// 2.5.24, OCR: a total whose decimal point the picture read lost («المجموع الكلي 125» under «5.00 x 0.25 = 1.25») gets it
+    /// back only from the receipt's own arithmetic: its item lines, each proving itself (quantity x price = amount), add up
+    /// to exactly those digits with 2 or with 3 decimals. Without that proof the line stays as read (no total). Each copy of
+    /// two on one paper is proved by its own items. Returns the lines changed (index to the value).
+    /// </summary>
+    public static Dictionary<int, decimal> RepairLostPoints(List<string> raw)
+    {
+        var done = new Dictionary<int, decimal>();
+        int start = 0;
+        for (int i = 0; i < raw.Count; i++)
+        {
+            var line = new Line(raw[i]);
+            string excl = ForExclude(line.Fwd + " | " + line.Rev);
+            if (!TotalLabels.Any(l => Find(line.Fwd, l).idx >= 0 || FindRev(line, l).idx >= 0) || ContainsAny(excl, TotalExclude) || ContainsAny(excl, TaxWords)) continue;
+            var nums = Numbers(line.Fwd);
+            if (nums.Count == 0) continue; // a table header
+            var at = PlainDigitsRx.Matches(raw[i]).Cast<Match>().ToList();
+            if (nums.Count == 1 && !nums[0].dec && at.Count == 1 && !StraySeparatorRx.IsMatch(line.Fwd))
+            {
+                decimal digits = decimal.Parse(at[0].Value, CultureInfo.InvariantCulture);
+                var proved = new HashSet<decimal>();
+                foreach (int from in new[] { 0, start }.Distinct())
+                {
+                    var part = raw.Skip(from).Take(i - from + 1).Select(l => new Line(l)).ToList();
+                    foreach (decimal unit in new[] { 100m, 1000m })
+                        if (CheckSum(part, i - from, digits / unit) > 0) proved.Add(digits / unit);
+                }
+                if (proved.Count == 1)
+                {
+                    decimal v = proved.First();
+                    raw[i] = raw[i].Substring(0, at[0].Index) + v.ToString("0.00#", CultureInfo.InvariantCulture) + raw[i].Substring(at[0].Index + at[0].Length);
+                    done[i] = Math.Round(v, 3);
+                }
+            }
+            start = i + 1;
+        }
+        return done;
+    }
+
+    /// <summary>2.5.24: this read gives a repaired total's digits, with or without its point (125 or 1.25 for 1.25).</summary>
+    public static bool SameDigits(string read, decimal value)
+    {
+        var m = PlainDigitsRx.Matches(TextNormalizer.Normalize(read)).Cast<Match>().ToList();
+        return m.Count == 1 && NumberRx.Matches(read).Count == 1 && decimal.Parse(m[0].Value, CultureInfo.InvariantCulture) is var d && (d == value * 100 || d == value * 1000);
     }
 
     /// <summary>WO-129: the amounts of a line (dates and times skipped), each with whether it has decimals.</summary>

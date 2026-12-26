@@ -689,6 +689,38 @@ public static class MissTests
         return (agent, http);
     }
 
+    /// <summary>2.5.24, field: the picture read lost the total's point on every receipt («المجموع الكلي 125» for 1.25), two copies on one paper.</summary>
+    static string[] LostPoint(string item, string total, string no = "50") => new[] { "عين الباشا - الشارع الرئيسي", "رقم الفاتورة " + no, "تاريخ الفاتورة 26/12/2026 2206 ll ai", "المستخدم صباحي",
+        "ضف التمادةا ast ani الأجماني", item, "المجموع الكلي " + total, "خدمة التوصيل : 818188+5اء", "دقائق الانتظار اغتنمها بالأستغفار" };
+
+    public static async Task TestLostPointComesBackFromTheItems()
+    {
+        var one = LostPoint("مياه |1.25 |0.25 |5.00", "125");
+        foreach (var page in new[] { one, one.Concat(one).ToArray() })
+        {
+            var ocr = new PageOcr { ByHeight = _ => page };
+            var (agent, http) = PageAgent(ocr);
+            await agent.ProcessJobAsync(Picture(900), 5, 1, printer: "POS");
+            Assert.Equal(1, Sent(http).Count, "registered once, " + page.Length + " lines");
+            Assert.True(Sent(http)[0].Contains("1.25") && !Sent(http)[0].Contains("125.0") && Sent(http)[0].Contains("\"50\""), "1.25 on 50: " + Sent(http)[0]);
+        }
+        // The confirmation shows and learns the repaired amount.
+        {
+            var (agent, _) = PageAgent(new PageOcr { ByHeight = _ => one.Concat(one).ToArray() }, c => c.Update(x => x.FieldsConfirmed = false));
+            await agent.ProcessJobAsync(Picture(900), 5, 1, printer: "POS");
+            var p = agent.PendingConfirmation!;
+            Assert.Equal<decimal?>(1.25m, p.Total, "the window's total");
+            Assert.Equal<string?>(null, agent.ConfirmFields(p, p.InvoiceLine, p.TotalLine), "it saves");
+        }
+        // Without the proof nothing registers: an item misread, no item with its price, another total.
+        foreach (var bad in new[] { LostPoint("مياه |1.26 |0.25 |5.00", "125"), LostPoint("مياه", "125"), LostPoint("مياه |1.25 |0.25 |5.00", "135"), LostPoint("مياه |1.25 |0.25 |5.00", "1250 125") })
+        {
+            var (agent, http) = PageAgent(new PageOcr { ByHeight = _ => bad });
+            await agent.ProcessJobAsync(Picture(900), 5, 1, printer: "POS");
+            Assert.Equal(0, Sent(http).Count, "no proof, no receipt: " + bad[5] + " / " + bad[6]);
+        }
+    }
+
     static List<string> Sent(FakeHandler http) => http.Calls.Where(c => c.req.RequestUri!.AbsolutePath.EndsWith("/receipt")).Select(c => c.body).ToList();
 
     public static async Task TestBrowserPagesSentAsJobsAreJoined()

@@ -1369,7 +1369,7 @@ public sealed class DeskAgent
         }
         // 2.5.24: a picture's amount without its decimals is refused later too: say that, not «the label repeats».
         if (p.FromImage && ReceiptExtractor.AmountOf(p.Lines[totalLine], ocr: true) == null)
-            return "لم يقرأ البرنامج المجموع بوضوح في هذه الفاتورة، وقد تكون الفاصلة العشرية ضائعة. اضغط «لاحقاً» واطبع فاتورة أخرى بمبلغ مختلف.";
+            return ReceiptExtractor.TotalUnclear;
         if (!Finds(inv.Value.field, tot.Value.field))
             return "يتكرر عنوان السطر المختار في الفاتورة. اختر السطر الأقرب إلى العنوان الصحيح، أو تواصل مع دعم دايماً.";
         LearnedField learnedInv = inv.Value.field, learnedTot = tot.Value.field;

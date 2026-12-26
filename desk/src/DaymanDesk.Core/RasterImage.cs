@@ -479,6 +479,9 @@ public static class OcrText
         public MonoBitmap Image { get; }
         /// <summary>WO-128: read without the table's lines and boxes (WithoutRules).</summary>
         public bool Bare { get; set; }
+        /// <summary>2.5.24: the total lines whose lost decimal point the items gave back.</summary>
+        public Dictionary<int, decimal> Repaired { get; private set; } = new();
+        public PageRead Repair() { if (Repaired.Count == 0) Repaired = ReceiptExtractor.RepairLostPoints(Lines); return this; }
     }
 
     /// <summary>WO-134: how many of the invoice number and the total a read finds (0 to 2).</summary>
@@ -530,12 +533,12 @@ public static class OcrText
 
     static async Task<PageRead?> ReadPageAsync(IOcr ocr, MonoBitmap image, LearnedField? invoice, LearnedField? total)
     {
-        var read = await ColumnsReadAsync(ocr, image, invoice, total).ConfigureAwait(false);
+        var read = (await ColumnsReadAsync(ocr, image, invoice, total).ConfigureAwait(false))?.Repair();
         // WO-139: a page read that found the invoice number or the total but not both confidently (Tesseract dropped a
         // label column: «المجموع:» gone, «4.950» alone) is read again as one block, row by row, and that read is kept
         // when it finds more. A page with neither (a kitchen ticket) is not read again.
         if (read == null || Confident(read.Lines, invoice, total) == 2 || Found(read.Lines, invoice, total) == 0) return read;
-        var block = await ReadOnceAsync(ocr, image, invoice, total, block: true).ConfigureAwait(false);
+        var block = (await ReadOnceAsync(ocr, image, invoice, total, block: true).ConfigureAwait(false))?.Repair();
         return block != null && Confident(block.Lines, invoice, total) > Confident(read.Lines, invoice, total) ? block : read;
     }
 
@@ -627,9 +630,16 @@ public static class OcrText
         string? want = ea.InvoiceNo == null ? null : ReceiptExtractor.CleanInvoice(ea.InvoiceNo);
         decimal? amount = ea.Total == null ? null : Math.Round(ea.Total.Value, 3);
         Func<string, bool> SameInvoice(string v) => r => ReceiptExtractor.InvoiceTokens(r).Any(t => ReceiptExtractor.CleanInvoice(t) == v);
-        Func<string, bool> SameTotal(decimal v) => r => ReceiptExtractor.AmountOf(r) is decimal x && Math.Round(x, 3) == v;
+        bool pointLost = false;
+        Func<string, bool> SameTotal(decimal v) => r => (ReceiptExtractor.AmountOf(r) is decimal x && Math.Round(x, 3) == v) || (pointLost && v == amount && ReceiptExtractor.SameDigits(r, v));
         int vi = want == null ? -1 : ValueRow(a.Lines, ea.InvoiceLine, SameInvoice(want));
         int vt = amount == null ? -1 : ValueRow(a.Lines, ea.TotalLine, SameTotal(amount.Value));
+        // 2.5.24: a point the page lost is mostly lost in the row's reads too: they confirm its digits, the items its point.
+        if (vt >= 0 && a.Repaired.TryGetValue(vt, out var fixedTotal) && fixedTotal == amount)
+        {
+            pointLost = true;
+            log?.Invoke("ocr: the total's decimal point was lost; the items add up to its digits");
+        }
         if ((want != null && vi < 0) || (amount != null && vt < 0)) return (a.Lines, Array.Empty<string>(), null);
         // The rows are cropped from the picture the page read used (its text bars inverted, its rules removed when it
         // needed that); small print from the 1x picture, its rows on the 2x page halved.
