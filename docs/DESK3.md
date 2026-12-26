@@ -215,3 +215,14 @@ and find the PC as it was.
   test's own eye: it scanned on the thread that watches the queue.
 - CORU / ReceiptSense: photos of paper (2253 x 3840, grey), not a till's dots. Its card says CC BY 4.0 and MIT at once. 83% of its test lines
   come from receipts that are in its training part, and no shop is named. Not used.
+
+## A total that lost its point (field, 26 Dec 2026)
+
+- A till that prints pictures, two copies on one paper, amounts of 0.25 and 1.25: the 2.5 reader lost the point of the total only. Desk 3's own
+  letters read the redrawn paper right (240 pictures, five fonts), but had the reading lost it, a place the owner had confirmed made «125»
+  certain: 90 of 90. Published 3.0.0 has this hole. Closed on `desk3` in `TotalReader.Unlike` (pictures only): no certain total when it
+  has no point in a shop (`ReaderMemory.Pointed`) or on a paper that prints them, when it reads «025», or when nothing on the paper agrees with it.
+- Two copies on one paper are one sale. If the copies differ, the first counts, and only when the items agree with it.
+- **A 2.x shop that updates to 3.0.0 keeps the old reader** (`AutoSetup.Fresh`; `Listen` stays off): Tesseract and `ReceiptExtractor`. The new one
+  comes only with a new setup after the old one is removed.
+- Not tried: a real Windows 7 PC.

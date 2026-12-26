@@ -39,8 +39,37 @@ internal static class TotalReader
     /// <summary>A proof weaker than this (about one chance in six) is no proof.</summary>
     public const double Enough = 0.8;
 
-    /// <summary>place: the amount at the place that held the total on this shop's papers. code: the total a tax QR says.</summary>
-    public static TotalFound Read(Sheet s, (Amount amount, LearnedPlace place)? place, decimal? code)
+    /// <summary>
+    /// place: the amount at the place that held the total on this shop's papers. code: the total a tax QR says. pointed: this
+    /// shop's totals have always been printed with a decimal mark.
+    /// </summary>
+    public static TotalFound Read(Sheet s, (Amount amount, LearnedPlace place)? place, decimal? code, bool pointed = false)
+    {
+        var found = Weigh(s, place, code);
+        if (!s.Exact && found.Certain && Unlike(s, found, pointed) is { } why) { found.Certain = false; found.Why += "; " + why; }
+        return found;
+    }
+
+    /// <summary>
+    /// A picture may lose the point of its total and nothing else («1.25» read 125): the place, the word and the letters all look
+    /// right, and the customer gets a hundred times his points. So a total without a mark on a paper, or in a shop, that prints
+    /// marks is none; and one that nothing on the paper agrees with, though items stand above it, is none either.
+    /// </summary>
+    static string? Unlike(Sheet s, TotalFound found, bool pointed)
+    {
+        if (found.Best is not { } best || best.Value != found.Value) return null; // (one that equations gave is printed otherwise)
+        static bool Bare(Amount a) => a.Token.Text.IndexOfAny(PageText.Seps) < 0;
+        // «025»: no till prints money so.
+        if (best.At.Any(a => a.Token.Text.Length >= 2 && a.Token.Text[0] == '0' && Bare(a))) return "a number lost its point";
+        bool bare = best.At.Any(a => a.Row == found.SheetRow) && best.At.Where(a => a.Row == found.SheetRow).All(Bare);
+        if (bare && pointed) return "this shop prints its totals with a point";
+        if (best.Solid > 0) return null;
+        if (bare && s.Habit.Mark != '\0' && s.Amounts.Any(a => a.Money && a.Units > 0 && !Bare(a))) return "no point, on a paper that prints them";
+        if (best.Proofs.Count == 0 && best.At.Select(a => a.Row).Distinct().Count() < 2 && s.Amounts.Any(a => a.Money && a.Units > 0 && a.Row < found.SheetRow && a.Row <= found.Math.ItemsEnd)) return "nothing on the paper agrees with it";
+        return null;
+    }
+
+    static TotalFound Weigh(Sheet s, (Amount amount, LearnedPlace place)? place, decimal? code)
     {
         var math = new Arithmetic(s);
         var found = new TotalFound { Sheet = s, Math = math };

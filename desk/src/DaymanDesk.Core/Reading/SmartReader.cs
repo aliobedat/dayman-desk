@@ -113,6 +113,8 @@ public sealed class ReaderMemory
     /// </summary>
     public int Cells { get; set; }
     public List<LearnedPlace> Totals { get; set; } = new();
+    /// <summary>Totals in a row with two or three decimals (up to 50). «7.5» or a proven «15» starts it again.</summary>
+    public int Pointed { get; set; }
     public List<LearnedNumber> Numbers { get; set; } = new();
     /// <summary>The last sale papers, newest last.</summary>
     public List<SeenPaper> Seen { get; set; } = new();
@@ -202,7 +204,7 @@ public static class SmartReader
         foreach (var sheet in sheets)
         {
             var place = Places.Find(sheet, memory);
-            var t = TotalReader.Read(sheet, place, codes.Total);
+            var t = TotalReader.Read(sheet, place, codes.Total, memory.Pointed >= 2);
             // The owner showed where the total stands, and this paper has no such place: another program's paper, or no sale.
             if (shown && place == null && t.Certain && !(t.Best!.Solid >= 2 && t.Best.Word >= 2.4)) t.Certain = false;
             if (best == null || t.Certain && !best.Certain) best = t;
@@ -246,6 +248,7 @@ public static class SmartReader
         bool again = memory.Seen.Any(p => p.Paper == r.Content);
         if (again || r.Kind != PaperKind.Sale) return;
         if (page.Digits != null && r.Total.Certain && r.Total.Best is { Solid: >= 2 }) memory.Digits.Learn(page.Digits, r.Total.Value / 1000m);
+        if (r.Total.Certain && r.Total.Best is { } total) Point(memory, total.At.Where(a => a.Row == r.Total.SheetRow));
         LearnDay(r.Day, memory, now);
         if (r.Day.Old && memory.AwaySeen < 3) return;
         if (bare.SheetRow >= 0 && bare.Certain) Places.Learn(s, memory, bare.Value, bare.SheetRow);
@@ -297,6 +300,13 @@ public static class SmartReader
     }
 
     /// <summary>A till whose clock is wrong prints every new sale the same number of days away, at the time of the day it is.</summary>
+    static void Point(ReaderMemory memory, IEnumerable<Amount> total)
+    {
+        if (total.FirstOrDefault() is not { } a) return;
+        int mark = a.Token.Text.LastIndexOfAny(PageText.Seps);
+        memory.Pointed = mark >= 0 && a.Token.Text.Length - mark - 1 >= 2 ? Math.Min(memory.Pointed + 1, 50) : 0;
+    }
+
     static void LearnDay(DayFound day, ReaderMemory memory, DateTime now)
     {
         if (!day.Printed || day.Time is not { } t) return;
@@ -384,6 +394,7 @@ public static class SmartReader
         // (A scale that nothing on the paper tells is fixed only by the total he saw and confirmed.)
         if (total != null || !s.Habit.Unsure) memory.Decimals ??= s.Habit.Decimals;
         Places.Learn(s, memory, amount.Units, at, taught: true);
+        Point(memory, new[] { amount });
         memory.TaughtNoNumber = invoiceRow < 0;
         string? before = memory.Numbers.FirstOrDefault(n => n.Taught)?.Key;
         foreach (var n in memory.Numbers) n.Taught = false;

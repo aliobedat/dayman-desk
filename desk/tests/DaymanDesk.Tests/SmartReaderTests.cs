@@ -808,6 +808,48 @@ public static class SmartReaderTests
         Assert.True(!r.TotalCertain || r.Total == 50500, $"{r.Total} {r.TotalWhy}");
     }
 
+    /// <summary>Field, 26 Dec 2026: a till that prints a picture, two copies on one paper, small amounts; the reading lost the point of the total only.</summary>
+    static string[] SmallShop(string no, string price, string qty, string cost, string total, string time) => new[]
+    {
+        "مطعم الزاوية", "رقم الفاتورة   " + no, $"تاريخ الفاتورة   25/12/2026   الوقت   {time}", "المستخدم   صباحي", "وصف المادة   الكمية   السعر   الاجمالي",
+        $"مياه   {qty}   {price}   {cost}", "المجموع الكلي   " + total, "خدمة التوصيل : 0780000000",
+    };
+
+    public static void TestATotalThatLostItsPointIsNoTotal()
+    {
+        foreach (bool copies in new[] { false, true })
+        {
+            // (The letters themselves are read without doubt.)
+            ReceiptPage Paper(string[] first) => new(Ocr(copies ? first.Concat(first).ToArray() : first).Runs.Select(r => new TextRun(r.Text, r.X, r.Y, r.Width, r.Height, r.Bold) { Sure = true }), "ocr", false);
+            ReaderMemory Shown()
+            {
+                var m = new ReaderMemory { Decimals = 3 };
+                foreach (var p in new[] { SmallShop("49", "0.25", "1.00", "0.25", "0.25", "17:40"), SmallShop("50", "0.25", "5.00", "1.25", "1.25", "17:42") })
+                {
+                    var page = Paper(p);
+                    Assert.True(SmartReader.Teach(page, 1, 6, m, Now), "the owner shows his rows");
+                    SmartReader.Remember(page, SmartReader.Read(page, m, Now), m, Now);
+                }
+                return m;
+            }
+            string what = copies ? "two copies" : "one copy";
+            foreach (var (price, qty, cost, total) in new[] { ("0.25", "1.00", "0.25", "0.25"), ("0.25", "5.00", "1.25", "1.25"), ("1.50", "2.00", "3.00", "3.00") })
+            {
+                var good = SmartReader.Read(Paper(SmallShop("51", price, qty, cost, total, "17:50")), Shown(), Now);
+                Assert.True(good.Certain && good.Total == decimal.Parse(total, System.Globalization.CultureInfo.InvariantCulture) && good.InvoiceNo == "51", $"{what} {total}: {good.Total} {good.TotalWhy} {good.InvoiceNo}");
+                var lost = SmallShop("51", price, qty, cost, total.Replace(".", ""), "17:50");
+                var bad = SmartReader.Read(Paper(lost), Shown(), Now);
+                Assert.True(!bad.TotalCertain, $"{what} {total} without its point: {bad.Total} {bad.TotalWhy}");
+                // Every amount of the paper lost it.
+                bad = SmartReader.Read(Paper(lost.Select((x, i) => i == 5 ? x.Replace(".", "") : x).ToArray()), Shown(), Now);
+                Assert.True(!bad.TotalCertain, $"{what} {total}, no point at all: {bad.Total} {bad.TotalWhy}");
+            }
+            // The letters are sure and the items say something else.
+            var other = SmartReader.Read(Paper(SmallShop("51", "0.25", "5.00", "1.25", "7.25", "17:50")), Shown(), Now);
+            Assert.True(!other.TotalCertain, $"{what}: 7.25 over 1.25: {other.TotalWhy}");
+        }
+    }
+
     public static void TestAShopCalledKitchen()
     {
         Assert.True(Read(Page("Pine Hill Kitchen", "Invoice No 77", "25/12/2026 18:00", "Tea   0.250", "Total Due   0.250", "Credit Card   0.250")).Kind == PaperKind.Sale, "its name makes no kitchen ticket");

@@ -643,6 +643,24 @@ public static class MissTests
         return (agent, http);
     }
 
+    /// <summary>Field, 26 Dec 2026: a shop on ports (updated from 2.5) reads the picture the old way: the total without its point registers nothing.</summary>
+    public static async Task TestATotalThatLostItsPointRegistersNothing()
+    {
+        static string[] Page(string item, string total) => new[] { "عين الباشا - الشارع الرئيسي", "رقم الفاتورة 50", "تاريخ الفاتورة 26/12/2026", "المستخدم صباحي",
+            "وصف المادة الكمية السعر الاجمالي", item, "المجموع الكلي " + total, "دقائق الانتظار اغتنمها بالاستغفار" };
+        foreach (var (item, total, sent) in new[] { ("مياه 5.00 0.25 1.25", "1.25", 1), ("مياه 5.00 0.25 1.25", "125", 0), ("وجبة 2.00 2.25 4.50", "450", 0) })
+            foreach (int copies in new[] { 1, 2 })
+            {
+                var page = Enumerable.Repeat(Page(item, total), copies).SelectMany(x => x).ToArray();
+                var shown = Page("مياه 5.00 0.25 1.25", "1.25"); // what the owner confirmed
+                var (agent, http) = PageAgent(new PageOcr { ByHeight = _ => page }, c => c.Update(x =>
+                { x.LearnedInvoice = ReceiptExtractor.LearnInvoice(shown, 1)!.Value.field; x.LearnedTotal = ReceiptExtractor.LearnTotal(shown, 6)!.Value.field; }));
+                await agent.ProcessJobAsync(Picture(900), 5, 1, printer: "POS");
+                // (The old way gives two copies on one paper no QR at all; the new reader does.)
+                Assert.Equal(copies == 1 ? sent : 0, Sent(http).Count, $"{item} | {total} | {copies} copies");
+            }
+    }
+
     static List<string> Sent(FakeHandler http) => http.Calls.Where(c => c.req.RequestUri!.AbsolutePath.EndsWith("/receipt")).Select(c => c.body).ToList();
 
     public static async Task TestBrowserPagesSentAsJobsAreJoined()
