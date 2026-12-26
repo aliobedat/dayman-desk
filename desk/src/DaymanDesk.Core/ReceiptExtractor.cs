@@ -1002,7 +1002,7 @@ public static class ReceiptExtractor
             if (inclusive || ContainsAny(both, AfterWords)) rank = Math.Min(1.0, rank + 0.05);
 
             var (amount, hasDecimals) = PickAmount(line.Fwd, ocr);
-            if (amount == null && li + 1 < lines.Count && !HasLetters(lines[li + 1].Key))
+            if (amount == null && li + 1 < lines.Count && !HasLetters(lines[li + 1].Key) && !StraySeparatorRx.IsMatch(line.Fwd))
             {
                 // The value alone on the next line (a currency name at most), never another labelled line.
                 (amount, hasDecimals) = PickAmount(lines[li + 1].Fwd, ocr);
@@ -1039,8 +1039,21 @@ public static class ReceiptExtractor
     /// <summary>WO-129: a lone Arabic thousands separator between digits (TextNormalizer keeps it only then).</summary>
     static readonly Regex AmbiguousSeparatorRx = new(@"\d٬\d", RegexOptions.Compiled);
 
+    /// <summary>2.5.23: an amount below one printed without its zero (« .25 », «,250»). Never the end of a longer number.</summary>
+    static readonly Regex LeadSeparatorRx = new(@"(?<![\p{L}\d.,])[.,](?=\d{1,3}(?![\d.,]))", RegexOptions.Compiled);
+
+    /// <summary>
+    /// 2.5.23: a whole number with a stray separator: «JD.25» (0.25, or 25 after an abbreviation) and «25.» (.25 turned
+    /// round by the POS, or 25). 100x or 1000x the points apart, so such a line gives no amount.
+    /// </summary>
+    static readonly Regex StraySeparatorRx = new(@"\p{L}[.,]\d{1,3}(?![\d.,])|(?<![\d.,])\d{1,3}[.,](?!\d)", RegexOptions.Compiled);
+
+    /// <summary>2.5.23: «.25» is 0.25: the zero the POS left out is put back before the numbers are taken from a line.</summary>
+    static string WithZero(string s) => LeadSeparatorRx.Replace(s, "0.");
+
     static (decimal? amount, bool hasDecimals) PickAmount(string s, bool ocr = false)
     {
+        s = WithZero(s);
         // WO-129: «٢٬٧٥٠» is 2750 or 2.750 (a printer using ٬ as its decimal mark): 1000x the points apart, so no amount.
         if (AmbiguousSeparatorRx.IsMatch(s)) return (null, false);
         // WO-129: amounts in fils. «2 دينار و 750 فلس» is 2.750; «2750 فلس» (no dinar, no decimal amount) is 2.750.
@@ -1072,7 +1085,7 @@ public static class ReceiptExtractor
             bool dinar = ContainsAny(s, CurrencyWords) || ContainsAny(TextNormalizer.Reverse(s), CurrencyWords);
             return bestInt != null && !dinar ? (bestInt / 1000m, true) : (null, false);
         }
-        return ocr ? (null, false) : (bestInt, false);
+        return ocr || StraySeparatorRx.IsMatch(s) ? (null, false) : (bestInt, false);
     }
 
     /// <summary>WO-129: the line's tolerance for the arithmetic check (half a fils above JOD's rounding).</summary>
@@ -1140,6 +1153,7 @@ public static class ReceiptExtractor
     static List<(decimal value, bool dec)> Numbers(string s)
     {
         var list = new List<(decimal, bool)>();
+        s = WithZero(s);
         foreach (Match m in NumberRx.Matches(s))
         {
             int end = m.Index + m.Length;
@@ -1298,7 +1312,7 @@ public static class ReceiptExtractor
         if (idx < 0) return false;
         for (int li = idx; li <= Math.Min(idx + 1, lines.Count - 1); li++)
         {
-            string s = lines[li].Fwd.Replace('−', '-').Replace('–', '-');
+            string s = WithZero(lines[li].Fwd.Replace('−', '-').Replace('–', '-'));
             foreach (Match m in NumberRx.Matches(s))
             {
                 var (val, _) = ParseAmount(m.Value);
@@ -1443,7 +1457,10 @@ public static class ReceiptExtractor
     /// </summary>
     public static (decimal? value, bool hasDecimals) ParseAmount(string token)
     {
-        string t = token.Trim().Trim('.', ',');
+        string t = token.Trim();
+        // 2.5.23: «.25» is 0.25, never 25.
+        if (t.Length is >= 2 and <= 4 && (t[0] == '.' || t[0] == ',') && t.Skip(1).All(c => c >= '0' && c <= '9')) t = "0" + t;
+        t = t.Trim('.', ',');
         if (t.Length == 0) return (null, false);
         int dots = t.Count(c => c == '.'), commas = t.Count(c => c == ',');
         string intPart, frac = "";

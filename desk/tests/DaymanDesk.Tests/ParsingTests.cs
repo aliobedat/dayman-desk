@@ -15,6 +15,31 @@ public static class DetectionTests
         Assert.True(e.Confidence >= 0.75, "confidence " + e.Confidence);
     }
 
+    /// <summary>2.5.23, field: a POS that prints a quarter dinar as «.25»: it was read 25 and gave 25 points.</summary>
+    public static void TestAmountWithoutItsZero()
+    {
+        foreach (bool ocr in new[] { false, true })
+        {
+            decimal? T(string line, params string[] more) => ReceiptExtractor.Extract(new[] { "فاتورة رقم: 5521", "شاي  1  .25" }.Append(line).Concat(more).ToList(), ocr: ocr).Total;
+            Assert.Equal<decimal?>(0.25m, T("المجموع: .25"), "المجموع: .25");
+            Assert.Equal<decimal?>(0.25m, T("المجموع    ,25"), "comma");
+            Assert.Equal<decimal?>(0.250m, T("Total .250 JD"), "Total .250");
+            Assert.Equal<decimal?>(0.5m, T("الإجمالي .5"), "one digit");
+            Assert.Equal<decimal?>(0.75m, T("المجموع: ٫٧٥"), "Arabic digits and mark");
+            Assert.Equal<decimal?>(0.25m, T("المجموع", ".25"), "on the next line");
+            Assert.Equal<decimal?>(null, T("Total JD.25"), "0.25 or 25: no amount");
+            Assert.Equal<decimal?>(null, T("المجموع: 25."), "0.25 turned round, or 25: no amount");
+            Assert.Equal<decimal?>(null, T("المجموع: 25.", "10.00"), "nor the number under it");
+            Assert.Equal<decimal?>(25.25m, T("المجموع: 25.25"), "unchanged");
+            Assert.Equal<decimal?>(1250.5m, T("Total 1,250.500"), "unchanged thousands");
+        }
+        Assert.Equal<decimal?>(25m, ReceiptExtractor.Extract(new[] { "فاتورة رقم: 5521", "المجموع: 25" }).Total, "whole dinars in text stay");
+        // Confirmed fields read it the same way.
+        var lines = new[] { "فاتورة رقم: 5521", "شاي  1  .25", "المجموع: .25" };
+        Assert.Equal<decimal?>(0.25m, ReceiptExtractor.LearnTotal(lines, 2)?.value, "learned");
+        Assert.Equal<decimal?>(0.25m, ReceiptExtractor.AmountOf("المجموع: .25"), "shown in the confirmation");
+    }
+
     public static void TestCp864VisualReceipt()
     {
         var job = Receipts.Cp864(Receipts.Arabic);
