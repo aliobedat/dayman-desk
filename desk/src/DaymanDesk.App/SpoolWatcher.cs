@@ -95,6 +95,8 @@ sealed class SpoolWatcher : IDisposable
         public uint Id;
         public SpoolJob Receipt = null!;
         public Known Of = null!;
+        /// <summary>Milliseconds after its receipt was read: when it was asked for, and when it was written and closed.</summary>
+        public long AskedAt, WrittenAt;
         /// <summary>Written and closed; let go; and whether PlaceSlip said yes to it already.</summary>
         public bool Ready, Free, Told;
         /// <summary>It came out under another paper after all.</summary>
@@ -440,7 +442,7 @@ sealed class SpoolWatcher : IDisposable
                         SpoolNative.Delete(h, s.Id);
                         q.Slips.Remove(s.Id);
                         s.Lost = why;
-                        said.Add($"slip: {s.Id} for job {s.Receipt.Id} not printed: {why}");
+                        said.Add($"slip: {s.Id} for job {s.Receipt.Id} not printed: {why} ({Times(q, s)})");
                         if (s.Told) lost.Add(s.Receipt);
                     }
                     else if (go != s.Free)
@@ -459,6 +461,10 @@ sealed class SpoolWatcher : IDisposable
         foreach (var m in said) if (m.Contains(" not printed: ")) _log.Warn(m); else _log.Info(m);
         return lost;
     }
+
+    /// <summary>Why a slip was too late: this PC's own part, and how long the printer gave it.</summary>
+    static string Times(PrinterQueue q, QueuedSlip s) =>
+        $"asked {s.AskedAt}, written {s.WrittenAt}, now {s.Receipt.Since.ElapsedMilliseconds} ms after it was read; its receipt was on the printer {(q.Took.FirstOrDefault(t => t.Paper == s.Of) is { Paper: not null } t ? t.Ms.ToString() : "?")} ms";
 
     /// <summary>
     /// How old a look at the queue may be, in milliseconds: a paper must not begin and end meanwhile. Half the quickest of
@@ -742,14 +748,14 @@ sealed class SpoolWatcher : IDisposable
         if (q == null || receipt.Of is not Known of) return false;
         IntPtr h = IntPtr.Zero;
         SlipJob? job = null;
-        var mine = new QueuedSlip { Receipt = receipt, Of = of };
+        var mine = new QueuedSlip { Receipt = receipt, Of = of, AskedAt = receipt.Since.ElapsedMilliseconds };
         try
         {
             h = SpoolNative.Open(q.Name);
             lock (q.Lock)
             {
                 var jobs = Listed(q, h);
-                if (Decide(q, jobs, mine).Late is { } late) { _log.Info($"slip: for job {receipt.Id} not printed: {late}"); return false; }
+                if (Decide(q, jobs, mine).Late is { } late) { _log.Info($"slip: for job {receipt.Id} not printed: {late} ({Times(q, mine)})"); return false; }
             }
             bool raw = GoesRaw(q, slip);
             job = raw ? new RawSlipJob(q.Name, slip) : _slips.Drawn(q.Name, slip);
@@ -761,6 +767,7 @@ sealed class SpoolWatcher : IDisposable
             if (!job.Print()) { _log.Warn("slip: not written"); return false; }
             job.End();
             q.SlipRaw = raw;
+            mine.WrittenAt = receipt.Since.ElapsedMilliseconds;
             lock (q.Lock) mine.Ready = true;
             foreach (var other in Tend(q, h)) Lost(other);
             lock (q.Lock) return mine.Told = mine.Lost == null;

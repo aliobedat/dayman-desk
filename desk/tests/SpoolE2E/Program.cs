@@ -325,7 +325,7 @@ static partial class Program
     }
 
     /// <summary>What came out of a printer since the last question: read from its paper, or (drawn) from Windows' print log.</summary>
-    static List<string> Order(string printer, FakePrinter paper) => _raw ? paper.Order() : Printed307(printer).Select(d => d.Name == "Dayman QR" ? "Q" + (Eyes.Invoice.TryGetValue(d.Id, out var no) ? no : "?") : Token(d.Name)).OfType<string>().ToList();
+    static List<string> Order(string printer, FakePrinter paper) => _raw ? paper.Order() : Printed307(printer).Select(d => d.Name == "Dayman QR" ? "Q" + Eyes.Of(d.Id) : Token(d.Name)).OfType<string>().ToList();
 
     /// <summary>Windows writes its print log a moment after the paper: asks again until so many lines came, 15 s at most. A line that never comes stays missing.</summary>
     static List<string> Logged(int count, Func<List<string>> more)
@@ -391,7 +391,7 @@ static partial class Program
         Say($"   read from the first papers: {sent.Take(free).Count(Got)} of {free}");
         Settle(t.Paper);
         // Windows' print log tells the order, and the QR inside each slip's own document whose it is.
-        var order = Logged(sent.Count + sent.Count(Got), () => Printed307(t.Name).Where(d => Token(d.Name) != null).Select(d => d.Name == "Dayman QR" ? "Q" + (Eyes.Invoice.TryGetValue(d.Id, out var no) ? no : "?") : Token(d.Name)!).ToList());
+        var order = Logged(sent.Count + sent.Count(Got), () => Printed307(t.Name).Where(d => Token(d.Name) != null).Select(d => d.Name == "Dayman QR" ? "Q" + Eyes.Of(d.Id) : Token(d.Name)!).ToList());
         Say($"   printed: {string.Join(" ", order)} ({t.Paper.Bytes.Length} B on paper)");
         bool right = order.SequenceEqual(sent.SelectMany(no => Got(no) ? new[] { "R" + no, "Q" + no } : new[] { "R" + no }));
         Check($"{what}: each slip came out right behind its receipt", right, string.Join(" ", order));

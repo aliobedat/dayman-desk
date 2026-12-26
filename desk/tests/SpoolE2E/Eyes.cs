@@ -27,7 +27,22 @@ static class Eyes
     static readonly ConcurrentDictionary<string, long> Known = new();
     static readonly GdiGlyphMap Glyphs = new();
 
-    public static void Open() => new Thread(() =>
+    static readonly BlockingCollection<(int Id, byte[] Data)> Seen = new();
+    static int _scanning;
+    /// <summary>The invoice inside a slip, once everything seen in the queue is scanned; "?" for a slip that was never seen there.</summary>
+    public static string Of(int job)
+    {
+        while (Volatile.Read(ref _scanning) > 0) Thread.Sleep(10);
+        return Invoice.TryGetValue(job, out var no) ? no : "?";
+    }
+
+    public static void Open()
+    {
+        new Thread(() => { foreach (var (id, data) in Seen.GetConsumingEnumerable()) { Invoice[id] = Scan(data); Interlocked.Decrement(ref _scanning); } }) { IsBackground = true }.Start();
+        Watch();
+    }
+
+    static void Watch() => new Thread(() =>
     {
         for (; ; Thread.Sleep(15))
             try
@@ -42,7 +57,9 @@ static class Eyes
                             if (Known.TryGetValue(p.Name + j.Id, out long at) && at == j.Submitted) continue;
                             if (SpoolNative.Read(h, p.Name, j.Id) is not { Length: > 200 } data) continue;
                             Known[p.Name + j.Id] = j.Submitted;
-                            Invoice[(int)j.Id] = Scan(data);
+                            // Scanned on another thread: a code that takes a second to scan must not make this one miss the next slip.
+                            Interlocked.Increment(ref _scanning);
+                            Seen.Add(((int)j.Id, data));
                         }
                     }
                     finally { SpoolNative.Close(h); }

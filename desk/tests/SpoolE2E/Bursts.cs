@@ -54,7 +54,7 @@ static partial class Program
             Logged(desk ? 2 * count : count, () => Documents(till));
             // «POS 1010 #35 16.045 112321 B»: its number in the queue, and with it the QR that was scanned in that very document.
             var order = _log.Select(l => Regex.Match(l, @"^(.*) #(\d+) ")).Where(m => m.Success).Select(m => (Name: m.Groups[1].Value, Id: int.Parse(m.Groups[2].Value))).ToList();
-            string got = string.Join(" ", order.Select(o => o.Name.StartsWith("POS ") ? "R" + o.Name[4..] : "Q" + (Eyes.Invoice.TryGetValue(o.Id, out var no) ? no : "?")));
+            string got = string.Join(" ", order.Select(o => o.Name.StartsWith("POS ") ? "R" + o.Name[4..] : "Q" + Eyes.Of(o.Id)));
             string want = string.Join(" ", sent.Select(n => desk ? $"R{n} Q{n}" : $"R{n}"));
             var came = got.Length == 0 ? Array.Empty<string>() : got.Split(' ');
             if (desk)
