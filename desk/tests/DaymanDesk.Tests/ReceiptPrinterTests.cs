@@ -92,7 +92,10 @@ public static class ReceiptPrinterTests
             }
     }
 
-    static string[] Updated(int no, string item, string price, string total) => new[] { "CORNER GRILL HOUSE", "Branch 2", "Tax Invoice", "#" + no + "   Cashier Lina", "2026-12-25 18:01", "Qty  Item  Amount",
+    /// <summary>A minute after the rig's clock, as a till on this PC prints it (in the PC's own time zone).</summary>
+    static string SoldNow => DateTimeOffset.Parse("2026-12-25T18:01:00+03:00").LocalDateTime.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+
+    static string[] Updated(int no, string item, string price, string total) => new[] { "CORNER GRILL HOUSE", "Branch 2", "Tax Invoice", "#" + no + "   Cashier Lina", SoldNow, "Qty  Item  Amount",
         "1  " + item + "   " + price, "1  Water   0.250", "Sub Total   " + total, "Amount Due   " + total, "Visa   " + total, "Follow us @cornergrill" };
 
     /// <summary>The POS was updated: its papers look new, carry the shop's name, and their number grows. After three of them the shop has its slips again, by itself.</summary>
@@ -119,7 +122,7 @@ public static class ReceiptPrinterTests
     public static async Task TestOtherDocumentsNeverBecomeADesign()
     {
         string[] Slip(int i) => new[] { "CORNER GRILL HOUSE", "Pay slip No: " + (77 + i), "Date: 25/12/2026", "Basic salary   300.000", "Overtime   " + i + "0.000", "Total   3" + i + "0.000" };
-        string[] Supplier(int i) => new[] { "ACME Packaging Ltd", "Invoice No: " + (88412 + i), "25/12/2026 18:01", "Cups box   1" + i + ".000", "Lids box   8.000", "Total   " + (18 + i) + ".000", "Cash   " + (18 + i) + ".000" };
+        string[] Supplier(int i) => new[] { "ACME Packaging Ltd", "Invoice No: " + (88412 + i), SoldNow, "Cups box   1" + i + ".000", "Lids box   8.000", "Total   " + (18 + i) + ".000", "Cash   " + (18 + i) + ".000" };
         string[] SameNumber(int i) => Updated(7001, "Falafel", $"{i}.500", $"{i}.750");
         string[] Leaps(int i) => Updated(7001 + 400 * i, "Falafel", $"{i}.500", $"{i}.750");
         string[] Yesterday(int i) => Updated(7001 + i, "Falafel", $"{i}.500", $"{i}.750").Select(l => l.Replace("2026-12-25", "2026-12-20")).ToArray();

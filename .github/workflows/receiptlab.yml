@@ -90,7 +90,7 @@ jobs:
           for p in almarai amiri cairo ibm-plex-sans-arabic noto-kufi-arabic noto-naskh-arabic noto-sans-arabic open-sans roboto roboto-mono tajawal; do
             npm pack -s "@fontsource/$p@6.0.0" > /dev/null && mkdir -p fs/$p && tar -xzf fontsource-$p-*.tgz -C fs/$p
           done
-          python3 -I "$GITHUB_WORKSPACE/desk/tests/ReceiptLab/pictures/letters/fonts.py"
+          python3 "$GITHUB_WORKSPACE/desk/tests/ReceiptLab/pictures/letters/fonts.py"
       - name: Build
         run: dotnet build desk/tests/ReceiptLab -c Release -p:CoreTfm=net8.0 -v q -nologo
       - name: Unseen fonts, then the shapes
