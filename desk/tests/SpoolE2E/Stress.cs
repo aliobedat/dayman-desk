@@ -69,8 +69,9 @@ static partial class Program
             return sent.Values.SelectMany(x => x).ToList();
         }
 
+        // (On the slowest one a receipt with its slip takes several seconds: customers come no faster.)
         foreach (var t in tills)
-            foreach (var (gap, count) in new[] { (0, 24), (50, 24), (250, 40), (1000, t.Raw ? 100 : 60) }) Measure(new() { t }, "", gap, count, usual: gap >= 1000);
+            foreach (var (gap, count) in t.Name == "E2E S1" ? new[] { (0, 12), (50, 12), (250, 12), (6000, 50) } : new[] { (0, 24), (50, 24), (250, 40), (1000, t.Raw ? 100 : 60) }) Measure(new() { t }, "", gap, count, usual: gap >= 1000);
         Measure(tills, "all printers at once", 1000, 20, usual: true);
         var two = tills.Where(t => t.Speed.EndsWith("1 s a receipt") || t.Speed == "text, 0.1 s").ToList();
         Shops.Same = true;
