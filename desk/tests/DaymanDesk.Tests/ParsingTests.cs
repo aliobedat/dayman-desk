@@ -34,6 +34,10 @@ public static class DetectionTests
             Assert.Equal<decimal?>(1250.5m, T("Total 1,250.500"), "unchanged thousands");
         }
         Assert.Equal<decimal?>(25m, ReceiptExtractor.Extract(new[] { "فاتورة رقم: 5521", "المجموع: 25" }).Total, "whole dinars in text stay");
+        var mixed = ReceiptExtractor.Extract(new[] { "فاتورة رقم: 5521", "كيك  1  2  2", "شاي  1  .25  .25", "المجموع: 2.25" });
+        Assert.Equal<decimal?>(2.25m, mixed.Total, "a whole-dinar item beside a quarter");
+        Assert.True(mixed.Confidence >= DeskAgent.MinConfidence, "and it is certain: " + mixed.Confidence);
+        Assert.Equal<decimal?>(null, ReceiptExtractor.Extract(new[] { "Invoice No: 77", "Total JD1.25", "Discount JD1.00", "Grand Total JD.25" }).Total, "an unclear total never falls back to another line");
         // Confirmed fields read it the same way.
         var lines = new[] { "فاتورة رقم: 5521", "شاي  1  .25", "المجموع: .25" };
         Assert.Equal<decimal?>(0.25m, ReceiptExtractor.LearnTotal(lines, 2)?.value, "learned");

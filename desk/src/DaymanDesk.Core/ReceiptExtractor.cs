@@ -665,13 +665,13 @@ public static class ReceiptExtractor
     /// </summary>
     /// <summary>WO-139: MergeLineRead could change this page line (it has lost its value); otherwise its line read is skipped.</summary>
     public static bool LineReadMayAdd(string page, bool total) =>
-        total ? !DecimalRx.IsMatch(page) : !InvoiceTokens(page).Any(t => t.Any(char.IsDigit));
+        total ? !DecimalRx.IsMatch(WithZero(page)) : !InvoiceTokens(page).Any(t => t.Any(char.IsDigit));
 
     public static string MergeLineRead(string page, string read, bool total)
     {
         if (total)
         {
-            if (DecimalRx.IsMatch(page)) return page;
+            if (DecimalRx.IsMatch(WithZero(page))) return page;
             var amounts = DecimalRx.Matches(read).Cast<Match>().Select(m => m.Value).ToList();
             if (amounts.Count == 0) return page;
             var rest = NumberRx.Replace(page, " ");
@@ -806,6 +806,7 @@ public static class ReceiptExtractor
             if (vi >= lines.Count || OwnLabel(lines, f, vi)) continue;
             var (amount, _) = PickAmount(lines[vi].Fwd, ocr);
             if (amount != null) return (amount, LearnedConfidence, lines[i].Raw, i);
+            if (StraySeparatorRx.IsMatch(lines[vi].Fwd)) break;
         }
         return (null, 0, null, -1);
     }
@@ -971,6 +972,7 @@ public static class ReceiptExtractor
         if (cands.Count == 0 && ocr && fuzzy) cands = Candidates(lines, ocr, fuzzy: true);
         if (cands.Count > 0)
         {
+            if (cands[0].idx < 0) return (null, 0, null, -1);
             double top = cands.Max(c => c.rank);
             var tops = cands.Where(c => c.rank == top).ToList();
             if (tops.Select(c => c.amount).Distinct().Count() > 1) return (null, 0, null, -1);
@@ -1008,6 +1010,7 @@ public static class ReceiptExtractor
                 (amount, hasDecimals) = PickAmount(lines[li + 1].Fwd, ocr);
                 rank *= 0.85;
             }
+            if (amount == null && StraySeparatorRx.IsMatch(line.Fwd)) return new() { (0m, 2, 0, -1) };
             if (amount == null) continue;
             if (!hasDecimals) rank *= 0.8;
             double conf = ContainsAny(both, CurrencyWords) ? Math.Min(1.0, rank + 0.05) : rank;
@@ -1132,7 +1135,8 @@ public static class ReceiptExtractor
                 tax += nums.Where(n => n.dec).Max(n => n.value);
                 continue;
             }
-            if (ContainsAny(excl, TotalExclude) || !hasDec) continue;
+            bool whole = !hasDec && nums.Count == 3 && Enumerable.Range(0, 3).Any(z => nums[(z + 1) % 3].value * nums[(z + 2) % 3].value == nums[z].value);
+            if (ContainsAny(excl, TotalExclude) || (!hasDec && !whole)) continue;
             if (nums.Count != 3) return 0;
             decimal? lineTotal = null;
             for (int z = 0; z < 3 && lineTotal == null; z++)
