@@ -36,6 +36,8 @@ public sealed class Paper
     public Style Style = null!;
     /// <summary>The PC's clock when it was printed.</summary>
     public DateTime Now;
+    /// <summary>The file of its picture (Pictures).</summary>
+    public string Name = "";
 }
 
 public sealed class Extra { public string Name = ""; public decimal? Price; }

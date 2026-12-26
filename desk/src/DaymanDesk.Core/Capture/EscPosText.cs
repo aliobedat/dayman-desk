@@ -7,7 +7,13 @@ namespace DaymanDesk.Core;
 /// </summary>
 public static class EscPosText
 {
-    public static ReceiptPage ToPage(IReadOnlyList<string> lines)
+    public static ReceiptPage ToPage(IReadOnlyList<string> lines, IReadOnlyList<string>? codes = null)
+    {
+        var page = Page(lines);
+        return codes is { Count: > 0 } ? new ReceiptPage(page.Runs, page.Source, page.Exact, page.Width, codes) : page;
+    }
+
+    static ReceiptPage Page(IReadOnlyList<string> lines)
     {
         if (!lines.Any(l => l.Any(TextNormalizer.IsArabicLetter))) return ReceiptPage.FromLines(lines, "escpos");
         bool reading = InReadingOrder(lines);

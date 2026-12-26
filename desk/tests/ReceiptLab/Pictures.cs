@@ -1,0 +1,201 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using DaymanDesk.Core;
+using Files = System.IO.Path;
+
+namespace DaymanDesk.ReceiptLab;
+
+/// <summary>
+/// Pictures of receipts, read by the real OCR (the way «Ocr» only invents its mistakes): -draw writes the papers of a run as
+/// rows of boxes, pictures/draw.py paints them as a till does, -pictures reads them with Tesseract through the program's own steps.
+/// </summary>
+public static class Pictures
+{
+    public static string Name(int seed, int index) => $"{seed}-{index}";
+
+    /// <summary>One line of JSON for each paper, for draw.py.</summary>
+    public static void Write(Bench bench, string dir)
+    {
+        Directory.CreateDirectory(dir);
+        using var o = new StreamWriter(Files.Combine(dir, "papers.jsonl"));
+        for (int s = 0; s < bench.Shops; s++)
+        {
+            var shop = bench.Open(bench.Seed + s);
+            for (int i = 0; i < bench.Papers; i++)
+            {
+                var p = shop.Next();
+                o.WriteLine(JsonSerializer.Serialize(new
+                {
+                    id = Name(bench.Seed + s, i), shop = bench.Seed + s, w = p.Sheet.W, rtl = p.Sheet.Rtl,
+                    rows = p.Sheet.Rows.Select(r => new { s = r.Scale, b = r.Bold, c = r.Cells.Select(c => new object[] { c.Text, c.Col, c.Width, (int)c.Align }) }),
+                }));
+            }
+        }
+    }
+
+    /// <summary>A binary PBM (P4).</summary>
+    public static MonoBitmap Load(string file)
+    {
+        var b = File.ReadAllBytes(file);
+        int at = 0;
+        string Word()
+        {
+            while (b[at] <= 32) at++;
+            int from = at;
+            while (b[at] > 32) at++;
+            return Encoding.ASCII.GetString(b, from, at - from);
+        }
+        if (Word() != "P4") throw new FormatException(file + " is no P4");
+        int w = int.Parse(Word()), h = int.Parse(Word()), row = (w + 7) / 8;
+        at++;
+        var m = new MonoBitmap(w, h);
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) m.Pixels[y * w + x] = (byte)(b[at + y * row + x / 8] >> (7 - x % 8) & 1);
+        return m;
+    }
+}
+
+/// <summary>The program's reading of a picture: several readings, two must agree.</summary>
+public sealed class PictureReader : IReader
+{
+    readonly string _dir;
+    readonly IOcr? _ocr;
+    readonly PrintLetters? _letters;
+    public int Readings, Papers;
+    public long Ticks;
+    public PictureReader(string dir, IOcr? ocr, PrintLetters? letters = null) { _dir = dir; _ocr = ocr; _letters = letters; }
+
+    public object NewMemory() => new ReaderMemory();
+
+    public ReadResult Read(Paper p, object m)
+    {
+        var memory = (ReaderMemory)m;
+        var pages = new List<ReceiptPage>();
+        ReadResult Says(ReceiptPage page) => SmartReader.Read(page, memory, p.Now);
+        ReadResult All() => pages.Count == 0 ? new ReadResult() : OcrPages.Judge(pages, Says(pages[0]), Says);
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        OcrPages.ReadAsync(_ocr, Pictures.Load(Files.Combine(_dir, p.Name + ".pbm")), page =>
+        {
+            if (page == null) return false;
+            pages.Add(page);
+            Interlocked.Increment(ref Readings);
+            return All().Certain;
+        }, _letters).GetAwaiter().GetResult();
+        var says = All();
+        Interlocked.Add(ref Ticks, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
+        Interlocked.Increment(ref Papers);
+        p.Page = pages.FirstOrDefault() ?? new ReceiptPage(Array.Empty<TextRun>(), "ocr", false);
+        return says;
+    }
+
+    public void Remember(Paper p, ReadResult r, object m) => SmartReader.Remember(p.Page, r, (ReaderMemory)m, p.Now);
+    public bool Teach(Paper p, int invoiceRow, int totalRow, object m) => SmartReader.Teach(p.Page, invoiceRow, totalRow, (ReaderMemory)m, p.Now);
+}
+
+/// <summary>Tesseract of this system (libtesseract5, tessdata_fast ara and eng as the program ships them). What it said is kept beside the pictures.</summary>
+public sealed class SystemTesseract : IOcr
+{
+    const string Lib = "libtesseract.so.5";
+    [DllImport(Lib)] static extern IntPtr TessBaseAPICreate();
+    [DllImport(Lib)] static extern int TessBaseAPIInit3(IntPtr h, string? path, string language);
+    [DllImport(Lib)] static extern void TessBaseAPISetPageSegMode(IntPtr h, int mode);
+    [DllImport(Lib)] static extern int TessBaseAPISetVariable(IntPtr h, string name, string value);
+    [DllImport(Lib)] static extern void TessBaseAPISetImage(IntPtr h, byte[] data, int width, int height, int bytes, int stride);
+    [DllImport(Lib)] static extern void TessBaseAPISetSourceResolution(IntPtr h, int ppi);
+    [DllImport(Lib)] static extern IntPtr TessBaseAPIGetTsvText(IntPtr h, int page);
+    [DllImport(Lib)] static extern IntPtr TessBaseAPIGetUTF8Text(IntPtr h);
+    [DllImport(Lib)] static extern void TessDeleteText(IntPtr text);
+
+    readonly string? _kept;
+    readonly ThreadLocal<(IntPtr Page, IntPtr Line)> _engines;
+    public int Asked, Fresh;
+    public string? LanguageTag => "tesseract-ara+eng";
+    public string? Failure => null;
+
+    public SystemTesseract(string? kept)
+    {
+        _kept = kept;
+        if (kept != null) Directory.CreateDirectory(kept);
+        _engines = new(() => (Engine("ara+eng"), Engine("eng")));
+    }
+
+    static IntPtr Engine(string language)
+    {
+        var h = TessBaseAPICreate();
+        if (TessBaseAPIInit3(h, null, language) != 0) throw new InvalidOperationException("no tesseract language " + language);
+        return h;
+    }
+
+    string Ask(MonoBitmap m, string how, Func<string> read)
+    {
+        Interlocked.Increment(ref Asked);
+        string? file = null;
+        if (_kept != null)
+        {
+            using var sha = SHA256.Create();
+            sha.TransformBlock(m.Pixels, 0, m.Pixels.Length, null, 0);
+            var head = Encoding.ASCII.GetBytes($"{m.Width}x{m.Height} {how}");
+            sha.TransformFinalBlock(head, 0, head.Length);
+            string name = Convert.ToHexString(sha.Hash!, 0, 12);
+            file = Files.Combine(_kept, name.Substring(0, 2), name);
+            if (File.Exists(file)) return File.ReadAllText(file);
+        }
+        Interlocked.Increment(ref Fresh);
+        string said = read();
+        if (file != null) { Directory.CreateDirectory(Files.GetDirectoryName(file)!); File.WriteAllText(file, said); }
+        return said;
+    }
+
+    static void Show(IntPtr h, MonoBitmap m)
+    {
+        var grey = new byte[m.Pixels.Length];
+        for (int i = 0; i < grey.Length; i++) grey[i] = m.Pixels[i] != 0 ? (byte)0 : (byte)255;
+        TessBaseAPISetImage(h, grey, m.Width, m.Height, 1, m.Width);
+        TessBaseAPISetSourceResolution(h, 70); // what the Windows library takes for a picture without one
+    }
+
+    static string Take(IntPtr text) { try { return Marshal.PtrToStringUTF8(text) ?? ""; } finally { TessDeleteText(text); } }
+
+    IReadOnlyList<OcrLine>? Page(MonoBitmap image, int mode)
+    {
+        var lines = new List<OcrLine>();
+        int y0 = 0;
+        foreach (var part in image.SplitForOcr(4000))
+        {
+            string tsv = Ask(part, "page " + mode, () =>
+            {
+                var h = _engines.Value.Page;
+                TessBaseAPISetPageSegMode(h, mode);
+                Show(h, part);
+                return Take(TessBaseAPIGetTsvText(h, 0));
+            });
+            // level page block par line word left top width height conf text
+            var rows = tsv.Split('\n').Select(l => l.Split('\t')).Where(c => c.Length >= 12).ToList();
+            foreach (var g in rows.Where(c => c[0] == "5" && c[11].Trim().Length > 0).GroupBy(c => (c[2], c[3], c[4])))
+            {
+                var box = rows.First(c => c[0] == "4" && (c[2], c[3], c[4]) == g.Key);
+                int N(string[] c, int i) => int.Parse(c[i], CultureInfo.InvariantCulture);
+                var words = g.Select(c => new OcrWord(c[11].Trim(), N(c, 6), N(c, 6) + N(c, 8))).ToList();
+                lines.Add(new OcrLine(string.Join(" ", words.Select(w => w.Text)), N(box, 7) + y0, N(box, 7) + N(box, 9) + y0,
+                    words.Where(w => !w.Text.Any(char.IsDigit)).Select(w => (w.Left, w.Right)).ToList(), N(box, 6), N(box, 6) + N(box, 8)) { Words = words });
+            }
+            y0 += part.Height;
+        }
+        return lines;
+    }
+
+    public Task<IReadOnlyList<OcrLine>?> ReadAsync(MonoBitmap image) => Task.FromResult(Page(image, 4));
+    public Task<IReadOnlyList<OcrLine>?> ReadBlockAsync(MonoBitmap image) => Task.FromResult(Page(image, 6));
+
+    public Task<string?> ReadLineAsync(MonoBitmap crop, string allowedChars) => Task.FromResult<string?>(Ask(crop, "line " + allowedChars, () =>
+    {
+        var h = _engines.Value.Line;
+        TessBaseAPISetVariable(h, "tessedit_char_whitelist", allowedChars);
+        TessBaseAPISetPageSegMode(h, 7);
+        Show(h, crop);
+        return Take(TessBaseAPIGetUTF8Text(h)).Trim();
+    }));
+}

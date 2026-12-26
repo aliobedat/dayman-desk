@@ -20,6 +20,8 @@ internal sealed class Token
     public int PageRow;
     public double X, Right, Height;
     public bool Bold;
+    /// <summary>Its digits are what the paper shows: they come from the print job, or were read from the picture without doubt.</summary>
+    public bool Sure;
     /// <summary>Number: letters or a currency are glued to it or stand right beside it («RM5.00», «5.00SR»).</summary>
     public bool Currency;
     /// <summary>Number: part of «2 x 5.00», «7.90*3», «@1.75».</summary>
@@ -150,14 +152,14 @@ internal static class PageText
         public string Text = "";
         public double[] Left = Array.Empty<double>(), Right = Array.Empty<double>();
         public double Height;
-        public bool Bold, HasRtl, HasLtr;
+        public bool Bold, HasRtl, HasLtr, Sure;
         public int PageRow;
         public double X => Left.Length == 0 ? 0 : Left.Min();
         public double End => Right.Length == 0 ? 0 : Right.Max();
 
         public static Piece Of(TextRun r, string text, int pageRow)
         {
-            var p = new Piece { Text = text, Height = r.Height, Bold = r.Bold, PageRow = pageRow, HasRtl = text.Any(IsRtl), HasLtr = text.Any(c => char.IsLetterOrDigit(c) && !IsRtl(c)) };
+            var p = new Piece { Text = text, Height = r.Height, Bold = r.Bold, PageRow = pageRow, Sure = r.Sure || !text.Any(char.IsDigit), HasRtl = text.Any(IsRtl), HasLtr = text.Any(c => char.IsLetterOrDigit(c) && !IsRtl(c)) };
             int rtl = text.Count(IsRtl), ltr = text.Count(c => char.IsLetter(c) && !IsRtl(c)), n = text.Length;
             double step = n == 0 ? 0 : r.Width / n;
             p.Left = new double[n];
@@ -176,7 +178,7 @@ internal static class PageText
             Text = a.Text + between + b.Text,
             Left = a.Left.Concat(between.Select(_ => Math.Min(a.End, b.End))).Concat(b.Left).ToArray(),
             Right = a.Right.Concat(between.Select(_ => Math.Max(a.X, b.X))).Concat(b.Right).ToArray(),
-            Height = Math.Max(a.Height, b.Height), Bold = a.Bold && b.Bold, HasRtl = a.HasRtl || b.HasRtl, HasLtr = a.HasLtr || b.HasLtr, PageRow = a.PageRow,
+            Height = Math.Max(a.Height, b.Height), Bold = a.Bold && b.Bold, Sure = a.Sure && b.Sure, HasRtl = a.HasRtl || b.HasRtl, HasLtr = a.HasLtr || b.HasLtr, PageRow = a.PageRow,
         };
     }
 
@@ -315,7 +317,7 @@ internal static class PageText
         {
             double x = double.MaxValue, right = double.MinValue;
             for (int k = a; k < b; k++) { x = Math.Min(x, piece.Left[k]); right = Math.Max(right, piece.Right[k]); }
-            var t = new Token { Kind = kind, Text = text ?? s.Substring(a, b - a), Row = row.Index, PageRow = piece.PageRow, X = x, Right = right, Height = piece.Height, Bold = piece.Bold };
+            var t = new Token { Kind = kind, Text = text ?? s.Substring(a, b - a), Row = row.Index, PageRow = piece.PageRow, X = x, Right = right, Height = piece.Height, Bold = piece.Bold, Sure = piece.Sure };
             if (kind == TokenKind.Word) t.Canon = Canon(t.Text);
             t.Remark = remarks.Any(r => r.from < a && a < r.to);
             row.Tokens.Add(t);

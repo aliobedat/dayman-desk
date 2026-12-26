@@ -18,9 +18,11 @@ public static class OutlineRaster
         // The usual letter: dots and marks are half of the shapes at most.
         double k = Math.Min(WantedLetter / heights[heights.Count * 2 / 3], Math.Sqrt(MaxPixels / (w * h)));
         var m = new MonoBitmap((int)(w * k) + 2 * Margin, (int)(h * k) + 2 * Margin);
-        foreach (var o in outlines) Fill(m, o, k, Margin - left * k, Margin - top * k);
+        Fill(m, outlines, k, Margin - left * k, Margin - top * k);
         return m;
     }
+
+    internal static void Fill(MonoBitmap m, IReadOnlyList<GlyphOutline> outlines, double k, double dx, double dy) { foreach (var o in outlines) Fill(m, o, k, dx, dy); }
 
     /// <summary>Row by row, at the middle of each: the dots between two sides of the shape.</summary>
     static void Fill(MonoBitmap m, GlyphOutline o, double k, double dx, double dy)

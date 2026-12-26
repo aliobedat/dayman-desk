@@ -42,14 +42,14 @@ internal sealed class Sheet
                 if (n <= words + 1) continue;
                 (rows, words, repair) = (fixedRows, n, fix);
             }
-        if (page.Exact) Once(rows);
+        Once(rows);
         if (Coins.Join(rows, cells) is var digits && digits > 0) return new List<Sheet> { Make(page, rows, digits) };
         Money.SplitItems(rows);
         var r = new List<Sheet> { Make(page, rows, shopDecimals) };
         if (rows.Any(x => x.Tokens.Any(t => t.Spaced)))
         {
             var split = PageText.Read(page, repair);
-            if (page.Exact) Once(split);
+            Once(split);
             Money.SplitSpaced(split);
             r.Add(Make(page, split, shopDecimals));
         }

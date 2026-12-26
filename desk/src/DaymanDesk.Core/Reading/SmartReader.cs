@@ -27,6 +27,8 @@ public sealed class ReadResult
     public bool Old { get; init; }
     /// <summary>Set by the agent: the paper does not look like the sales the owner confirmed (a pay slip, a supplier's invoice): never a QR, its rows go nowhere.</summary>
     public bool Unlike { get; init; }
+    /// <summary>A picture: the digits of the total and of the number were read without doubt, or the paper's own sums prove them. One such reading is enough.</summary>
+    public bool Clear { get; init; }
     public bool Certain => Kind == PaperKind.Sale && TotalCertain && InvoiceCertain && !Old;
 }
 
@@ -150,6 +152,7 @@ public static class SmartReader
                 TotalCertain = total && r.Total.Certain, TotalWhy = r.Total.Why, TotalRow = r.Total.Row,
                 InvoiceNo = r.Number.No, InvoiceCertain = r.Number.Certain, InvoiceMade = r.Number.Made, InvoiceWhy = r.Number.Why, InvoiceRow = r.Number.Row,
                 PrintedTime = r.Day.Time, Old = r.Day.Old,
+                Clear = total && (r.Total.Best!.Solid >= 2 || r.Total.Best.At.Any(a => a.Token.Sure)) && (r.Number.Made || r.Number.Sure),
             };
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)

@@ -62,7 +62,7 @@ internal sealed class NumberCandidate
 internal sealed class NumberFound
 {
     public string? No;
-    public bool Certain, Made;
+    public bool Certain, Made, Sure;
     public string Why = "";
     public int Row = -1;
     /// <summary>The papers of this printer always carry a number, and this one does not.</summary>
@@ -96,7 +96,7 @@ internal static class NumberReader
             var c = all.FirstOrDefault(x => x.Key == taught.Key);
             // (A tax number's or a phone's label on it: only once it was seen to grow.)
             if (c is { Rank: -1, Order: false } && taught.Grew == 0) c = null;
-            if (c != null) return Found(c, (s.Exact || Expected(c, memory) || c.Twice) && !(c.Learned is { Changed: 0, Same: >= 1 }), "the place the shop showed");
+            if (c != null) return Found(c, (s.Exact || c.Token.Sure || Expected(c, memory) || c.Twice) && !(c.Learned is { Changed: 0, Same: >= 1 }), "the place the shop showed");
         }
 
         // By its label.
@@ -107,7 +107,7 @@ internal static class NumberReader
             if (c.Rank < 2 && !(c.Learned is { Same: 0, Changed: >= 1 })) continue;
             bool rival = labelled.Any(x => x != c && x.Rank == c.Rank && x.Text != c.Text && !(c.Learned?.Changed > 0 && !(x.Learned?.Changed > 0)));
             bool stuck = c.Learned is { Changed: 0 } l && NumberCandidate.Normal(l.Last) == c.Text;
-            bool read = s.Exact || c.Twice || Expected(c, memory);
+            bool read = s.Exact || c.Token.Sure || c.Twice || Expected(c, memory);
             return Found(c, !rival && !stuck && read, rival ? "two numbers with the same label" : stuck ? "the number of the last sale" : read ? "label" : "label, read by OCR once");
         }
 
@@ -116,7 +116,7 @@ internal static class NumberReader
         var grown = all.Where(c => c.Rank > -1 && c.Text.Count(char.IsDigit) >= 3 && c.Learned is { Same: 0, Grew: >= 1 } l
                 && (l.Grew >= 3 ? c.Text != l.Last || memory.Seen.Any(p => p.No == c.Text) : NumberCandidate.Growth(l.Last, c.Text) is { } g && g > 0 && (g <= 3 && l.Step <= 3 || g <= MaxStep && l.Grew >= 2) || memory.Seen.Any(p => p.No == c.Text && !p.Made)))
             .OrderByDescending(c => c.Twice).ThenByDescending(c => c.Text.Count(char.IsDigit)).ThenByDescending(c => c.Learned!.Grew).ToList();
-        if (grown.Count > 0) return Found(grown[0], s.Exact || Expected(grown[0], memory) || grown[0].Twice, "grows from paper to paper");
+        if (grown.Count > 0) return Found(grown[0], s.Exact || grown[0].Token.Sure || Expected(grown[0], memory) || grown[0].Twice, "grows from paper to paper");
 
         // A barcode or a tax code that is also printed.
         if (!all.Any(c => c.Order) && all.Where(c => c.Rank > -1 && c.Coded).OrderByDescending(c => c.Rank).FirstOrDefault() is { } coded) return Found(coded, true, "printed and in a code");
@@ -125,7 +125,7 @@ internal static class NumberReader
         return Made(content, unread ? "a number whose label was not read" : "no number printed", s, total, day, memory.Numbered >= 3 || taught != null, unread);
     }
 
-    static NumberFound Found(NumberCandidate c, bool certain, string why) => new() { No = Cut(c.Text), Certain = certain, Why = why, Row = c.Token.PageRow };
+    static NumberFound Found(NumberCandidate c, bool certain, string why) => new() { No = Cut(c.Text), Certain = certain, Sure = c.Token.Sure, Why = why, Row = c.Token.PageRow };
 
     static string Cut(string no) => no.Length <= 40 ? no : no.Substring(no.Length - 40);
 
@@ -214,7 +214,7 @@ internal static class NumberReader
 
     static Token Joined(Token a, Token b) => new()
     {
-        Kind = TokenKind.Number, Text = a.Text + b.Text, Row = a.Row, PageRow = a.PageRow, X = Math.Min(a.X, b.X), Right = Math.Max(a.Right, b.Right), Height = a.Height, Bold = a.Bold, Hash = a.Hash,
+        Kind = TokenKind.Number, Text = a.Text + b.Text, Row = a.Row, PageRow = a.PageRow, X = Math.Min(a.X, b.X), Right = Math.Max(a.Right, b.Right), Height = a.Height, Bold = a.Bold, Sure = a.Sure && b.Sure, Hash = a.Hash,
     };
 
     public static string Plain(string s) => new(s.Where(char.IsLetterOrDigit).Select(char.ToUpperInvariant).ToArray());

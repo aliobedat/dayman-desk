@@ -228,11 +228,35 @@ internal sealed class XpsReader
         var box = SpoolPaper.Bounds(shape);
         if (clip is { } k) box = box.And(k);
         if (box.Empty) return;
-        if (fill is XElement { Name.LocalName: "ImageBrush" or "VisualBrush" }) { _paper.AddPicture(box); return; }
+        if (fill is XElement { Name.LocalName: "ImageBrush" or "VisualBrush" } brush)
+        {
+            _paper.AddPicture(box);
+            if (brush.Name.LocalName == "ImageBrush") Picture(brush, m, shelves);
+            return;
+        }
         if (Ink(fill, shelves) is not { } color) return;
         if (SpoolPaper.IsRectangle(shape)) _paper.AddSolid(box, color);
         else if (clip is not { } q || q.Has((box.L + box.R) / 2, (box.T + box.B) / 2)) _paper.AddShape(shape, evenOdd, color);
     }
+
+    /// <summary>
+    /// The file of a picture and the place its viewport puts it. Only one that stands straight and whole: a tile, a part of a
+    /// picture or a turned one is counted, and stays unread.
+    /// </summary>
+    void Picture(XElement brush, Matrix m, List<XElement> shelves)
+    {
+        string source = Get(brush, "ImageSource") ?? "";
+        if (source.StartsWith("{ColorConvertedBitmap", StringComparison.Ordinal)) source = source.Substring(21).Trim(' ', '}').Split(' ')[0];
+        List<double> port = Numbers(Get(brush, "Viewport") ?? ""), view = Numbers(Get(brush, "Viewbox") ?? "");
+        var to = Transform(brush, shelves).Then(m);
+        if (source.Length == 0 || port.Count != 4 || view.Count == 4 && (view[0] > 0.5 || view[1] > 0.5) || Get(brush, "TileMode") is { } tile && tile != "None" || Matrix.Turned(to.A, to.B) != 0 || to.D <= 0) return;
+        string part = Resolve(_page, source);
+        if (!_files.TryGetValue(part, out var file)) _files[part] = file = Part(part);
+        var at = to.Map(new Box(port[0], port[1], port[0] + port[2], port[1] + port[3]));
+        if (file != null) _paper.Files.Add(new PagePicture(file, at.L, at.T, at.R - at.L, at.B - at.T));
+    }
+
+    readonly Dictionary<string, byte[]?> _files = new(StringComparer.OrdinalIgnoreCase);
 
     // ---------------------------------------------------------------- geometry
 

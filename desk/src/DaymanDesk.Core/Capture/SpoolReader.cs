@@ -59,10 +59,12 @@ public readonly struct OutlinePoint
     public double Y { get; }
 }
 
-/// <summary>A QR code or barcode seen in the drawing, not decoded: only where it is.</summary>
+/// <summary>A QR code or barcode seen in the drawing: where it is, and what it says.</summary>
 public sealed class CodePlace
 {
     public bool Qr { get; init; }
+    /// <summary>Null when it could not be read.</summary>
+    public string? Text { get; init; }
     public double X { get; init; }
     public double Y { get; init; }
     public double Width { get; init; }
@@ -84,6 +86,8 @@ public sealed class SpoolContent
     public bool Cut { get; init; }
     /// <summary>How many bitmaps the pages draw.</summary>
     public int Pictures { get; init; }
+    /// <summary>The pictures themselves, when there are no metafiles to play (XPS).</summary>
+    public IReadOnlyList<PagePicture> Files { get; init; } = Array.Empty<PagePicture>();
     public IReadOnlyList<CodePlace> Codes { get; init; } = Array.Empty<CodePlace>();
     /// <summary>For logs and reports: format, counts, never content.</summary>
     public string Why { get; init; } = "";
@@ -170,7 +174,7 @@ public static class SpoolReader
         var kind = all.IsText ? SpoolKind.Page : SpoolKind.Picture;
         return new SpoolContent
         {
-            Kind = kind, Page = page.Runs.Count > 0 ? page : null, Metafiles = files, Outlines = all.Outlines, Cut = all.Cut, Pictures = all.Pictures, Codes = all.Codes,
+            Kind = kind, Page = page.Runs.Count > 0 ? page : null, Metafiles = files, Outlines = all.Outlines, Cut = all.Cut, Pictures = all.Pictures, Files = all.Files, Codes = all.Codes,
             Why = $"{source}: {papers.Count} pages, {all.Letters.Count} letters, {all.Holes} unknown, {all.Hidden} hidden, {all.Outlines.Count} outlines, {all.Pictures} pictures, {all.Codes.Count} codes" + (all.Cut ? ", cut by the edge of the paper" : ""),
         };
     }

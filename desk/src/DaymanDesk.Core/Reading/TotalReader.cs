@@ -134,7 +134,7 @@ internal static class TotalReader
         }
         bool doubt = s.Habit.Unsure || Nothing(s, there, trust == 3) || there.Step && !sure || math.PaidOther(there.Value) || math.TakenFrom(there.Value) || Factor(s, known.amount)
             // OCR: the amount must also stand on another row, or in an equation.
-            || !s.Exact && there.Solid == 0 && there.At.Where(a => a.Row > math.ItemsEnd).Select(a => a.Row).Distinct().Count() < 2
+            || !s.Exact && !known.amount.Token.Sure && there.Solid == 0 && there.At.Where(a => a.Row > math.ItemsEnd).Select(a => a.Row).Distinct().Count() < 2
             || !sure && order.Any(c => c != there && !c.Step && (c.Solid >= 2 || c.Solid >= 1 && c.Word >= 2.4 && (trust < 3 || there.Solid == 0)));
         if (trust < 3) doubt |= Word(known.amount) < 0 || there.Solid == 0 && (math.Loose(there.Value) || known.amount.Role is Role.Paid or Role.Cash or Role.Card && s.Amounts.Any(a => a.Money && a.Units > 0 && a.Units != there.Value));
         // The best guess of the papers before, and a total's word further down with another amount.
@@ -209,7 +209,8 @@ internal static class TotalReader
     static bool Certain(Candidate best, List<Candidate> order, Arithmetic math, Sheet s)
     {
         if (s.Habit.Unsure || best.Step) return false;
-        if (best.Proofs.ContainsKey(ProofKind.Code)) return true;
+        // A code that says the amount proves it on a paper that shows it as one: under a word, twice, or with a sum. A code alone makes no sale.
+        if (best.Proofs.ContainsKey(ProofKind.Code) && (best.Word >= 1.4 || best.Solid >= 2 || best.At.Select(a => a.Row).Distinct().Count() >= 2)) return true;
         // «TOTAL  3 | 600» with no header: 3.600 or 600? Only an amount that also stands alone is sure.
         if (s.Habit.Decimals == 0 && best.At.All(a => Word(a) < 2.4 || Coins.Beside(s, a) != null) && best.At.Any(a => Coins.Beside(s, a) != null) && !best.At.Any(a => a.Row > math.ItemsEnd && Coins.Beside(s, a) == null)) return false;
         bool word = best.Word >= 2.4;

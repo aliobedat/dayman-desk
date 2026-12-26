@@ -125,7 +125,7 @@ internal static class Coins
         var t = new Token
         {
             Kind = TokenKind.Number, Text = (large?.Text ?? "0") + "." + (small?.Text ?? "").PadLeft(digits, '0'), Row = a.Row, PageRow = a.PageRow,
-            X = Math.Min(a.X, b.X), Right = Math.Max(a.Right, b.Right), Height = Math.Max(a.Height, b.Height), Bold = a.Bold, Negative = a.Negative || b.Negative, Currency = true, Cells = true,
+            X = Math.Min(a.X, b.X), Right = Math.Max(a.Right, b.Right), Height = Math.Max(a.Height, b.Height), Bold = a.Bold, Negative = a.Negative || b.Negative, Sure = a.Sure && b.Sure, Currency = true, Cells = true,
         };
         row.Tokens.Remove(a);
         row.Tokens.Remove(b);

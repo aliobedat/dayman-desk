@@ -70,6 +70,8 @@ internal sealed class SpoolPaper
     public readonly List<Letter> Letters = new();
     public readonly List<GlyphOutline> Outlines = new();
     public readonly List<CodePlace> Codes = new();
+    /// <summary>The files of the pictures, where the job has them as files (XPS).</summary>
+    public readonly List<PagePicture> Files = new();
     readonly List<Box> _pictures = new();
     readonly List<Fill> _fills = new();
     readonly List<Shape> _shapes = new();
@@ -266,8 +268,8 @@ internal sealed class SpoolPaper
     void FindCodes()
     {
         var dark = _fills.Where(f => f.Known && Light(f.Color) < 128).Select(f => f.Box).ToList();
-        if (CodeFinder.Qr(dark) is { } q) Codes.Add(new CodePlace { Qr = true, X = q.L, Y = q.T, Width = q.R - q.L, Height = q.B - q.T });
-        else if (CodeFinder.Bars(dark) is { } b) Codes.Add(new CodePlace { X = b.L, Y = b.T, Width = b.R - b.L, Height = b.B - b.T });
+        if (CodeFinder.Qr(dark, out var grid) is { } q) Codes.Add(new CodePlace { Qr = true, Text = CodeReader.Qr(grid!), X = q.L, Y = q.T, Width = q.R - q.L, Height = q.B - q.T });
+        else if (CodeFinder.Bars(dark, out var widths) is { } b) Codes.Add(new CodePlace { Text = CodeReader.Bars(widths!), X = b.L, Y = b.T, Width = b.R - b.L, Height = b.B - b.T });
     }
 
     // ---------------------------------------------------------------- pages into one paper
@@ -291,7 +293,8 @@ internal sealed class SpoolPaper
             foreach (var l in p.Letters) { l.Foot += dy; l.Run += run; all.Letters.Add(l); }
             foreach (var o in p.Outlines) all.Outlines.Add(new GlyphOutline(o.Contours.Select(c => (IReadOnlyList<OutlinePoint>)c.Select(q => new OutlinePoint(q.X, q.Y + dy)).ToList()).ToList(), o.EvenOdd));
             foreach (var o in p._pictures) all._pictures.Add(new Box(o.L, o.T + dy, o.R, o.B + dy));
-            foreach (var o in p.Codes) all.Codes.Add(new CodePlace { Qr = o.Qr, X = o.X, Y = o.Y + dy, Width = o.Width, Height = o.Height });
+            foreach (var o in p.Files) all.Files.Add(new PagePicture(o.File, o.X, o.Y + dy, o.Width, o.Height));
+            foreach (var o in p.Codes) all.Codes.Add(new CodePlace { Qr = o.Qr, Text = o.Text, X = o.X, Y = o.Y + dy, Width = o.Width, Height = o.Height });
             all._run += p._run;
             all.Hidden += p.Hidden;
             all.Width = Math.Max(all.Width, Math.Max(p.Width, 1));
@@ -300,7 +303,7 @@ internal sealed class SpoolPaper
         return all;
     }
 
-    public ReceiptPage Page(string source, bool exact = true) => new(SpoolRows.Runs(Letters), source, exact, Width);
+    public ReceiptPage Page(string source, bool exact = true) => new(SpoolRows.Runs(Letters), source, exact, Width, Codes.Where(c => c.Text != null).Select(c => c.Text!));
 
     /// <summary>
     /// The characters cover the paper: they are the text. Not so when it is drawn as pictures or outlines and only a page number or a

@@ -471,6 +471,6 @@ internal sealed partial class EmfPage
         _paper.AddPicture(to);
         if (bits == null || CodeFinder.InPicture(bits) is not { } c) return;
         double sx = (to.R - to.L) / bits.Width, sy = (to.B - to.T) / bits.Height;
-        _paper.Codes.Add(new CodePlace { Qr = c.Qr, X = to.L + c.Box.L * sx, Y = to.T + c.Box.T * sy, Width = (c.Box.R - c.Box.L) * sx, Height = (c.Box.B - c.Box.T) * sy });
+        _paper.Codes.Add(new CodePlace { Qr = c.Qr, Text = CodeReader.Of(bits), X = to.L + c.Box.L * sx, Y = to.T + c.Box.T * sy, Width = (c.Box.R - c.Box.L) * sx, Height = (c.Box.B - c.Box.T) * sy });
     }
 }

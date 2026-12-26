@@ -1,6 +1,6 @@
 namespace DaymanDesk.Core;
 
-/// <summary>Finds a QR code or a barcode by its shape only, in a bitmap or among small dark rectangles. It decodes nothing.</summary>
+/// <summary>Finds a QR code or a barcode by its shape, in a bitmap or among small dark rectangles. CodeReader reads it.</summary>
 internal static class CodeFinder
 {
     internal sealed class Dots
@@ -73,8 +73,10 @@ internal static class CodeFinder
         return changes >= 30 ? (false, box) : null;
     }
 
-    public static Box? Qr(List<Box> dark)
+    /// <param name="dots">Its dots, to be read, when it is one.</param>
+    public static Box? Qr(List<Box> dark, out bool[,]? dots)
     {
+        dots = null;
         // The smallest squares are its dots; some programs draw a row of dots as one rectangle.
         var small = dark.Where(b => b.R - b.L > 0 && b.B - b.T > 0).ToList();
         if (small.Count < 60) return null;
@@ -91,7 +93,9 @@ internal static class CodeFinder
             int y = (int)(((b.T + b.B) / 2 - all.T) / h * n);
             for (int x = (int)Math.Round((b.L - all.L) / w * n), to = (int)Math.Round((b.R - all.L) / w * n); x < to; x++) if (x < n && y < n) grid[y, x] = true;
         }
-        return IsQr(n, (u, v) => grid[Math.Min(n - 1, (int)(v * n)), Math.Min(n - 1, (int)(u * n))]) ? all : null;
+        if (!IsQr(n, (u, v) => grid[Math.Min(n - 1, (int)(v * n)), Math.Min(n - 1, (int)(u * n))])) return null;
+        dots = grid;
+        return all;
     }
 
     // 21 to 177 dots a side, by fours, and the three corner squares: a ring, a white ring, a full middle.
@@ -110,8 +114,10 @@ internal static class CodeFinder
         return wrong <= 4;
     }
 
-    public static Box? Bars(List<Box> dark)
+    /// <param name="widths">Its bars and the white between them, by turns.</param>
+    public static Box? Bars(List<Box> dark, out List<int>? widths)
     {
+        widths = null;
         foreach (var g in dark.Where(b => b.B - b.T > 4 * (b.R - b.L)).GroupBy(b => (Math.Round(b.T), Math.Round(b.B))))
         {
             var bars = g.OrderBy(b => b.L).ToList();
@@ -120,7 +126,17 @@ internal static class CodeFinder
             double tall = bars[0].B - bars[0].T;
             bool close = true;
             for (int i = 1; i < bars.Count; i++) close &= bars[i].L - bars[i - 1].R < 0.3 * tall;
-            if (close) return bars.Aggregate(Box.None, (a, b) => a.Or(b));
+            if (!close) continue;
+            // Bars that touch were drawn as two.
+            widths = new List<int>();
+            double from = bars[0].L, end = bars[0].R;
+            foreach (var b in bars.Skip(1))
+            {
+                if (b.L - end > 0.01 * tall / 10) { widths.Add((int)Math.Round((end - from) * 16)); widths.Add((int)Math.Round((b.L - end) * 16)); from = b.L; }
+                end = Math.Max(end, b.R);
+            }
+            widths.Add((int)Math.Round((end - from) * 16));
+            return bars.Aggregate(Box.None, (a, b) => a.Or(b));
         }
         return null;
     }

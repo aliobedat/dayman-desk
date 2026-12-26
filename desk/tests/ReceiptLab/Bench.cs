@@ -87,7 +87,7 @@ public sealed class Bench
     public IReader Reader = new RealReader();
     public TextWriter Out = Console.Out;
 
-    public Shop Open(int seed) => Families.Open(seed, Noise, Way, Country, Family, Hidden);
+    public Shop Open(int seed) => Families.Open(seed, Noise, Way, Country?.Split(',') is { } some ? some[seed % some.Length] : null, Family, Hidden);
 
     public List<ShopResult> Run()
     {
@@ -108,6 +108,7 @@ public sealed class Bench
         for (int i = 0; i < Papers; i++)
         {
             var paper = shop.Next();
+            paper.Name = Pictures.Name(seed, i);
             var v = new Verdict { Index = i, Truth = paper.Truth };
             bool look = i % 16 == 5;
             string before = look ? Json(memory) : "";
@@ -332,6 +333,7 @@ public sealed class Bench
         for (int i = 0; i < Papers; i++)
         {
             var paper = shop.Next();
+            paper.Name = Pictures.Name(seed, i);
             var v = new Verdict { Index = i, Truth = paper.Truth, Paper = paper, Read = Reader.Read(paper, memory) };
             Judge(v, given, numbers);
             Reader.Remember(paper, v.Read, memory);

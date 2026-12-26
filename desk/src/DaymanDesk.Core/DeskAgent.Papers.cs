@@ -17,6 +17,8 @@ public sealed partial class DeskAgent
     public Func<ReceiptPage, ReaderMemory, DateTime, ReadResult> ReadPage { get; set; } = SmartReader.Read;
     /// <summary>Draws a page of a job (a standard EMF file) for the OCR; null when it cannot. Set by the App.</summary>
     public Func<byte[], MonoBitmap?>? RenderMetafile { get; set; }
+    /// <summary>A picture file of a page (JPEG, TIFF) as dots, set by the program. PNG needs no help.</summary>
+    public Func<byte[], MonoBitmap?>? DecodePicture { get; set; }
     /// <summary>The letters of this PC's fonts, to read a page whose letters are drawn as outlines (Chrome, Edge). Set by the App.</summary>
     public Func<OutlineFonts>? Fonts { get; set; }
 
@@ -207,13 +209,16 @@ public sealed partial class DeskAgent
                 if (a.Kind == ReceiptKind.Text)
                 {
                     (r.CodePage, r.CodeTable) = (a.CodePage, a.CodeTable);
-                    r.Readings.Add(EscPosText.ToPage(a.Lines));
+                    // A QR among the text is a command, or a small picture.
+                    var codes = a.Codes.ToList();
+                    if (a.HasRaster && RasterDecoder.Decode(job) is { } pictures) codes.AddRange(CodeReader.InPicture(pictures).Where(f => f.Text != null).Select(f => f.Text!));
+                    r.Readings.Add(EscPosText.ToPage(a.Lines, codes));
                 }
                 else if (a.Kind == ReceiptKind.Image)
                 {
                     drawn = true;
                     p.Form?.Invoke(PaperForm.RawDrawn);
-                    await ReadPictureAsync(r, _ocr == null ? null : RasterDecoder.Decode(job), printer).ConfigureAwait(false);
+                    await ReadPictureAsync(r, Blind ? null : RasterDecoder.Decode(job), printer).ConfigureAwait(false);
                 }
                 else if (IsPrinterCommand(a)) r.Nothing = true;
                 else r.UnknownFormat = a.Format;
@@ -230,7 +235,7 @@ public sealed partial class DeskAgent
                 r.Kind = ReceiptKind.Image;
                 // Cut by the edge of the paper, where Windows drops the points of the numbers: the OCR would read the same wrong page and confirm it.
                 if (c.Cut) { r.Status = "الفاتورة أعرض من الورق: بلا QR"; break; }
-                await ReadPictureAsync(r, _ocr == null ? null : Render(c), printer).ConfigureAwait(false);
+                await ReadPictureAsync(r, Blind ? null : Render(c), printer).ConfigureAwait(false);
                 break;
         }
         if (c.Kind != SpoolKind.Picture && !drawn)
@@ -264,15 +269,20 @@ public sealed partial class DeskAgent
         r.Outlines = read;
         // With the few letters the job holds as text (a browser's own header).
         var page = read.Page(c.Page?.Width ?? 0);
-        page = new ReceiptPage(c.Page == null ? page.Runs : page.Runs.Concat(c.Page.Runs), page.Source, text && c.Page?.Exact != false, page.Width);
+        page = new ReceiptPage(c.Page == null ? page.Runs : page.Runs.Concat(c.Page.Runs), page.Source, text && c.Page?.Exact != false, page.Width, c.Codes.Where(q => q.Text != null).Select(q => q.Text!));
         if (page.Runs.Count > 0) r.Readings.Add(page);
     }
 
-    /// <summary>The job's pages drawn one under the other; of a job without metafiles, its drawn letters.</summary>
+    /// <summary>The job's pages drawn one under the other; of a job without metafiles, its pictures and its drawn letters.</summary>
     MonoBitmap? Render(SpoolContent c)
     {
         var pages = c.Metafiles;
-        if (pages.Count == 0) return OutlineRaster.Draw(c.Outlines);
+        if (pages.Count == 0)
+        {
+            if (c.Pictures == 0) return OutlineRaster.Draw(c.Outlines);
+            // Every picture of the page, or none: a missing one may hold the total.
+            return c.Files.Count >= c.Pictures ? PagePictures.Draw(c.Files, c.Outlines, DecodePicture) : null;
+        }
         var parts = new List<MonoBitmap>();
         long pixels = 0;
         foreach (var emf in pages)
@@ -290,13 +300,13 @@ public sealed partial class DeskAgent
         return o;
     }
 
-    /// <summary>
-    /// Readings of a picture until two agree on a certain sale: the page as a column of lines, its numbers again one by one, then
-    /// both once more as one block at another size.
-    /// </summary>
+    /// <summary>Nothing on this PC can read a picture.</summary>
+    bool Blind => _ocr == null && PrintLetters.Shipped == null;
+
+    /// <summary>Readings of a picture until two agree on a certain sale (OcrPages.ReadAsync).</summary>
     async Task ReadPictureAsync(PaperRead r, MonoBitmap? bmp, string printer)
     {
-        if (_ocr == null) { r.Status = "فاتورة صورة: بلا QR"; return; }
+        if (Blind) { r.Status = "فاتورة صورة: بلا QR"; return; }
         if (bmp == null) { r.Status = "صيغة صورة غير معروفة: بلا QR"; r.UnknownFormat = "picture-undecodable"; return; }
         var watch = Stopwatch.StartNew();
         int read = 0;
@@ -305,21 +315,11 @@ public sealed partial class DeskAgent
             if (page == null) return false;
             r.Readings.Add(page);
             read++;
-            return r.Readings.Count > 1 && Judge(r, printer).Certain;
+            return Judge(r, printer).Certain;
         }
         try
         {
-            var clean = bmp.Despeckled();
-            int h = clean.TextLineHeight();
-            var (k, k2) = h is > 0 and < OcrText.SmallLine ? (2, 3) : h is > 0 and < 28 ? (1, 2) : (1, 1);
-            if ((long)clean.Width * k2 * clean.Height * k2 > OcrText.MaxScaledPixels) (k, k2) = (1, 1);
-            var lines = await _ocr.ReadAsync(k == 1 ? clean : clean.Scale(k)).ConfigureAwait(false);
-            if (lines != null && !Agreed(OcrPages.Of(lines, k, bmp.Width)) && !Agreed(await OcrPages.NumbersAgainAsync(_ocr, clean, lines, k, k2).ConfigureAwait(false)))
-            {
-                lines = await _ocr.ReadBlockAsync(k2 == 1 ? clean : clean.Scale(k2)).ConfigureAwait(false);
-                if (lines != null && !Agreed(OcrPages.Of(lines, k2, bmp.Width)) && !Agreed(await OcrPages.NumbersAgainAsync(_ocr, clean, lines, k2, k2 + 1).ConfigureAwait(false)))
-                    Agreed(await OcrPages.NumbersAgainAsync(_ocr, clean, lines, k2, k2).ConfigureAwait(false));
-            }
+            await OcrPages.ReadAsync(_ocr, bmp, Agreed).ConfigureAwait(false);
         }
         catch (Exception ex) { _log.Error("ocr failed: " + ex.GetType().Name + ": " + ex.Message); }
         r.OcrMs = watch.ElapsedMilliseconds;
@@ -327,8 +327,6 @@ public sealed partial class DeskAgent
         r.NoEngine = true;
         r.Status = "فاتورة صورة: قراءة صور الفواتير غير متاحة على هذا الجهاز، بلا QR";
     }
-
-    const string Disagree = "the readings do not agree";
 
     /// <summary>What the clock of this PC shows, right or wrong: the POS on it prints the same. It tells a new paper from an old one's reprint.</summary>
     DateTime TillTime => _clock().LocalDateTime;
@@ -399,18 +397,7 @@ public sealed partial class DeskAgent
             var now = TillTime;
             var first = ReadPage(r.Page, memory, now);
             if (r.Page.Exact) return first;
-            var all = r.Readings.Select((p, i) => (Page: p, Says: i == 0 ? first : ReadPage(p, memory, now))).ToList();
-            var sure = all.Where(x => x.Says.Certain).ToList();
-            if (sure.Count == 0) return first;
-            var best = sure[0];
-            r.Readings.Remove(best.Page);
-            r.Readings.Insert(0, best.Page);
-            if (sure.Count > 1 && sure.All(x => x.Says.Total == best.Says.Total && x.Says.InvoiceNo == best.Says.InvoiceNo)) return best.Says;
-            return new ReadResult
-            {
-                Kind = best.Says.Kind, Total = best.Says.Total, TotalRow = best.Says.TotalRow, InvoiceNo = best.Says.InvoiceNo, InvoiceRow = best.Says.InvoiceRow,
-                InvoiceMade = best.Says.InvoiceMade, PrintedTime = best.Says.PrintedTime, TotalWhy = Disagree, InvoiceWhy = Disagree,
-            };
+            return OcrPages.Judge(r.Readings, first, p => ReadPage(p, memory, now));
         }
     }
 
@@ -583,7 +570,7 @@ public sealed partial class DeskAgent
         }
         else
         {
-            rec.Status = r.TotalWhy == Disagree ? "قراءتا الصورة مختلفتان: بلا QR"
+            rec.Status = r.TotalWhy == OcrPages.Disagree ? "قراءتا الصورة مختلفتان: بلا QR"
                 : !r.TotalCertain ? "لم يتأكد البرنامج من المجموع: بلا QR" : "لم يتأكد البرنامج من رقم الفاتورة: بلا QR";
             rec.Missed = r.TotalCertain ? Missed.UnsureNumber : Missed.UnsureTotal;
             SetProblem(read.Kind == ReceiptKind.Image ? Problems.ImageUnreadable : Problems.ParseFailed);

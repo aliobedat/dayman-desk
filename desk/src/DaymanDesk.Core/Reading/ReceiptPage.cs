@@ -15,6 +15,8 @@ public sealed class TextRun
     public double Width { get; }
     public double Height { get; }
     public bool Bold { get; }
+    /// <summary>A picture's text: every digit in it was read twice, the same, with no other character near. (A page that is not Exact only.)</summary>
+    public bool Sure { get; init; }
     public double Right => X + Width;
     public double Middle => Y + Height / 2;
 }

@@ -10,9 +10,54 @@ public static class OcrPages
     const string NumberChars = "0123456789.,:/-%";
     const string CodeChars = "0123456789.,-/_#ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
+    /// <summary>
+    /// Readings of a picture until two agree on a certain sale: the page as a column of lines, its numbers again one by one, then
+    /// both once more as one block at another size.
+    /// </summary>
+    /// <param name="agreed">Takes one reading; true when that is enough.</param>
+    public static async Task ReadAsync(IOcr? ocr, MonoBitmap bmp, Func<ReceiptPage?, bool> agreed, PrintLetters? letters = null)
+    {
+        letters ??= PrintLetters.Shipped;
+        var found = CodeReader.InPicture(bmp);
+        var codes = found.Where(f => f.Text != null).Select(f => f.Text!).ToList();
+        bmp = CodeReader.Without(bmp, found);
+        if (letters != null && agreed(PictureText.Read(bmp, letters, codes))) return;
+        if (ocr == null) return;
+        var clean = bmp.Despeckled();
+        int h = clean.TextLineHeight();
+        var (k, k2) = h is > 0 and < OcrText.SmallLine ? (2, 3) : h is > 0 and < 28 ? (1, 2) : (1, 1);
+        if ((long)clean.Width * k2 * clean.Height * k2 > OcrText.MaxScaledPixels) (k, k2) = (1, 1);
+        var lines = await ocr.ReadAsync(k == 1 ? clean : clean.Scale(k)).ConfigureAwait(false);
+        if (lines == null || agreed(Of(lines, k, bmp.Width, codes)) || agreed(await NumbersAgainAsync(ocr, clean, lines, k, k2, codes).ConfigureAwait(false))) return;
+        lines = await ocr.ReadBlockAsync(k2 == 1 ? clean : clean.Scale(k2)).ConfigureAwait(false);
+        if (lines != null && !agreed(Of(lines, k2, bmp.Width, codes)) && !agreed(await NumbersAgainAsync(ocr, clean, lines, k2, k2 + 1, codes).ConfigureAwait(false)))
+            agreed(await NumbersAgainAsync(ocr, clean, lines, k2, k2, codes).ConfigureAwait(false));
+    }
+
+    public const string Disagree = "the readings do not agree";
+
+    /// <summary>
+    /// What several readings of one picture say together: certain only when two are, or one whose digits are clear, and all that are say the same. The best one
+    /// becomes the first of the list. first: what the first one says.
+    /// </summary>
+    public static ReadResult Judge(List<ReceiptPage> readings, ReadResult first, Func<ReceiptPage, ReadResult> read)
+    {
+        var sure = readings.Select((p, i) => (Page: p, Says: i == 0 ? first : read(p))).Where(x => x.Says.Certain).ToList();
+        if (sure.Count == 0) return first;
+        var best = sure[0];
+        readings.Remove(best.Page);
+        readings.Insert(0, best.Page);
+        if ((sure.Count > 1 || best.Says.Clear) && sure.All(x => x.Says.Total == best.Says.Total && x.Says.InvoiceNo == best.Says.InvoiceNo)) return best.Says;
+        return new ReadResult
+        {
+            Kind = best.Says.Kind, Total = best.Says.Total, TotalRow = best.Says.TotalRow, InvoiceNo = best.Says.InvoiceNo, InvoiceRow = best.Says.InvoiceRow,
+            InvoiceMade = best.Says.InvoiceMade, PrintedTime = best.Says.PrintedTime, TotalWhy = Disagree, InvoiceWhy = Disagree,
+        };
+    }
+
     /// <summary>The page as the OCR read it. k: how much larger its picture was than the receipt's.</summary>
-    public static ReceiptPage Of(IReadOnlyList<OcrLine> lines, double k, double width) =>
-        new(lines.SelectMany(l => Pieces(l, l.Words)).Select(p => Run(p, k)), "ocr", exact: false, width);
+    public static ReceiptPage Of(IReadOnlyList<OcrLine> lines, double k, double width, IEnumerable<string>? codes = null) =>
+        new(lines.SelectMany(l => Pieces(l, l.Words)).Select(p => Run(p, k)), "ocr", exact: false, width, codes);
 
     sealed class Piece { public string Text = ""; public double Left, Right, Top, Bottom; }
 
@@ -53,7 +98,7 @@ public static class OcrPages
     /// </summary>
     /// <param name="image">The receipt; the lines were read on it k times larger.</param>
     /// <param name="scale">How much larger each piece is read.</param>
-    public static async Task<ReceiptPage?> NumbersAgainAsync(IOcr ocr, MonoBitmap image, IReadOnlyList<OcrLine> lines, int k, int scale)
+    public static async Task<ReceiptPage?> NumbersAgainAsync(IOcr ocr, MonoBitmap image, IReadOnlyList<OcrLine> lines, int k, int scale, IEnumerable<string>? codes = null)
     {
         if (lines.Count == 0 || lines.Any(l => l.Words.Count == 0 || l.Text.Any(c => c is >= '\u0660' and <= '\u0669' or >= '\u06F0' and <= '\u06F9'))) return null;
         var pieces = new List<Piece>();
@@ -63,18 +108,18 @@ public static class OcrPages
             if (h < 5) continue;
             foreach (var l in row) pieces.AddRange(Pieces(l, l.Words.Where(w => !HasDigit(w.Text) && w.Text.Any(char.IsLetter)).ToList()));
             var letters = row.SelectMany(l => l.Words).Where(w => !HasDigit(w.Text) && w.Text.Any(char.IsLetter)).ToList();
-            var codes = row.SelectMany(l => l.Words).Where(w => HasDigit(w.Text) && HasLatin(w.Text)).ToList();
+            var mixed = row.SelectMany(l => l.Words).Where(w => HasDigit(w.Text) && HasLatin(w.Text)).ToList();
             var strip = Strip(image, top, bottom, letters.Select(w => (w.Left / k - 1, w.Right / k + 1)));
             foreach (var (left, right) in Ink(strip, Math.Max(3, h / 2)))
             {
-                bool code = codes.Any(w => w.Left / k < right && w.Right / k > left);
+                bool code = mixed.Any(w => w.Left / k < right && w.Right / k > left);
                 int margin = Math.Max(4, h / 2);
                 var read = await ocr.ReadLineAsync(strip.Crop(left, 0, right, strip.Height - 1, margin).Scale(scale), code ? CodeChars : NumberChars).ConfigureAwait(false);
                 string text = Clean(read ?? "");
                 if (HasDigit(text)) pieces.Add(new Piece { Text = text, Left = left * k, Right = (right + 1) * k, Top = row.Min(l => l.Top), Bottom = row.Max(l => l.Bottom) });
             }
         }
-        return new ReceiptPage(pieces.Select(p => Run(p, k)), "ocr", exact: false, image.Width);
+        return new ReceiptPage(pieces.Select(p => Run(p, k)), "ocr", exact: false, image.Width, codes);
     }
 
     /// <summary>The OCR's lines by printed row: it often reads a receipt's labels and its amounts as two columns.</summary>

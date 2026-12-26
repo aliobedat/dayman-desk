@@ -19,6 +19,8 @@ public sealed class AnalysisResult
     public ReceiptKind Kind { get; init; }
     public bool HasRaster { get; init; }
     public bool HasCut { get; init; }
+    /// <summary>Desk 3: the content of the codes the printer is asked to print.</summary>
+    public IReadOnlyList<string> Codes { get; init; } = Array.Empty<string>();
     /// <summary>WO-127: a paper cut follows the last image command and the last printed text (the job is a whole receipt).</summary>
     public bool CutAtEnd { get; init; }
     /// <summary>WO-127: the decoded picture's width in dots (0: no image).</summary>
@@ -143,7 +145,7 @@ public static class ReceiptAnalyzer
         {
             Kind = kind,
             HasRaster = job.RasterCommands > 0,
-            HasCut = job.HasCut,
+            HasCut = job.HasCut, Codes = job.Codes,
             CutAtEnd = job.HasCut && job.LastCutOffset > job.LastTextOffset
                 && (job.RasterPieces.Count == 0 || job.LastCutOffset > job.RasterPieces[job.RasterPieces.Count - 1].Offset),
             ImageWidth = RasterDecoder.WidthOf(job),

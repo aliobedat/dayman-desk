@@ -16,6 +16,8 @@ using DaymanDesk.ReceiptLab;
 //   -shop N        one shop's day with what the reader said
 //   -fake K        a pretended reader: honest unsure total number cut notsale old clash split throw mutate
 //   -selftest      proves that the bench catches each kind of wrong
+//   -draw DIR      writes the papers for pictures/draw.py; -pictures DIR reads the pictures it made with the real OCR (same shops,
+//                  papers, seed and countries; -country takes several: JO,IQ,AE)
 //   -data F.jsonl  real receipts converted by datasets/convert.py, each as one paper never seen before; -ocr takes them as OCR
 CultureInfo.DefaultThreadCurrentCulture = CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 Console.OutputEncoding = new UTF8Encoding(false);
@@ -23,6 +25,8 @@ Console.OutputEncoding = new UTF8Encoding(false);
 var bench = new Bench();
 int print = 0, one = int.MinValue, place = 0;
 bool self = false, exact = true;
+string? draw = null, pictures = null, letters = null;
+bool noOcr = false;
 var data = new List<string>();
 try
 {
@@ -50,12 +54,19 @@ try
             case "selftest": self = true; break;
             case "data": data.Add(Next()); break;
             case "ocr": exact = false; break;
+            case "draw": draw = Next(); break;
+            case "pictures": pictures = Next(); break;
+            case "letters": letters = Next(); break;
+            case "no-ocr": noOcr = true; break;
             default:
                 int n = int.Parse(args[i]);
                 if (place++ == 0) bench.Shops = n; else bench.Papers = n;
                 break;
         }
     }
+    if (draw != null) { Pictures.Write(bench, draw); return 0; }
+    if (pictures != null) bench.Reader = new PictureReader(pictures, noOcr ? null : new SystemTesseract(System.IO.Path.Combine(pictures, "said")),
+        letters == null ? null : new DaymanDesk.Core.PrintLetters(File.OpenRead(letters)));
     if (self) return SelfTest.Run(bench.Hidden);
     if (data.Count > 0) return data.Select(f => Datasets.Run(f, exact, bench.Show, bench.Limit, bench.Reader)).ToList().Max();
     if (print > 0)

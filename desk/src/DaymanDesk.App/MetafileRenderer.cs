@@ -52,6 +52,33 @@ static class MetafileRenderer
         finally { DeleteEnhMetaFile(meta); }
     }
 
+    /// <summary>A picture file of an XPS page (JPEG, TIFF, BMP) in black and white; null when Windows cannot read it.</summary>
+    public static MonoBitmap? Picture(byte[] file)
+    {
+        try
+        {
+            using var from = new System.Drawing.Bitmap(new MemoryStream(file));
+            if ((long)from.Width * from.Height > 4 * MaxPixels) return null;
+            using var bmp = new System.Drawing.Bitmap(from.Width, from.Height, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+            using (var g = System.Drawing.Graphics.FromImage(bmp))
+            {
+                g.Clear(System.Drawing.Color.White);
+                g.DrawImage(from, new System.Drawing.Rectangle(0, 0, bmp.Width, bmp.Height), 0, 0, from.Width, from.Height, System.Drawing.GraphicsUnit.Pixel);
+            }
+            var bits = bmp.LockBits(new System.Drawing.Rectangle(0, 0, bmp.Width, bmp.Height), System.Drawing.Imaging.ImageLockMode.ReadOnly, bmp.PixelFormat);
+            var o = new MonoBitmap(bmp.Width, bmp.Height);
+            var row = new byte[bmp.Width * 4];
+            for (int y = 0; y < bmp.Height; y++)
+            {
+                Marshal.Copy(new IntPtr(bits.Scan0.ToInt64() + (long)y * bits.Stride), row, 0, row.Length);
+                for (int x = 0; x < bmp.Width; x++) if ((row[x * 4] * 11 + row[x * 4 + 1] * 59 + row[x * 4 + 2] * 30) / 100 < 128) o.Pixels[y * bmp.Width + x] = 1;
+            }
+            bmp.UnlockBits(bits);
+            return o;
+        }
+        catch (Exception ex) when (ex is ArgumentException or ExternalException or OutOfMemoryException) { return null; } // GDI+ says «out of memory» for a file it does not know
+    }
+
     static int Round(double v) => (int)Math.Round(v);
 
     static MonoBitmap? Play(IntPtr meta, int w, int h, RECT to)
