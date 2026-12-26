@@ -1,6 +1,6 @@
 # The letters network (`Core/Capture/letters.bin`)
 
-Reads one piece of printed text (Arabic, English, both kinds of digits) 32 dots high. About 285,000 weights, one byte each. Made only
+Reads one piece of printed text (Arabic, English, both kinds of digits) 32 dots high. About 285,000 weights (letters.bin of today; train.json holds the next, larger ones), one byte each. Made only
 from open fonts (OFL) and invented text; no receipt of any shop was used. To make it again (two CPU cores, some hours):
 
 1. `npm pack @fontsource/<name>` for the fonts, unpacked under `fs/<name>`; `python fonts.py` joins their Arabic and Latin parts into `fonts/`.

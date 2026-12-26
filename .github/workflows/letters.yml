@@ -1,0 +1,52 @@
+name: letters
+
+# Trains the network that reads a picture's letters (desk/tests/ReceiptLab/pictures/letters), on open fonts and invented text only.
+# It starts when letters/train.json changes; the result is taken from the run by hand and measured before it goes into the program.
+
+on:
+  push:
+    branches: [desk3]
+    paths: ['desk/tests/ReceiptLab/pictures/letters/train.json']
+
+permissions:
+  contents: read
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [wide, deep]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools and fonts
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq fonts-liberation fonts-dejavu fonts-freefont-ttf libraqm0 > /dev/null
+          python3 -m venv ve && ve/bin/pip install -q torch --index-url https://download.pytorch.org/whl/cpu && ve/bin/pip install -q numpy pillow fonttools brotli python-bidi wordfreq
+          cd desk/tests/ReceiptLab/pictures/letters && mkdir -p fs fonts held
+          for p in $(cat fonts.txt); do npm pack -s "@fontsource/$p@6.0.0" > /dev/null && mkdir -p fs/$p && tar -xzf fontsource-$p-*.tgz -C fs/$p || echo "no $p"; done
+          $GITHUB_WORKSPACE/ve/bin/python fonts.py | awk '{print $NF}' | sort | uniq -c
+          for h in tajawal ibm-plex-sans-arabic noto-kufi-arabic roboto-mono; do mv fonts/$h-* held/; done
+          grep -m1 "model name" /proc/cpuinfo; grep -o -m1 -w "avx512_bf16\|amx_bf16" /proc/cpuinfo | head -1; nproc; free -g | sed -n 2p
+      - name: Paint
+        run: |
+          cd desk/tests/ReceiptLab/pictures/letters
+          sed -i 's/mp.Pool(2)/mp.Pool(4)/' paint.py
+          for i in 1 2 3 4 5 6; do $GITHUB_WORKSPACE/ve/bin/python paint.py p$i 150000 $((100+i)) fonts; done
+          $GITHUB_WORKSPACE/ve/bin/python paint.py v 8000 77 held
+      - name: Train
+        run: |
+          cd desk/tests/ReceiptLab/pictures/letters
+          $GITHUB_WORKSPACE/ve/bin/python -c "import json;print(json.dumps(json.load(open('train.json'))['${{ matrix.name }}']))" > /tmp/a.json
+          $GITHUB_WORKSPACE/ve/bin/python train.py "$(cat /tmp/a.json)"
+          $GITHUB_WORKSPACE/ve/bin/python score.py net.pt v 0 | head -5
+          $GITHUB_WORKSPACE/ve/bin/python export.py net.pt letters-${{ matrix.name }}.bin
+          echo "BEGIN64"; base64 -w 4000 letters-${{ matrix.name }}.bin; echo "END64"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: letters-${{ matrix.name }}
+          path: |
+            desk/tests/ReceiptLab/pictures/letters/letters-*.bin
+            desk/tests/ReceiptLab/pictures/letters/net.pt

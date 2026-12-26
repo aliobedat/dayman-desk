@@ -56,7 +56,7 @@ def text(r):
     def aw(): return wa[min(len(wa)-1,int(r.random()**2.2*len(wa)))]
     def ew():
         w=we[min(len(we)-1,int(r.random()**2*len(we)))]; return r.choice([w.capitalize(),w.capitalize(),w.upper(),w])
-    ar=r.random()<.5
+    ar=r.random()<.45
     k=r.random()
     if k<.42: s=digits(r,ar)
     elif k<.42: s=''.join(r.choice('ABCDEFGHJKLMNPQRSTUVWXYZ') for _ in range(r.randrange(1,4)))+r.choice(['','-','/','#',' '])+''.join(r.choice('0123456789') for _ in range(r.randrange(2,9)))
@@ -72,6 +72,11 @@ def text(r):
         q=digits(r,ar); a=r.random()<.65; w=r.choice(voc_ar) if a and r.random()<.6 else aw() if a else ew()
         s=r.choice([f'{w}: {q}',f'{w} {q}',f'{q} {r.choice(CUR)}',f'{r.choice(CUR)} {q}',f'{w} : {q}',f'{q} x {digits(r,ar)}',f'{w} {r.randrange(1,20)}%',f'{q} {w}',f'x{q}',f'{w}.',f'{w} -'])
     else: s=''.join(r.choice(CHARS) for _ in range(r.randrange(1,10)))
+    if r.random()<.10:  # an amount with its currency or an «x» glued to it: «1,000IQD», «LE٤٧٫٥٠», «3x»
+        q=digits(r,ar); c=r.choice(CUR+['x','X','x','%','*']); s=r.choice([q+c,c+q,q+' '+c,c+' '+q,f'{r.randrange(1,30)}x {q}',f'{q} x{r.randrange(1,30)}',f'{q} x {r.randrange(1,30)}'])
+    if r.random()<.06 and re.search('[ء-ي]{4}',s):  # «المجمـــــوع»
+        at=[i for i in range(1,len(s)) if s[i-1] in 'بتثجحخسشصضطظعغفقكلمنهيئ' and s[i] in 'بتثجحخسشصضطظعغفقكلمنهيئاوردذزةىآأإ']
+        if at: i=r.choice(at); s=s[:i]+'ـ'*r.randrange(1,9)+s[i:]
     if r.random()<.09: s=s+r.choice([':',' :','.','-','*'])
     if r.random()<.03: s=r.choice(['(','*','#','- '])+s
     if r.random()<.02: s='('+s+')'
@@ -93,7 +98,7 @@ def paint(r,s,fonts):
     t=target(s,rtl)
     if not t or len(t)>60: return None
     mode=r.choices(['mono','thr','drawn','dith','half'],[.25,.35,.25,.04,.11])[0]
-    size=r.choice([r.uniform(12,20),r.uniform(13,24),r.uniform(16,30),r.uniform(22,44)]); zoom=3 if mode=='drawn' else 1
+    size=r.choice([r.uniform(12,20),r.uniform(14,24),r.uniform(16,30),r.uniform(16,30),r.uniform(22,46)]); zoom=3 if mode=='drawn' else 1
     if mode=='half': size=r.uniform(12,24)
     size=max(12,round(size*zoom)) if mode!='half' else round(size)
     ft=font(f[0],size); kw=dict(direction='rtl' if rtl else 'ltr'); 

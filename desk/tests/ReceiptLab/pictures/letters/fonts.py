@@ -1,4 +1,5 @@
 import glob,os,sys
+# Joins the Arabic and Latin parts of the font packages under fs/ into fonts/
 from fontTools.ttLib import TTFont
 from fontTools import merge
 for d in sorted(os.listdir('fs')):
