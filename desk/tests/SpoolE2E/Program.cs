@@ -42,7 +42,7 @@ static partial class Program
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         if (Environment.GetEnvironmentVariable("CI") != "true") { Console.WriteLine("CI only"); return 2; }
         if (args[0] == "setup") return SetupRun(Path.GetFullPath(args[1]));
-        if (args[0] == "stress") return Stress(Path.GetFullPath(args[1]));
+        if (args[0] is "stress" or "busy") return Stress(Path.GetFullPath(args[1]), args[0] == "busy");
         if (args[0] == "probe") return Probe();
         if (args[0] == "hold") return Hold();
         if (args[0] == "bursts") return Bursts(Path.GetFullPath(args[1]), int.Parse(args[2]));
