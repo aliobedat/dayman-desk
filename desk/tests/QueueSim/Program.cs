@@ -47,6 +47,7 @@ if (a[1] > 0) SpoolNative.Freeze = () => { lock (random) return random.Next(1000
 
 string dir = Directory.CreateTempSubdirectory().FullName;
 var cfg = new ConfigStore(Path.Combine(dir, "config.json"));
+cfg.Update(c => c.ReceiptPrinters.Add("Till")); // the owner's yes
 var log = new RollingLog(dir);
 var lane = new BlockingCollection<SpoolJob>();
 var reads = new ConcurrentDictionary<string, int>();

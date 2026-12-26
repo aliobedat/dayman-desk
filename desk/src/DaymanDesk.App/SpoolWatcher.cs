@@ -525,16 +525,30 @@ sealed class SpoolWatcher : IDisposable
         return (went || mine.Position > me!.Position) && waiting.All(j => j.Position > mine.Position);
     }
 
-    /// <summary>The program stops: the slips that wait would wait for ever.</summary>
+    /// <summary>
+    /// The program stops: the slips that wait would wait for ever, and nobody would watch over those let go (a till's open document could
+    /// still go before one). Only what is on the printer comes out.
+    /// </summary>
     void TakeBack(PrinterQueue q)
     {
-        List<QueuedSlip> waiting;
+        List<QueuedSlip> back = new();
         lock (q.Lock)
         {
-            waiting = q.Slips.Values.Where(s => !s.Free).ToList();
-            foreach (var s in waiting) { q.Slips.Remove(s.Id); s.Lost = "the program stops"; if (q.Handle != IntPtr.Zero) SpoolNative.Delete(q.Handle, s.Id); }
+            if (q.Handle == IntPtr.Zero || q.Slips.Count == 0) return;
+            try
+            {
+                foreach (var j in SpoolNative.Jobs(q.Handle))
+                {
+                    if (!q.Slips.TryGetValue(j.Id, out var s) || j.Has(SpoolNative.Printing | SpoolNative.Printed | SpoolNative.Complete)) continue;
+                    SpoolNative.Delete(q.Handle, j.Id);
+                    q.Slips.Remove(j.Id);
+                    s.Lost = "the program stops";
+                    back.Add(s);
+                }
+            }
+            catch (Win32Exception) { } // the watchdog cleans up
         }
-        foreach (var s in waiting) if (s.Told) Lost(s.Receipt);
+        foreach (var s in back) if (s.Told) Lost(s.Receipt);
     }
 
     void Lost(SpoolJob receipt)
@@ -568,16 +582,14 @@ sealed class SpoolWatcher : IDisposable
     }
 
     /// <summary>
-    /// At start: jobs that printed while the program was closed are not read (removed unless the shop keeps its jobs), and a
-    /// waiting receipt that has its slip behind it already is not read twice.
+    /// At start: jobs that printed while the program was closed are not read (removed unless the shop keeps its jobs). Slips that a
+    /// killed program left waiting go: a receipt that has not printed yet is read again and gets its slip, the same one, watched over.
     /// </summary>
     static void SkipOld(PrinterQueue q, List<SpoolNative.Job> jobs)
     {
-        // A slip that still waited when the program was killed: its receipt gets it again below, if it is not printed yet.
-        foreach (var old in jobs.Where(j => j.Ours && j.Has(SpoolNative.Paused)).ToList()) { SpoolNative.Delete(q.Handle, old.Id); jobs.Remove(old); }
+        foreach (var old in jobs.Where(j => j.Ours && !j.Has(SpoolNative.Printing | SpoolNative.Printed | SpoolNative.Complete)).ToList()) { SpoolNative.Delete(q.Handle, old.Id); jobs.Remove(old); }
         lock (q.Lock)
-            for (int i = 0; i < jobs.Count; i++)
-                if (q.Jobs.TryGetValue(jobs[i].Id, out var k) && (jobs[i].Finished || (i + 1 < jobs.Count && jobs[i + 1].Ours))) k.Read = true;
+            foreach (var j in jobs) if (j.Finished && q.Jobs.TryGetValue(j.Id, out var k)) k.Read = true;
     }
 
     /// <summary>
