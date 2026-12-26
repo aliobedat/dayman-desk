@@ -258,7 +258,7 @@ public static class PictureText
             if (word.Any(IsArabic) && word.Any(c => c is >= '0' and <= '9')) return true;
         }
         for (int i = 1; i + 3 < s.Length; i++)
-            if (s[i] == ' ' && char.IsDigit(s[i - 1]) && char.IsDigit(s[i + 1]) && char.IsDigit(s[i + 2]) && char.IsDigit(s[i + 3]) && (i + 4 == s.Length || !char.IsDigit(s[i + 4]) && s[i + 4] != ':')) return true;
+            if (s[i] == ' ' && char.IsDigit(s[i - 1]) && char.IsDigit(s[i + 1]) && char.IsDigit(s[i + 2]) && char.IsDigit(s[i + 3]) && !s.Skip(i + 4).SkipWhile(char.IsDigit).Take(1).Any(c => c is ':' or '/' or '-' or '.')) return true;
         return false;
     }
 
@@ -363,6 +363,17 @@ public static class PictureText
             best.Bottom = Middle(best.Spots, x => x.Bottom);
         }
         foreach (var r in rows) { r.Top = r.Spots.Min(x => Math.Max(x.Top, r.Top - 0.5 * usual)); r.Bottom = r.Spots.Max(x => Math.Min(x.Bottom, r.Bottom + 0.4 * usual)); }
+        // A letter that hangs under the line («ر», «و») began a row of its own: it stands in a gap of the row it hangs from.
+        foreach (var r in rows.Where(r => r.Spots.Count <= 3).ToList())
+        {
+            var home = rows.Where(o => o != r && o.Spots.Count >= 3 * r.Spots.Count && Math.Min(o.Bottom, r.Bottom) - Math.Max(o.Top, r.Top) + 1 >= 0.35 * (r.Bottom - r.Top + 1)
+                    && r.Spots.All(s => !o.Spots.Any(t => Math.Min(s.Right, t.Right) - Math.Max(s.Left, t.Left) + 1 > 0.4 * Math.Min(s.Wide, t.Wide)))
+                    && r.Spots.All(s => o.Spots.Any(t => Math.Max(t.Left - s.Right, s.Left - t.Right) < usual)))
+                .OrderByDescending(o => Math.Min(o.Bottom, r.Bottom) - Math.Max(o.Top, r.Top)).FirstOrDefault();
+            if (home == null) continue;
+            home.Spots.AddRange(r.Spots);
+            rows.Remove(r);
+        }
         foreach (var s in spots.Where(s => s.High < 0.55 * usual))
         {
             Row? best = null;

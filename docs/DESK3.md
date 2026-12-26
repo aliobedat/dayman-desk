@@ -81,8 +81,8 @@ total word in any of the lexicon's languages. Against: words for subtotal, tax, 
 - `CodeReader` decodes QR, Code 128 and Code 39 (bitmap, drawn squares, ESC/POS commands). Text for `TaxCodes` only: no link is opened, and a
   code alone never makes a sale. The JoFotara layout is not published: a real one is needed.
 - `SmartReader.Meet`: a new design of the shop is adopted after three certain sales with its name, printed that minute, with a growing number.
-- Measured on 60 invented shops and fonts never used in development (720 pictures): right 23.8% before, 61.0% now; wrong among the certain
-  9.8% before, 0.53% now. With perfect letters the reader itself reaches about 91% on such shops (`-truth`): the rest is the letters.
+- Measured on 60 invented shops and fonts never used in development (720 pictures): right 23.8% before, about 60% now; wrong among the certain
+  9.8% before, 0.3 to 0.5% now. With perfect letters the reader itself reaches about 91% on such shops (`-truth`): the rest is the letters.
 - PaddleOCR (PP-OCRv5 Arabic) against ours on the same pieces: Latin numbers 100 / 96.6%, Arabic words 52 / 79%, Arabic digits 41 / 75%. Not taken.
 - Weak: Arabic digits, pale print, letters the printer doubles.
 
