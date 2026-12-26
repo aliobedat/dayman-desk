@@ -54,3 +54,12 @@ for name in sys.argv[1:]:
     for n in texts[:2]:
         body = z.read(n)
         print("  text file", shape(n), len(body), "looks like", repr(shape(body[:300].decode("utf-8", "replace"))))
+
+# Do lines of one receipt stand in more than one part? (Its file is named after the receipt.)
+who = {}
+for part in ("train", "val", "test"):
+    urllib.request.urlretrieve(base + f"OCR/{part}.zip", "/tmp/b.zip")
+    who[part] = collections.Counter(re.sub(r"_[^_]*_\d+\.jpg$", "", n.rsplit("/", 1)[-1]) for n in zipfile.ZipFile("/tmp/b.zip").namelist() if n.endswith(".jpg"))
+    print("OCR", part, "lines", sum(who[part].values()), "receipts", len(who[part]))
+for a, b in (("test", "train"), ("val", "train"), ("test", "val")):
+    print(f"lines of {a} from a receipt that is in {b} too: {sum(n for k, n in who[a].items() if k in who[b]) / sum(who[a].values()):.0%}")
