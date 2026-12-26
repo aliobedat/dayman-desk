@@ -197,3 +197,21 @@ All old tests green. The receipt lab: right, unsure and wrong counts on generate
 currencies, layouts, noise) and on public real-receipt sets, fetched on the runner and never stored here. End to end on
 real Windows: install from the named setup, print, read, slip after its receipt, kill Desk and keep printing, uninstall
 and find the PC as it was.
+
+## Which sale is it (26 Dec 2026, evening)
+
+- A bare «NO 53430» in the next column of another number's row («الكاشير») is open: it counts once it grew over papers, never while it stays.
+- `SmartReader.OwnNames` (**off**, lab switch `-own`; Ali decides): a sale with a proven total and its printed minute, whose number is in
+  doubt, goes by the program's own mark (`NumberReader.Named`). The number as read, right or wrong, is kept (`SeenPaper.Raw`): a till
+  prints the same dots again, so a reprint with a new time is known by it. A sale of the same amount on the same day gets a mark only when a
+  number read without doubt grew since; else no QR. The total alone never names a sale.
+- New shops nobody looked at (seed 7001, 60 x 12, held fonts, both readers): 70.5% to 84.5% right, 1 wrong before and after; a first QR
+  within 2 sales in 60% and 92% of the shops. Shapes (seed 9001): 47.4% and 65.4%. Text, 1000 x 20: 91.0% and about 92.8%, 15 and 16 wrong.
+- Open: a sale entered by hand at the cashier's with its printed number is another name for the server than the mark. Two customers
+  with the same things in one minute may share one QR. A paper without any number, reprinted with a new time, is a new sale (as before).
+- The bench reports by shop: first QR by the 1st, 2nd, 5th, 10th sale, whether it works from there on, and why shops had none.
+- Windows Server 2022: a slip needs 35 to 50 ms; a printer that swallows a paper sooner, with another right behind it, leaves none
+  (`bursts`: text, at once, 0 ms apart). The slip is then held back, never misplaced; the log says the times. The «Q?» was the
+  test's own eye: it scanned on the thread that watches the queue.
+- CORU / ReceiptSense: photos of paper (2253 x 3840, grey), not a till's dots. Its card says CC BY 4.0 and MIT at once. 83% of its test lines
+  come from receipts that are in its training part, and no shop is named. Not used.
