@@ -2,3 +2,4 @@ bin/
 obj/
 desk/publish/
 *.user
+__pycache__/
