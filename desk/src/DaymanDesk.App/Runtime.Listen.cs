@@ -49,6 +49,7 @@ sealed partial class Runtime
         if (_exited) return;
         Cfg.Update(c => { c.RestoredAtExit = false; c.OwnerExited = false; });
         Queues.Start();
+        _ = Task.Run(() => { try { PictureText.Warm(); } catch (Exception ex) { Log.Warn("letters: " + ex.GetType().Name); } });
         if (Cfg.Read(c => c.Shapes.Count > 0)) _ = Task.Run(() =>
         {
             try { while (!_fonts.Value.Prepare(TimeSpan.FromMilliseconds(200))) Thread.Sleep(100); }

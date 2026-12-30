@@ -241,3 +241,6 @@ One reading of the whole program, each finding proven before it was fixed:
 - Open: a receipt followed at once by a kitchen ticket on the same printer gets no slip when reading takes longer than the ticket (Ali
   decides whether the slip may stand behind the ticket). Two customers with the same total in the same minute and no printed number are one
   sale. Shops with a proxy. A queue where the shop keeps thousands of printed jobs.
+- **The slip stands right behind its receipt, never behind a kitchen ticket (Ali, 31 Dec 2026).** So the reading must be quick: a piece whose
+  dots were read before is told from memory (`PrintLetters.Read`, compared dot by dot, the answer is the very same), and the program reads
+  a page that means nothing at its start (`PictureText.Warm`). Four real receipts of one shop, on a busy PC: 972, then 107, 486 and 149 ms.

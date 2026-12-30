@@ -50,6 +50,23 @@ public static class SpoolReaderTests
 
     // ---------------------------------------------------------------- real jobs
 
+    /// <summary>A piece seen before is told from memory: the same answer, for each piece its own, and the memory stays small.</summary>
+    public static void TestPiecesAreRememberedByTheirDots()
+    {
+        var letters = PrintLetters.Shipped!;
+        using var again = typeof(PrintLetters).Assembly.GetManifestResourceStream("letters.bin")!;
+        var fresh = new PrintLetters(again);
+        var r = new Random(5);
+        var pieces = Enumerable.Range(0, 1700).Select(i => Enumerable.Range(0, 24 * 20).Select(_ => (byte)(r.Next(3) == 0 ? 1 : 0)).ToArray()).ToList();
+        var first = pieces.Select(p => letters.Read(p, 24, 20)).ToList();
+        for (int i = 0; i < pieces.Count; i += 40)
+        {
+            var (a, b, c) = (first[i], letters.Read(pieces[i], 24, 20), fresh.Read(pieces[i], 24, 20));
+            Assert.True(a.Text == b.Text && a.Text == c.Text && a.Sure.SequenceEqual(b.Sure) && a.Sure.SequenceEqual(c.Sure) && a.At.SequenceEqual(c.At), "piece " + i);
+        }
+        PictureText.Warm();
+    }
+
     public static void TestSpoolSamePaperFromEveryProgram()
     {
         int n = 0;

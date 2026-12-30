@@ -92,6 +92,46 @@ public sealed class PrintLetters
     /// <summary>ink: 1 for a black dot, 0 for white, row by row. The whole height is the band of the printed row.</summary>
     public Said Read(byte[] ink, int width, int height)
     {
+        // A till prints its name, its labels and its items in the same dots on every receipt: read once, remembered.
+        var key = new Dots(ink, width, height);
+        lock (_known) if (_known.TryGetValue(key, out var k)) { k.Used = ++_reads; return k.Said; }
+        var said = Look(ink, width, height);
+        lock (_known)
+        {
+            if (_known.Count >= MostKnown)
+            {
+                long half = _known.Values.Select(v => v.Used).OrderBy(u => u).ElementAt(_known.Count / 2);
+                foreach (var old in _known.Where(p => p.Value.Used <= half).Select(p => p.Key).ToList()) _known.Remove(old);
+            }
+            _known[key] = new Known { Said = said, Used = ++_reads };
+        }
+        return said;
+    }
+
+    /// <summary>Pieces remembered: some receipts' worth, two or three megabytes.</summary>
+    const int MostKnown = 1500;
+    readonly Dictionary<Dots, Known> _known = new();
+    long _reads;
+    sealed class Known { public Said Said; public long Used; }
+
+    /// <summary>A piece by its very dots, eight to a byte: compared whole, never by a hash alone.</summary>
+    readonly struct Dots : IEquatable<Dots>
+    {
+        readonly byte[] _bits;
+        readonly int _w, _h, _hash;
+        public Dots(byte[] ink, int w, int h)
+        {
+            (_w, _h, _bits) = (w, h, new byte[(ink.Length + 7) / 8]);
+            for (int i = 0; i < ink.Length; i++) if (ink[i] != 0) _bits[i >> 3] |= (byte)(1 << (i & 7));
+            unchecked { int x = w * 397 ^ h; foreach (byte b in _bits) x = x * 16777619 ^ b; _hash = x; }
+        }
+        public bool Equals(Dots o) => _w == o._w && _h == o._h && _hash == o._hash && _bits.AsSpan().SequenceEqual(o._bits);
+        public override bool Equals(object? o) => o is Dots d && Equals(d);
+        public override int GetHashCode() => _hash;
+    }
+
+    Said Look(byte[] ink, int width, int height)
+    {
         (ink, width, height) = Single(ink, width, height);
         int w = Math.Max(4, (int)Math.Round((double)width * High / height)), full = w + 8 + (w & 1);
         var x = new float[High * full];

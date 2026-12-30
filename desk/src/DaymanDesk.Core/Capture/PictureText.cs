@@ -79,6 +79,14 @@ public static class PictureText
         return new ReceiptPage(runs, "ocr", exact: false, image.Width, codes) { Digits = numbers };
     }
 
+    /// <summary>Reads a few shapes that mean nothing, so that the first receipt of the day does not wait for the program to get ready.</summary>
+    public static void Warm()
+    {
+        var m = new MonoBitmap(200, 60);
+        for (int y = 20; y < 44; y++) for (int i = 0; i < 8; i++) for (int x = 0; x < 10; x++) if (x < 3 || y < 23 || (i + y) % 7 == 0) m.Pixels[y * 200 + 10 + i * 16 + x] = 1;
+        Read(m);
+    }
+
     /// <summary>Every shape as tall as a digit that stands among the digits was read as something, and none holds two digits read as one.</summary>
     static bool Whole(Piece p, PrintLetters.Said said)
     {
