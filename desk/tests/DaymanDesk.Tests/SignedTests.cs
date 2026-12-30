@@ -113,6 +113,7 @@ public static class SignedTests
         Assert.Equal(2L, new ConfigStore(rig.CfgPath).Current.NextSeq, "seq persisted");
 
         // A reprint prints the same QR; the next invoice the next seq.
+        rig.Now = rig.Now.AddMinutes(1);
         await rig.Agent.ProcessJobAsync(Receipt(), 5, 2);
         Assert.Equal(url, UrlIn(rig.Printed[1]), "reprint: same QR");
         Assert.Equal(1L, rig.Bodies("/receipt")[1].GetProperty("seq").GetInt64(), "reprint: same seq");

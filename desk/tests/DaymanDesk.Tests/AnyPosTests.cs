@@ -969,6 +969,7 @@ public static class AnyPosTests
         Assert.True(!bad.Registered && bad.Status.Contains("QR المطبوع لا يعمل"), bad.Status);
         // Empty pool: as before (the receipt waits for /receipt, then prints the server's code).
         rig.Ocr.Read = _ => OcrReceipt;
+        rig.Now = rig.Now.AddMinutes(1);
         var later = await rig.Agent.ProcessJobAsync(Receipts.Raster(), 5, 5);
         Assert.True(later.Registered && later.QrPrinted, later.Status);
         Assert.Equal(3, rig.Printed.Count, "slip after the OCR");

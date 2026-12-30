@@ -231,7 +231,7 @@ and find the PC as it was.
 One reading of the whole program, each finding proven before it was fixed:
 - **Two copies.** A POS that prints two copies as two jobs got a slip behind each (one code). Now one sale has one slip: the same sale on the
   same printer within 30 s (`DeskAgent.IsCopy`). If the copy went before the first one's slip, the slip goes behind the copy. Later than
-  that it is a reprint someone asked for: the same code again. In 2.x a second copy still gets its slip.
+  that it is a reprint someone asked for: the same code again. A shop still on ports has the same rule for a copy that reads the same.
 - **A receipt printed twice by us (2.x path, network printer).** A connection that broke in the middle sent the whole job again through the
   spooler. A job of which a part was printed is never sent again (`PartlySentException`); a stalled printer is waited for a minute.
 - **After midnight** a reprint of a sale before midnight got a second code. It gets its own (`RegisterAsync`, until 05:00).

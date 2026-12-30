@@ -555,7 +555,7 @@ public sealed partial class DeskAgent
         }
         bool paired = _cfg.Current.Paired;
         // A kitchen or order ticket is not a receipt: not counted at all.
-        if (!rec.NonReceipt) Count(c =>
+        if (!rec.NonReceipt && !rec.Copy) Count(c =>
         {
             c.TodayReceipts++;
             if (rec.Registered) c.TodayRegistered++;
@@ -989,6 +989,21 @@ public sealed partial class DeskAgent
             string before = _now().AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + invoiceKey.Substring(10);
             if (_cfg.Read(c => !c.PrintedCodes.ContainsKey(invoiceKey) && c.PrintedCodes.ContainsKey(before))) invoiceKey = before;
         }
+        // A shop still on ports (Desk 3 has its own, per printer: IsCopy): the POS's second copy prints no second slip.
+        if (!sale.OwnPage && instant == null && _lastSold.Key == invoiceKey && (_now() - _lastSold.At).Duration() <= CopyWindow)
+        {
+            rec.Copy = rec.Registered = true;
+            rec.Status = "نسخة ثانية من الفاتورة نفسها: كودها مع الأولى";
+            return;
+        }
+        try { await RegisterOnceAsync(sale, rec, instant, cfg, invoiceKey).ConfigureAwait(false); }
+        finally { if (!sale.OwnPage && rec.QrPrinted && rec.Status.StartsWith("QR مطبوع", StringComparison.Ordinal)) _lastSold = (invoiceKey, _now()); }
+    }
+
+    (string Key, DateTimeOffset At) _lastSold = ("", default);
+
+    async Task RegisterOnceAsync(Sale sale, ReceiptRecord rec, Instant? instant, DeskConfig cfg, string invoiceKey)
+    {
         // The server's amount bounds (lib/desk.ts: DELIVERY_MIN_FILS to PURCHASE_MAX_FILS): outside them no pool code
         // is printed; /receipt answers 422 and the receipt gets no QR, as before.
         bool inRange = sale.Total >= MinAmount && sale.Total <= MaxAmount;

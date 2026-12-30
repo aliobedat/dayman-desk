@@ -84,6 +84,11 @@ public static class PoolTests
         rig.Online();
         await rig.Agent.ProcessJobAsync(Receipt(), 5, 1);
         rig.Online(already: true);
+        // The POS's second copy, right behind it: one sale, one slip.
+        var copy = await rig.Agent.ProcessJobAsync(Receipt(), 5, 1);
+        Assert.True(copy.Copy && rig.Printed.Count == 1, copy.Status);
+        Assert.Equal(1, rig.Cfg.Current.TodayReceipts, "one receipt");
+        rig.Now = rig.Now.AddMinutes(1);
         var rec = await rig.Agent.ProcessJobAsync(Receipt(), 5, 1);
         Assert.Equal(2, rig.Printed.Count, "two slips");
         Assert.True(SlipHas(rig.Printed[1], Base + A), "the same code again");
