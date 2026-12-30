@@ -56,6 +56,8 @@ public sealed class ApiResult<T>
     public bool Ok => Status >= 200 && Status < 300;
     /// <summary>Worth retrying later: not reached, timeout, rate limited or a server error.</summary>
     public bool Transient => Status == 0 || Status == 408 || Status == 429 || Status >= 500;
+    /// <summary>A refusal without our own error word: a filter, a captive portal or a server being changed said it, not Dayman. No receipt is lost to it.</summary>
+    public bool NotOurs { get; init; }
     /// <summary>The device token is missing, wrong or revoked: the program is no longer paired.</summary>
     public bool Unauthorized => Status == 401;
 
@@ -133,7 +135,7 @@ public sealed class DeskApiClient
             }
             catch (JsonException) { }
             if (retry == null && res.Headers.RetryAfter?.Delta is TimeSpan d) retry = (int)d.TotalSeconds;
-            return new ApiResult<T> { Status = status, Error = error ?? res.StatusCode.ToString(), Message = message, RetryAfterSeconds = retry };
+            return new ApiResult<T> { Status = status, Error = error ?? res.StatusCode.ToString(), NotOurs = error == null && status is >= 300 and < 500 and not 401, Message = message, RetryAfterSeconds = retry };
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {

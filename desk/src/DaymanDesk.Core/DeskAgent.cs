@@ -24,6 +24,8 @@ public sealed class ReceiptRecord
     public bool Unsure { get; set; }
     /// <summary>Desk 3: it came from a printer the owner has not confirmed: only shown to him, nothing of it is kept or sent.</summary>
     public bool Unconfirmed { get; set; }
+    /// <summary>Desk 3: the POS's second copy of the sale before it: its QR is with the first.</summary>
+    public bool Copy { get; set; }
     /// <summary>Desk 3: why this receipt got no QR (Missed), null when it did or needed none.</summary>
     public string? Missed { get; set; }
     /// <summary>Desk 3: the paper's text with places and what the reader said of it, while this record lives (never stored).</summary>
@@ -949,6 +951,8 @@ public sealed partial class DeskAgent
         public string InvoiceNo { get => _invoiceNo; init => _invoiceNo = DeskSigner.NormalizeInvoice(value); }
         readonly string _invoiceNo = "";
         public decimal Total { get; init; }
+        /// <summary>The day and minute the paper shows, when it shows one.</summary>
+        public DateTime? Printed { get; init; }
         /// <summary>"text" or "image", as /receipt wants it.</summary>
         public string Kind { get; init; } = "";
         /// <summary>For a report when the server refuses it: never the receipt's content.</summary>
@@ -979,6 +983,12 @@ public sealed partial class DeskAgent
         // WO-118: the amount (fils) is part of the key: another receipt with a reused or misread number never gets this one's code.
         string invoiceKey = _now().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "|" + sale.InvoiceNo + "|"
             + ((long)Math.Round(sale.Total * 1000m, MidpointRounding.AwayFromZero)).ToString(CultureInfo.InvariantCulture);
+        // Before five in the morning a paper may be the reprint of a sale before midnight: that one's code, never a second one.
+        if (_now().Hour < 5 && sale.Printed?.Date != _now().Date)
+        {
+            string before = _now().AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + invoiceKey.Substring(10);
+            if (_cfg.Read(c => !c.PrintedCodes.ContainsKey(invoiceKey) && c.PrintedCodes.ContainsKey(before))) invoiceKey = before;
+        }
         // The server's amount bounds (lib/desk.ts: DELIVERY_MIN_FILS to PURCHASE_MAX_FILS): outside them no pool code
         // is printed; /receipt answers 422 and the receipt gets no QR, as before.
         bool inRange = sale.Total >= MinAmount && sale.Total <= MaxAmount;
@@ -1048,7 +1058,7 @@ public sealed partial class DeskAgent
             rec.Status = "أُلغي ربط الجهاز: بلا QR";
             return;
         }
-        if (res.Transient)
+        if (res.Transient || res.NotOurs)
         {
             _queue.Enqueue("receipt", req, OwnerOf(sale.Token));
             if (res.Status == 429) SetProblem(Problems.RateLimited); else SetOffline();
@@ -1283,7 +1293,7 @@ public sealed partial class DeskAgent
             Refused(sale.Token, res.Error);
             rec.Status = "أُلغي ربط الجهاز: QR هذه الفاتورة لا يعمل";
         }
-        else if (res.Transient)
+        else if (res.Transient || res.NotOurs)
         {
             // The printed code stays this receipt's: the queue binds it when the server answers again.
             _queue.Enqueue("receipt", req, OwnerOf(sale.Token));
@@ -1778,7 +1788,7 @@ public sealed partial class DeskAgent
     }
 
     /// <summary>A slip that had its place did not come out: its receipt was registered, its customer has no QR.</summary>
-    public void SlipLost() => Count(c =>
+    void SlipLost() => Count(c =>
     {
         c.TodayQr = Math.Max(0, c.TodayQr - 1);
         Add(c, Missed.Late);
@@ -1936,7 +1946,7 @@ public sealed partial class DeskAgent
                     var req = JsonSerializer.Deserialize<ReceiptRequest>(item.Payload, DeskApiClient.Json);
                     if (req == null) return SendOutcome.Rejected;
                     var r = await CallAsync(() => _api.ReceiptAsync(token, req)).ConfigureAwait(false);
-                    (status, ok, transient, unauthorized) = (r.Status, r.Ok, r.Transient, r.Unauthorized);
+                    (status, ok, transient, unauthorized) = (r.Status, r.Ok, r.Transient || r.NotOurs, r.Unauthorized);
                     // WO-90: another till registered this invoice first; the code printed here is void (accepted edge case).
                     if (r.Ok && req.Code != null && r.Value != null && r.Value.Code != req.Code)
                         _log.Warn("queued receipt: the invoice already had another code, the printed pool code is void");

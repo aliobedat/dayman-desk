@@ -234,6 +234,11 @@ public sealed class PassThroughServer
                 if (route.DirectHost != null)
                 {
                     try { SendDirect(route.DirectHost, route.DirectPort, data, _log); }
+                    catch (PartlySentException ex)
+                    {
+                        // A part of it is on the paper: sent whole again the customer would see his receipt twice.
+                        _log.Error($"printer {route.DirectHost}:{route.DirectPort} stopped in the middle ({ex.Message}): not sent a second time");
+                    }
                     catch (Exception ex) when (ex is SocketException or IOException or OperationCanceledException)
                     {
                         // The spooler queue on the same TCP/IP port keeps it and retries, as the POS queue would.
@@ -363,14 +368,31 @@ public sealed class PassThroughServer
     }
 
     /// <summary>Sends a whole job to a RAW TCP printer (Standard TCP/IP port 9100), as the Windows port monitor does.</summary>
+    /// <summary>A printer that takes nothing for this long is given up (ms).</summary>
+    public static int StallTimeout = 60_000;
+    const int SendBuffer = 64 * 1024;
+
+    /// <summary>The connection broke when a part of the job was on the paper already.</summary>
+    public sealed class PartlySentException : Exception { public PartlySentException(string what) : base(what) { } }
+
     public static void SendDirect(string host, int port, byte[] data, RollingLog? log = null)
     {
-        var c = new TcpClient { NoDelay = true, SendTimeout = 10_000 };
+        // (A minute, not ten seconds: changing the roll in the middle of a picture takes that long, and the rest is waited for.)
+        var c = new TcpClient { NoDelay = true, SendTimeout = StallTimeout };
         try
         {
             using (var cts = new CancellationTokenSource(ConnectTimeout))
                 c.ConnectAsync(host, port, cts.Token).AsTask().GetAwaiter().GetResult();
-            c.GetStream().Write(data, 0, data.Length);
+            const int chunk = 8 * 1024;
+            c.SendBufferSize = SendBuffer;
+            int sent = 0;
+            try
+            {
+                var s = c.GetStream();
+                for (; sent < data.Length; sent += chunk) s.Write(data, sent, Math.Min(chunk, data.Length - sent));
+            }
+            // What Windows still held was never printed; anything before that was.
+            catch (IOException ex) when (sent > SendBuffer + chunk) { throw new PartlySentException($"after {sent} of {data.Length} B: {ex.InnerException?.GetType().Name ?? ex.GetType().Name}"); }
             // WO-127: 30 s (was 5): a long dense image on a slow printer must not be reset mid-print.
             c.LingerState = new LingerOption(true, 30); // close waits until the printer has the bytes
             c.Client.Shutdown(SocketShutdown.Send);

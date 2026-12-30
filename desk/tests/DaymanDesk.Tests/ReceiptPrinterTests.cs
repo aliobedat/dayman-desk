@@ -264,6 +264,7 @@ public static class ReceiptPrinterTests
 
         rig.Offline = true;
         await rig.Paper(Receipt(1005, "1.500", "0.500", "2.000"));
+        rig.Now += TimeSpan.FromMinutes(1);
         await rig.Paper(Receipt(1005, "1.500", "0.500", "2.000"));
         Assert.Equal(rig.Slips[3].Url, rig.Slips[4].Url, "a reprint without internet");
         rig.Cfg.Update(_ => { });

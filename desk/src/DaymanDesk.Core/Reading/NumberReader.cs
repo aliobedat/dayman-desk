@@ -81,10 +81,10 @@ internal static class NumberReader
     const long MaxStep = 50;
 
     /// <summary>
-    /// A sale whose number is printed and not read for sure may go by the program's own mark of it. Off until Ali decides: it is
-    /// measured in the lab (-own).
+    /// A sale whose number is printed and not read for sure may go by the program's own mark of it (Ali, 30 Dec 2026). The lab
+    /// measures without it too (-no-own). Known: the same sale typed by the cashier with its number is another one to the server.
     /// </summary>
-    internal static bool OwnNames;
+    internal static bool OwnNames = true;
 
     public static NumberFound Read(Sheet s, ReaderMemory memory, CodeFacts codes, string content, TotalFound total, DayFound day)
     {
@@ -123,6 +123,7 @@ internal static class NumberReader
         if (before != null)
         {
             if (!before.Sure) return numbered ? f : Doubt("like a sale before that had none");
+            if (before.Made && !day.HasTime) return f; // the same things on the same day: a reprint or another customer
             // (Told only by numbers without a label, which may be the shop's own: the same sale again or another one, nobody knows.)
             if (before.Paper != content && before.Made && f.Made) return Doubt("like a sale before, at another time");
             return Name(before.No, before.Made, "the same sale as before");

@@ -247,6 +247,13 @@ static partial class Program
         foreach (var i in alone) Printed.TryRemove(i, out _); // nobody reads them
         Settle(slow);
         Expect("three receipts with the program dead", Slow, slow, string.Join(" ", alone.Select(i => "R" + i)));
+        // An antivirus takes the exe away: the task alone makes Windows stop keeping what is printed, and clears what it kept.
+        string exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "DaymanDesk", "DaymanDesk.exe");
+        File.Move(exe, exe + ".away");
+        Start("schtasks.exe", "/Run /TN \\DaymanDesk\\Watchdog");
+        Check("without the exe no printer keeps printed jobs for us", Until(60, () => Attributes().All(a => (a.Value & 0x100) == (before.TryGetValue(a.Key, out var b) ? b & 0x100 : 0))), "now " + Show(Attributes()));
+        Empty("and nothing is left in any queue");
+        File.Move(exe + ".away", exe);
         Start("schtasks.exe", "/Run /TN \\DaymanDesk\\Watchdog");
         Check("the watchdog task starts the program again", Until(90, () => Process.GetProcessesByName("DaymanDesk").Length > 0 && LogHas("start v", 2)));
         Empty("the finished jobs are gone");

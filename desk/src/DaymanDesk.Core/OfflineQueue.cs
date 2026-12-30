@@ -32,6 +32,7 @@ public sealed class OfflineQueue
     public const int MaxItems = 5000;
     public const int MaxReports = 50;
     public static readonly TimeSpan MaxAge = TimeSpan.FromDays(7);
+    public static readonly TimeSpan ClockJump = TimeSpan.FromDays(60);
     /// <summary>A flush saves after this many changes (and at its end), not after each: 5000 items are ~2 MB.</summary>
     const int SaveEvery = 25;
 
@@ -119,6 +120,8 @@ public sealed class OfflineQueue
         lock (_lock)
         {
             var cutoff = _now() - MaxAge;
+            // Months old: this PC's clock was wrong when it was sold (an empty battery says 2009). It gets its days from now.
+            foreach (var i in _items.Where(i => i.EnqueuedAt < _now() - ClockJump).ToList()) i.EnqueuedAt = _now();
             dropped = _items.Where(i => i.EnqueuedAt < cutoff).ToList();
             if (_items.RemoveAll(i => i.EnqueuedAt < cutoff) > 0) Save();
             pass = _items.ToList();

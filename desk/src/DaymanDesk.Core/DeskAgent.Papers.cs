@@ -489,7 +489,7 @@ public sealed partial class DeskAgent
         finally { placed.TrySetResult(true); }
         _log.Info($"paper: {PaperSummary(read, r)}: {(rec.QrPrinted ? "qr" : "no qr")}");
         bool paired = _cfg.Current.Paired;
-        if (!rec.NonReceipt && !rec.Unconfirmed) Count(c =>
+        if (!rec.NonReceipt && !rec.Unconfirmed && !rec.Copy) Count(c =>
         {
             c.TodayReceipts++;
             if (rec.Registered) c.TodayRegistered++;
@@ -559,18 +559,27 @@ public sealed partial class DeskAgent
             _cfg.UpdateSoon(c => c.SamplesSent++);
             rows = SampleOf(read.Page);
         }
+        bool Behind(string url, byte[] slip) => p.Place(new Slip(url, slip, r.InvoiceMade ? null : ReceiptExtractor.CleanInvoice(r.InvoiceNo ?? ""), read.Raw != null));
         if (r.Old) rec.Status = "نسخة من فاتورة سابقة: بلا QR";
+        else if (IsCopy(printer, r, Behind))
+        {
+            placed.TrySetResult(true);
+            rec.Copy = true;
+            rec.Unsure = false;
+            rec.Status = "نسخة ثانية من الفاتورة نفسها: كودها مع الأولى";
+        }
         else if (r.Certain && ReceiptExtractor.CleanInvoice(r.InvoiceNo ?? "") is { Length: > 0 and <= 40 } invoice)
         {
             lane.Unsure = 0;
             if (!cfg.QrEnabled) placed.TrySetResult(true);
             await RegisterAsync(new Sale
             {
-                InvoiceNo = invoice, Total = Math.Round(r.Total!.Value, 3), Kind = read.Wire, Summary = PaperSummary(read, r),
+                InvoiceNo = invoice, Total = Math.Round(r.Total!.Value, 3), Printed = r.PrintedTime, Kind = read.Wire, Summary = PaperSummary(read, r),
                 OwnPage = true, Quick = true, CodePage = read.CodePage, CodeTable = read.CodeTable,
                 Print = (url, slip) =>
                 {
-                    bool ok = p.Place(new Slip(url, slip, r.InvoiceMade ? null : invoice, read.Raw != null));
+                    bool ok = Behind(url, slip);
+                    if (ok) lock (_slips) _slips[printer] = new LastSlip { Sale = r, At = _now(), Url = url, Bytes = slip };
                     placed.TrySetResult(true);
                     return ok;
                 },
@@ -587,6 +596,53 @@ public sealed partial class DeskAgent
             await ReportAsync("warn", "parse_failed", PaperSummary(read, r), SampleOf(read.Page)).ConfigureAwait(false);
         }
         if (rows != null) await ReportAsync("info", "sample", PaperSummary(read, r), rows, force: true).ConfigureAwait(false);
+    }
+
+    // ---------- the POS prints two copies ----------
+
+    /// <summary>The last slip of a printer, and the copy of its receipt that came right behind it.</summary>
+    sealed class LastSlip
+    {
+        public ReadResult Sale = new();
+        public string Url = "";
+        public DateTimeOffset At;
+        public byte[] Bytes = Array.Empty<byte>();
+        public Func<string, byte[], bool>? Copy;
+    }
+
+    /// <summary>Per printer; its own lock.</summary>
+    readonly Dictionary<string, LastSlip> _slips = new();
+    /// <summary>The same sale on the same printer within this long is the POS's second copy; later it is a reprint someone asked for, and gets the same QR.</summary>
+    public static readonly TimeSpan CopyWindow = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// One sale, one slip: the paper repeats the sale that this printer's last slip was printed for. Without a printed number: its
+    /// total, and its minute or the next one (two copies may stand on both sides of a full minute, and got two codes).
+    /// </summary>
+    bool IsCopy(string printer, ReadResult r, Func<string, byte[], bool> place)
+    {
+        lock (_slips)
+        {
+            if (!_slips.TryGetValue(printer, out var last) || r.Total == null || r.Total != last.Sale.Total || (_now() - last.At).Duration() > CopyWindow) return false;
+            bool same = r.InvoiceMade && last.Sale.InvoiceMade ? r.InvoiceNo == last.Sale.InvoiceNo || r.PrintedTime is { } a && last.Sale.PrintedTime is { } b && (a - b).Duration() <= TimeSpan.FromMinutes(1)
+                : r.InvoiceNo != null && r.InvoiceMade == last.Sale.InvoiceMade && r.InvoiceNo == last.Sale.InvoiceNo;
+            if (!same) return false;
+            last.Copy = place;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// A slip that had its place did not come out after all. When the paper that went before it was the copy of its own receipt, it
+    /// goes behind the copy. Else its customer has no QR.
+    /// </summary>
+    public void SlipLost(string? printer = null)
+    {
+        LastSlip? last = null;
+        if (printer != null) lock (_slips) if (_slips.TryGetValue(printer, out last)) _slips.Remove(printer);
+        try { if (last?.Copy != null && last.Copy(last.Url, last.Bytes)) { _log.Info("the slip goes behind the second copy"); return; } }
+        catch (Exception ex) { _log.Warn("slip behind the copy: " + ex.GetType().Name); }
+        SlipLost();
     }
 
     static string KindStatus(PaperKind kind) => kind switch

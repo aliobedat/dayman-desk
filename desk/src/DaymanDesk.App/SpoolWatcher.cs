@@ -594,6 +594,8 @@ sealed class SpoolWatcher : IDisposable
     static void SkipOld(PrinterQueue q, List<SpoolNative.Job> jobs)
     {
         foreach (var old in jobs.Where(j => j.Ours && !j.Has(SpoolNative.Printing | SpoolNative.Printed | SpoolNative.Complete)).ToList()) { SpoolNative.Delete(q.Handle, old.Id); jobs.Remove(old); }
+        // One of ours that was paused in the moment it began to print holds the printer until it goes on.
+        foreach (var j in jobs.Where(j => j.Ours && j.Has(SpoolNative.Printing) && j.Has(SpoolNative.Paused))) SpoolNative.Resume(q.Handle, j.Id);
         lock (q.Lock)
             foreach (var j in jobs) if (j.Finished && q.Jobs.TryGetValue(j.Id, out var k)) k.Read = true;
     }
@@ -869,7 +871,9 @@ sealed class SpoolWatcher : IDisposable
 
     static void Clean(IntPtr h, ListenedPrinter l)
     {
-        foreach (var j in SpoolNative.Jobs(h)) if ((j.Finished && (j.Ours || !l.KeptJobs)) || (j.Ours && j.Has(SpoolNative.Paused) && !j.Has(SpoolNative.Printing))) SpoolNative.Delete(h, j.Id);
+        foreach (var j in SpoolNative.Jobs(h))
+            if (j.Ours && !j.Finished && j.Has(SpoolNative.Printing) && j.Has(SpoolNative.Paused)) SpoolNative.Resume(h, j.Id);
+            else if ((j.Finished && (j.Ours || !l.KeptJobs)) || (j.Ours && j.Has(SpoolNative.Paused) && !j.Has(SpoolNative.Printing))) SpoolNative.Delete(h, j.Id);
     }
 
     /// <summary>True only when Windows answers and this printer is not there.</summary>

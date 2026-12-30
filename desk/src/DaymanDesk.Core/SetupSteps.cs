@@ -91,6 +91,7 @@ public sealed class SetupSteps
             if (SalesDone && (_accepted || own.Count + 1 < SalesWanted || Same(own, r) >= 0))
             {
                 if (Same(own, r) < 0) own.Add(r);
+                if (own.Count > SalesWanted) own.RemoveAt(0); // (each holds its whole paper: a day of sales would fill the memory)
                 return FirstSale;
             }
             (_others[_printer], _sales, _printer) = (_sales, own, from);
@@ -99,7 +100,8 @@ public sealed class SetupSteps
         int same = Same(_sales, r);
         if (same >= 0)
         {
-            Repeated = !SalesDone;
+            // (A till that prints two copies: the second comes by itself, nobody printed the wrong thing.)
+            Repeated = !SalesDone && (r.At - _sales[same].At).Duration() > TimeSpan.FromSeconds(20);
             Put(same, r); // the second read of a paper may know more
             return FirstSale;
         }

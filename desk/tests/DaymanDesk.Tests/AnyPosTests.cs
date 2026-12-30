@@ -1822,10 +1822,11 @@ public static class AnyPosTests
         Assert.True(args.StartsWith("/c if not exist \"" + exe + "\" powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ", StringComparison.Ordinal), args);
         Assert.True(xml.Contains("<Arguments>/c if not exist &quot;" + exe + "&quot; powershell.exe"), "escaped in the XML");
         var script = Encoding.Unicode.GetString(Convert.FromBase64String(args.Substring(args.LastIndexOf(' ') + 1)));
-        Assert.Equal(ScheduledTasks.OrphanRestoreScript, script, "encoded script");
+        Assert.Equal(ScheduledTasks.OrphanRestoreScript + "\n" + ScheduledTasks.KeptJobsScript, script, "encoded script");
         foreach (var part in new[] { "Get-WmiObject Win32_Printer", "$p.PortName -like 'DAYMAN_*'", "'Dayman Raw (' + $p.Name + ')'", "StartsWith($n, [StringComparison]::Ordinal)",
-                     "$p.PortName = $raw[0].PortName; [void]$p.Put()" })
+                     "$p.PortName = $raw[0].PortName; [void]$p.Put()", "$p.KeepPrintedJobs = $false", "['listened']" })
             Assert.True(script.Contains(part), "script: " + part);
+        Assert.True(args.Length < 7500, "cmd.exe takes 8191 characters: " + args.Length);
         // Both raw queue names (1.0 and now) start with what the script looks for.
         Assert.True(DeskConfig.RawQueueFor("POS-80").StartsWith("Dayman Raw (POS-80)", StringComparison.Ordinal), "raw queue name");
         Assert.True(ScheduledTasks.WatchdogScript(exe).Contains("powershell.exe -NoProfile"), "in the created task");

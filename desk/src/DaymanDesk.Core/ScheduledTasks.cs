@@ -35,10 +35,23 @@ public static class ScheduledTasks
         "  $raw = @($all | Where-Object { $_.Name.StartsWith($n, [StringComparison]::Ordinal) -and $_.PortName -notlike 'DAYMAN_*' })\n" +
         "  if ($raw.Count -gt 0) { try { $p.PortName = $raw[0].PortName; [void]$p.Put() } catch { } } } }";
 
-    /// <summary>The first watchdog action: cmd checks the exe, PowerShell runs OrphanRestoreScript (encoded: no quoting).</summary>
+    /// <summary>
+    /// Desk 3, run after it: a printer that keeps its printed jobs for us stops keeping them, and the printed ones go: with nobody to remove them
+    /// they would fill the disk, and then nothing prints. (Its names stand in the config; .NET 3.5 reads it on Windows 7.)
+    /// </summary>
+    public const string KeptJobsScript =
+        "$all = @(Get-WmiObject Win32_Printer)\n" +
+        "try { $f = Join-Path $env:ProgramData 'DaymanDesk\\config.json'\n" +
+        "  if (Test-Path $f) { [void][Reflection.Assembly]::LoadWithPartialName('System.Web.Extensions')\n" +
+        "    $s = New-Object Web.Script.Serialization.JavaScriptSerializer; $s.MaxJsonLength = 100000000\n" +
+        "    foreach ($l in $s.DeserializeObject([IO.File]::ReadAllText($f))['listened']) { if (-not $l['keptJobs']) { $n = $l['name']\n" +
+        "      foreach ($p in $all) { if ($p.Name -eq $n -and $p.KeepPrintedJobs) { $p.KeepPrintedJobs = $false; [void]$p.Put() } }\n" +
+        "      foreach ($j in @(Get-WmiObject Win32_PrintJob)) { if ($j.Name.StartsWith($n + ', ') -and ($j.StatusMask -band 4224)) { $j.Delete() } } } } } } catch { }";
+
+    /// <summary>The first watchdog action: cmd checks the exe, PowerShell runs both scripts (encoded: no quoting).</summary>
     public static string OrphanRestoreArgs(string exe) =>
         $"/c if not exist \"{exe}\" powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " +
-        Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(OrphanRestoreScript));
+        Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(OrphanRestoreScript + "\n" + KeptJobsScript));
 
     public static string WatchdogXml(string exe, DateTime start) =>
         Xml($"<TimeTrigger><StartBoundary>{start.ToString("yyyy-MM-dd'T'HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)}</StartBoundary><Repetition><Interval>PT1M</Interval></Repetition><Enabled>true</Enabled></TimeTrigger>",

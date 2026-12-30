@@ -414,6 +414,20 @@ public static class SmartReaderTests
         Assert.True(sure > all / 4, $"a misread elsewhere does not stop the paper: sure {sure} of {all}");
     }
 
+    /// <summary>With the program's own mark a number may be in doubt, the money never: one misread digit gives no wrong total.</summary>
+    public static void TestOneMisreadDigitNeverPassesWithTheOwnMark()
+    {
+        for (int l = 0; l < Paper.Length; l++)
+            for (int i = 0; i < Paper[l].Length; i++)
+                for (char d = '0'; char.IsDigit(Paper[l][i]) && d <= '9'; d++)
+                {
+                    var lines = Paper.ToArray();
+                    lines[l] = lines[l].Substring(0, i) + d + lines[l].Substring(i + 1);
+                    var r = Read(Ocr(lines), new ReaderMemory());
+                    Assert.True(!r.Certain || r.Total == 24.19m && (r.InvoiceMade || r.InvoiceNo == "10432"), $"«{lines[l]}» read as sure {r.Total} {r.InvoiceNo} ({r.TotalWhy}; {r.InvoiceWhy})");
+                }
+    }
+
     public static void TestOneDigitIsRepairedWhenEverythingElseAgrees()
     {
         var m = new ReaderMemory();
@@ -856,14 +870,14 @@ public static class SmartReaderTests
         Assert.True(!Read(Page("KITCHEN ORDER", "Order 77", "25/12/2026 18:00", "2 x Tea   0.250")).Certain, "a ticket for the cook");
     }
 
-    /// <summary>The program's own mark for a sale whose number is in doubt (off unless Ali decides): one sale, one name.</summary>
+    /// <summary>The program's own mark for a sale whose number is in doubt (Ali, 30 Dec 2026): one sale, one name.</summary>
     public static void TestOwnMarkNamesASaleOnce()
     {
         ReadResult Next(ReaderMemory m, ReceiptPage p) { var r = SmartReader.Read(p, m, Now); SmartReader.Remember(p, r, m, Now); return r; }
         ReceiptPage Pic(string no, string total, string time) => Beside(no, total, time, exact: false);
-        Assert.True(!Next(new ReaderMemory { Decimals = 3 }, Pic("53430", "2.540", "17:41")).Certain, "off: no number, no QR");
+        SmartReader.OwnNames = false;
+        Assert.True(!Next(new ReaderMemory { Decimals = 3 }, Pic("53430", "2.540", "17:41")).Certain, "without it: no number, no QR");
         SmartReader.OwnNames = true;
-        try
         {
             var m = new ReaderMemory { Decimals = 3 };
             var a = Next(m, Pic("53430", "2.540", "17:41"));
@@ -875,7 +889,6 @@ public static class SmartReaderTests
             Assert.True(other.Certain && other.InvoiceNo != a.InvoiceNo, "another sale: " + other.InvoiceWhy);
             Assert.True(!Next(new ReaderMemory { Decimals = 3 }, Pic("53430", "2.540", "")).Certain, "the total alone names nothing");
         }
-        finally { SmartReader.OwnNames = false; }
     }
 
     public static void TestLongPaperIsFast()

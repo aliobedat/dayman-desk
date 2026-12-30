@@ -28,9 +28,13 @@ var tests = typeof(Assert).Assembly.GetTypes()
     .OrderBy(x => x.name)
     .ToList();
 
+// These ask what the reader knows of the printed number itself: without the program's own mark, which would name the sale anyway.
+var printedNumber = new HashSet<string>(new[] { "TestANumberBesideTheCashierIsTheSalesOnceItGrows", "TestANumberThatNeverChangesIsDropped", "TestAPictureWithAnUnreadLabelGetsNoMadeNumber",
+    "TestASeriesWhosePartGrows", "TestOcrIsSureOnlyWithArithmeticAndTheExpectedNumber", "TestOneDigitIsRepairedWhenEverythingElseAgrees", "TestOneFormOfANumber", "TestOneMisreadDigitNeverPasses" });
 int failed = 0;
 foreach (var (name, method) in tests)
 {
+    SmartReader.OwnNames = !printedNumber.Contains(method.Name);
     try
     {
         var r = method.Invoke(null, null);

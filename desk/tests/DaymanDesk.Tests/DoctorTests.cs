@@ -257,8 +257,8 @@ public static class DoctorTests
     // ---------- the setup's three lines ----------
 
     /// <summary>A slip comes out only when the reader is sure.</summary>
-    static ReceiptRecord Sale(string? invoice, decimal? total, bool qr = false, bool? sure = null) => new()
-    {
+    static ReceiptRecord Sale(string? invoice, decimal? total, bool qr = false, bool? sure = null, int second = 0) => new()
+    { At = DateTimeOffset.UnixEpoch.AddSeconds(second),
         InvoiceNo = invoice, Total = total, QrPrinted = qr,
         Result = new ReadResult { Kind = PaperKind.Sale, Total = total, InvoiceNo = invoice, TotalCertain = sure ?? qr, InvoiceCertain = sure ?? qr },
     };
@@ -281,7 +281,9 @@ public static class DoctorTests
         lost.Paper(new ReceiptRecord { Page = ReceiptPage.FromLines(new[] { " " }), Result = new ReadResult(), NonReceipt = true });
         Assert.True(lost.Unread == null, "a sheet with nothing on it is no receipt to show");
         Assert.Equal(SetupSteps.FirstSale, s.Paper(Sale("101", 5m)), "first sale");
-        s.Paper(Sale("101", 5m));
+        s.Paper(Sale("101", 5m, second: 3));
+        Assert.True(!s.Repeated && s.Sales.Count == 1, "the till's own second copy: nobody printed the wrong thing");
+        s.Paper(Sale("101", 5m, second: 60));
         Assert.True(s.Repeated && s.Sales.Count == 1, "the same receipt again is not the second");
         s.Paper(Sale("101", 3.5m));
         Assert.True(s.SalesDone && !s.Repeated, "the same number on another total is a number read wrong: both are shown");

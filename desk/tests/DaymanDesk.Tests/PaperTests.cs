@@ -88,11 +88,121 @@ public static class PaperTests
         Assert.Equal("501", body.GetProperty("invoiceNo").GetString());
         Assert.Equal("text", body.GetProperty("kind").GetString());
         Assert.Equal(1L, body.GetProperty("seq").GetInt64());
-        // The same invoice again: the same QR, no new number.
+        // The same invoice again a little later, a reprint someone asked for: the same QR, no new number.
+        rig.Now += TimeSpan.FromMinutes(1);
         await rig.Paper("SALE one", "INVOICE 501", "TOTAL 6.670");
         Assert.Equal(rig.Slips[0].Url, rig.Slips[1].Url, "reprint");
         Assert.Equal(2L, rig.Cfg.Current.NextSeq);
         Assert.Equal(2, rig.Cfg.Current.TodayQr);
+    }
+
+    /// <summary>A POS that prints two copies of each receipt: one sale, one slip, whatever the printer's speed.</summary>
+    public static async Task TestTwoCopiesAreOneReceipt()
+    {
+        var rig = new Rig();
+        for (int i = 1; i <= 3; i++)
+            for (int copy = 1; copy <= 2; copy++)
+            {
+                var rec = await rig.Paper("SALE", "INVOICE " + (500 + i), $"TOTAL {i}.250");
+                Assert.True(rec.QrPrinted == (copy == 1) && rec.Copy == (copy == 2), $"sale {i} copy {copy}: {rec.Status}");
+                rig.Now += TimeSpan.FromSeconds(2);
+            }
+        Assert.Equal("501,502,503", string.Join(",", rig.Slips.Select(s => s.Invoice)));
+        Assert.Equal(3, rig.Bodies("/receipt").Count);
+        Assert.Equal(3, rig.Cfg.Current.TodayReceipts);
+        Assert.Equal(3, rig.Cfg.Current.TodayQr);
+        Assert.Equal(0, rig.Cfg.Current.TodayNotRegistered);
+        // Two sales of the same amount are two sales.
+        await rig.Paper("SALE", "INVOICE 504", "TOTAL 3.250");
+        Assert.Equal(4, rig.Slips.Count);
+    }
+
+    /// <summary>The first copy's slip had no place (the copy went before it): the copy carries it. The same when it is taken back a moment later.</summary>
+    public static async Task TestTheCopyCarriesTheSlipOfTheFirst()
+    {
+        var rig = new Rig { TooLate = true };
+        Assert.True(!(await rig.Paper("SALE", "INVOICE 1", "TOTAL 1.250")).QrPrinted, "no place");
+        rig.TooLate = false;
+        Assert.True((await rig.Paper("SALE", "INVOICE 1", "TOTAL 1.250")).QrPrinted, "the copy");
+        await rig.Paper("SALE", "INVOICE 2", "TOTAL 2.000");
+        await rig.Paper("SALE", "INVOICE 2", "TOTAL 2.000");
+        Assert.Equal(2, rig.Slips.Count);
+        rig.Agent.SlipLost("XP-80");
+        Assert.Equal(3, rig.Slips.Count);
+        Assert.Equal(rig.Slips[1].Url, rig.Slips[2].Url);
+        Assert.Equal(2, rig.Cfg.Current.TodayQr);
+        // Without a copy a lost slip is a customer without a QR.
+        await rig.Paper("SALE", "INVOICE 3", "TOTAL 2.000");
+        rig.Agent.SlipLost("XP-80");
+        Assert.Equal(4, rig.Slips.Count);
+        Assert.Equal(2, rig.Cfg.Current.TodayQr);
+    }
+
+    /// <summary>Sold before midnight, printed again after it: the code it had. The next evening the same number and total is a new sale.</summary>
+    public static async Task TestAReprintAfterMidnightKeepsItsCode()
+    {
+        var rig = new Rig { Now = DateTimeOffset.Parse("2026-12-31T23:50:00+03:00") };
+        await rig.Paper("SALE", "INVOICE 9", "TOTAL 4.000");
+        rig.Now = DateTimeOffset.Parse("2027-01-01T00:15:00+03:00");
+        await rig.Paper("SALE", "INVOICE 9", "TOTAL 4.000");
+        Assert.Equal(rig.Slips[0].Url, rig.Slips[1].Url, "a reprint after midnight");
+        await rig.Paper("SALE", "INVOICE 10", "TOTAL 4.000");
+        Assert.True(rig.Slips[2].Url != rig.Slips[0].Url, "another sale");
+        rig.Now = DateTimeOffset.Parse("2027-01-01T20:00:00+03:00");
+        await rig.Paper("SALE", "INVOICE 9", "TOTAL 4.000");
+        Assert.True(rig.Slips[3].Url != rig.Slips[0].Url, "numbers began again: a new sale");
+    }
+
+    /// <summary>A page of a filter or of a server being changed is no answer of ours: nothing is forgotten.</summary>
+    public static async Task TestAForeignRefusalLosesNoReceipt()
+    {
+        var rig = new Rig();
+        var ours = rig.Http.Respond;
+        rig.Http.Respond = (r, b) => new HttpResponseMessage(System.Net.HttpStatusCode.Forbidden) { Content = new StringContent("<html>blocked</html>") };
+        var rec = await rig.Paper("SALE", "INVOICE 9", "TOTAL 4.000");
+        Assert.True(rec.QrPrinted, rec.Status);
+        await rig.Agent.FlushQueueAsync();
+        Assert.Equal(1, rig.Queue.Snapshot().Count(i => i.Type == "receipt"), "it waits");
+        rig.Http.Respond = ours;
+        await rig.Agent.FlushQueueAsync();
+        Assert.Equal(0, rig.Queue.Snapshot().Count(i => i.Type == "receipt"), "and is sent");
+    }
+
+    /// <summary>A PC whose clock said 2009: its receipts are sent once the clock is right.</summary>
+    public static async Task TestReceiptsOfAWrongClockAreSent()
+    {
+        var rig = new Rig { Offline = true, Now = DateTimeOffset.Parse("2009-01-01T10:00:00+03:00") };
+        await rig.Paper("SALE", "INVOICE 9", "TOTAL 4.000");
+        rig.Now = DateTimeOffset.Parse("2026-12-30T10:00:00+03:00");
+        rig.Offline = false;
+        await rig.Agent.FlushQueueAsync();
+        Assert.Equal("9", rig.Bodies("/receipt").Last().GetProperty("invoiceNo").GetString());
+        Assert.Equal(0, rig.Queue.Snapshot().Count(i => i.Type == "receipt"));
+    }
+
+    /// <summary>A network printer that breaks off in the middle: the receipt is never sent whole a second time. One that takes nothing: the spooler has it.</summary>
+    public static async Task TestAReceiptCutOffIsNotPrintedTwice()
+    {
+        foreach (bool begun in new[] { true, false })
+        {
+            var printer = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            printer.Start();
+            int port = ((System.Net.IPEndPoint)printer.LocalEndpoint).Port;
+            if (!begun) printer.Stop();
+            var cut = begun ? Task.Run(async () =>
+            {
+                using var c = await printer.AcceptTcpClientAsync();
+                var b = new byte[64 * 1024];
+                for (int n = 0; n < 300_000;) n += await c.GetStream().ReadAsync(b, 0, b.Length);
+                c.LingerState = new System.Net.Sockets.LingerOption(true, 0);
+            }) : Task.CompletedTask;
+            Exception? told = null;
+            try { PassThroughServer.SendDirect("127.0.0.1", port, new byte[12_000_000]); }
+            catch (Exception ex) { told = ex; }
+            await cut;
+            printer.Stop();
+            Assert.True(told != null && told is PassThroughServer.PartlySentException == begun, $"begun {begun}: {told?.GetType().Name}");
+        }
     }
 
     public static async Task TestRawTextGoesThroughTheAnalyzer()

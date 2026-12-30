@@ -201,7 +201,7 @@ and find the PC as it was.
 ## Which sale is it (26 Dec 2026, evening)
 
 - A bare «NO 53430» in the next column of another number's row («الكاشير») is open: it counts once it grew over papers, never while it stays.
-- `SmartReader.OwnNames` (**off**, lab switch `-own`; Ali decides): a sale with a proven total and its printed minute, whose number is in
+- `SmartReader.OwnNames` (**on** since 30 Dec 2026, Ali; `-no-own` measures without it): a sale with a proven total and its printed minute, whose number is in
   doubt, goes by the program's own mark (`NumberReader.Named`). The number as read, right or wrong, is kept (`SeenPaper.Raw`): a till
   prints the same dots again, so a reprint with a new time is known by it. A sale of the same amount on the same day gets a mark only when a
   number read without doubt grew since; else no QR. The total alone never names a sale.
@@ -226,3 +226,18 @@ and find the PC as it was.
 - **A 2.x shop that updates to 3.0.0 keeps the old reader** (`AutoSetup.Fresh`; `Listen` stays off): Tesseract and `ReceiptExtractor`. The new one
   comes only with a new setup after the old one is removed.
 - Not tried: a real Windows 7 PC.
+
+## Failures looked for before the shops (30 Dec 2026)
+One reading of the whole program, each finding proven before it was fixed:
+- **Two copies.** A POS that prints two copies as two jobs got a slip behind each (one code). Now one sale has one slip: the same sale on the
+  same printer within 30 s (`DeskAgent.IsCopy`). If the copy went before the first one's slip, the slip goes behind the copy. Later than
+  that it is a reprint someone asked for: the same code again. In 2.x a second copy still gets its slip.
+- **A receipt printed twice by us (2.x path, network printer).** A connection that broke in the middle sent the whole job again through the
+  spooler. A job of which a part was printed is never sent again (`PartlySentException`); a stalled printer is waited for a minute.
+- **After midnight** a reprint of a sale before midnight got a second code. It gets its own (`RegisterAsync`, until 05:00).
+- **The exe taken away by an antivirus**: Windows would have kept every printed job until the disk was full. The watchdog task alone ends it.
+- A 4xx that is not ours (a filter, a captive portal) no longer drops receipts; those sold under a clock that said 2009 are sent; a
+  second receipt printer no longer fills the memory; a slip paused while it printed goes on after a crash; more words of papers that are no sale.
+- Open: a receipt followed at once by a kitchen ticket on the same printer gets no slip when reading takes longer than the ticket (Ali
+  decides whether the slip may stand behind the ticket). Two customers with the same total in the same minute and no printed number are one
+  sale. Shops with a proxy. A queue where the shop keeps thousands of printed jobs.
