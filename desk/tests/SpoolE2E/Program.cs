@@ -19,6 +19,7 @@ static partial class Program
     const string Slow = "E2E SLOW", Direct = "E2E DIRECT", New = "E2E NEW", Renamed = "E2E NEW NAME", ArabicRaw = "E2E ARABIC", Office = "E2E OFFICE";
     const string TextDriver = "Generic / Text Only", V4 = "Microsoft PCL6 Class Driver";
     /// <summary>The classic driver: Windows' own, or a thermal printer's that was installed before (drivers.yml).</summary>
+    static readonly bool Thermal = Environment.GetEnvironmentVariable("E2E_V3") is { Length: > 0 };
     static readonly string V3 = Environment.GetEnvironmentVariable("E2E_V3") is { Length: > 0 } d ? d : "MS Publisher Imagesetter";
     /// <summary>A shop's first papers: the reader may still be unsure of them, never wrong.</summary>
     const int Learning = 2;
@@ -88,7 +89,7 @@ static partial class Program
         {
             if (driver == V3 ? !v3 : !v4) return;
             var t = new DrawnTill { Name = $"E2E {way} {(driver == V3 ? "V3" : "V4")}{(rawOnly ? " RAWONLY" : "")}", Way = way, Arabic = ar, V3 = driver == V3, RawOnly = rawOnly, Port = 9160 + tills.Count };
-            t.Paper = new FakePrinter(t.Port, 4_000_000);
+            t.Paper = new FakePrinter(t.Port, t.V3 && Thermal ? 20_000 : 4_000_000); // (a slip in bytes is gone from the queue before the test sees it)
             AddPrinter(t.Name, driver, t.Port);
             tills.Add(t);
         }
@@ -98,7 +99,7 @@ static partial class Program
         Till("gdi", V4, ar: false);
         Till("gdiplus", V3, ar: false, rawOnly: true);
         Till("picture", V3, ar: false);
-        if (Browser() != null) { Till("chrome", V3, ar: true); Till("chrome", V4, ar: false); }
+        if (Browser() != null) { if (!Thermal) Till("chrome", V3, ar: true); /* (its page is wider than this roll: refused, as it should be) */ Till("chrome", V4, ar: false); }
         Set(Direct, SpoolNative.AttrDirect);
         Set(Direct, SpoolNative.AttrRawOnly);
         foreach (var t in tills.Where(t => t.RawOnly)) Set(t.Name, SpoolNative.AttrRawOnly);
