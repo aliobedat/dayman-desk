@@ -115,7 +115,7 @@ sealed partial class Runtime
             using var p = Process.Start(new ProcessStartInfo("schtasks.exe", "/Run /TN \"" + ScheduledTasks.Folder + ScheduledTasks.Tray + "\"")
             { UseShellExecute = false, CreateNoWindow = true });
             p?.WaitForExit(20_000);
-            Thread.Sleep(5000);
+            for (int i = 0; i < 20 && !ProgramRuns(); i++) Thread.Sleep(250); // no longer than needed: while this runs, Windows starts the task no second time
             // Another account is signed in: its own task (Windows starts nothing for a user who is not there).
             if (!ProgramRuns())
                 using (var other = Process.Start(new ProcessStartInfo("schtasks.exe", "/Run /TN \"" + ScheduledTasks.Folder + ScheduledTasks.TrayOthers + "\"") { UseShellExecute = false, CreateNoWindow = true }))

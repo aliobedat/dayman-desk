@@ -931,6 +931,8 @@ public static class SmartReaderTests
         Assert.True(!Judge(R(5, "12", true, solid: 1), R(5, "12", false)), "one sum only: both may have lost the same digit");
         Assert.True(!Judge(R(5, "12", true), R(5, "13", false)), "another number");
         Assert.True(!Judge(R(5, "12", true), R(5, "12", false), R(6, "12", true)), "one is sure of another amount");
+        Assert.True(!Judge(R(5, "M1", true, made: true), R(5, "12", false)), "a printed number was seen: read on before a mark is made");
+        Assert.True(Judge(R(5, "M1", true, made: true), R(5, "M2", false, made: true)), "nobody sees a number");
     }
 
     /// <summary>The program's own mark for a sale whose number is in doubt (Ali, 30 Dec 2026): one sale, one name.</summary>

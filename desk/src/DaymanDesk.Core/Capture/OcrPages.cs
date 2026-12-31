@@ -43,7 +43,9 @@ public static class OcrPages
     public static ReadResult Judge(List<ReceiptPage> readings, ReadResult first, Func<ReceiptPage, ReadResult> read)
     {
         var all = readings.Select((p, i) => (Page: p, Says: i == 0 ? first : read(p))).ToList();
-        int at = all.FindIndex(x => x.Says.Certain);
+        // (One with the printed number goes before one that had to make a mark.)
+        int at = all.FindIndex(x => x.Says.Certain && !x.Says.InvoiceMade);
+        if (at < 0) at = all.FindIndex(x => x.Says.Certain);
         if (at < 0) return first;
         var best = all[at];
         readings.Remove(best.Page);
@@ -54,7 +56,7 @@ public static class OcrPages
             || r.InvoiceCertain && r.InvoiceNo != best.Says.InvoiceNo && !(NumberReader.OwnNames && (r.InvoiceMade || made));
         // Two sums of the paper give the total: then another reading that sees the same amount and one that sees the same number are enough,
         // they need not prove it by themselves. One sum («1 x 9000 = 9000», a zero lost twice) is not: two readings lose the same digit.
-        bool backed = best.Says.Clear || others.Any(r => r.Certain) || best.Says.Solid >= 2 && others.Any(r => r.Total == best.Says.Total) && (made || others.Any(r => r.InvoiceNo == best.Says.InvoiceNo));
+        bool backed = best.Says.Clear || others.Any(r => r.Certain) || best.Says.Solid >= 2 && others.Any(r => r.Total == best.Says.Total) && (made ? others.All(r => r.InvoiceMade || r.InvoiceNo == null) : others.Any(r => r.InvoiceNo == best.Says.InvoiceNo));
         // Every reader has had its say and none is sure of anything else: the paper's own proof stands.
         backed |= best.Page.Done && (made || best.Says.InvoiceSure);
         if (backed && !others.Any(Against)) return best.Says;
