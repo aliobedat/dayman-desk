@@ -253,7 +253,7 @@ static partial class Program
         Expect("three receipts with the program dead", Slow, slow, string.Join(" ", alone.Select(i => "R" + i)));
         // An antivirus takes the exe away: the task alone makes Windows stop keeping what is printed, and clears what it kept.
         string exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "DaymanDesk", "DaymanDesk.exe");
-        File.Move(exe, exe + ".away");
+        Check("the exe can be taken away", Until(30, () => { try { File.Move(exe, exe + ".away"); return true; } catch (IOException) { return false; } }));
         Start("schtasks.exe", "/Run /TN \\DaymanDesk\\Watchdog");
         Check("without the exe no printer keeps printed jobs for us", Until(60, () => Attributes().All(a => (a.Value & 0x100) == (before.TryGetValue(a.Key, out var b) ? b & 0x100 : 0))), "now " + Show(Attributes()));
         Empty("and nothing is left in any queue");
@@ -405,7 +405,9 @@ static partial class Program
         // Windows' print log tells the order, and the QR inside each slip's own document whose it is.
         var order = Logged(sent.Count + sent.Count(Got), () => Printed307(t.Name).Where(d => Token(d.Name) != null).Select(d => d.Name == "Dayman QR" ? "Q" + Eyes.Of(d.Id) : Token(d.Name)!).ToList());
         Say($"   printed: {string.Join(" ", order)} ({t.Paper.Bytes.Length} B on paper)");
-        bool right = order.SequenceEqual(sent.SelectMany(no => Got(no) ? new[] { "R" + no, "Q" + no } : new[] { "R" + no }));
+        // (A paper whose number was still in doubt has the slip of the program's own mark: behind it, and behind no other.)
+        bool right = order.Where(o => !o.StartsWith("QM", StringComparison.Ordinal)).SequenceEqual(sent.SelectMany(no => Got(no) ? new[] { "R" + no, "Q" + no } : new[] { "R" + no }))
+            && order.Select((o, i) => (o, i)).Where(x => x.o.StartsWith("QM", StringComparison.Ordinal)).All(x => x.i > 0 && order[x.i - 1][0] == 'R' && !Got(int.Parse(order[x.i - 1].Substring(1))));
         Check($"{what}: each slip came out right behind its receipt", right, string.Join(" ", order));
         t.Paper.Tear();
     }
