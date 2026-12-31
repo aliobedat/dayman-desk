@@ -24,7 +24,7 @@ First run: no setting is asked for. Until the owner confirms his receipts, every
 | Reprint of another day | M | yes | No slip | `TestNotASaleGetsNothing`, `TestOtherDocumentsNeverBecomeADesign` |
 | Two different receipts in one job | L | no | **New**: no slip, nothing registered. It gave the first number with the second total | `TestTwoSalesInOneJobGiveNothing` |
 | One receipt cut into two jobs | M | yes | Joined within 3 s | `TestTwoJobsReadAsOneReceipt`, `TestRealReaderJoinsTwoHalves` |
-| One receipt in three or more jobs (a job for each line) | L | no | No slip; after three papers the doctor speaks | **none** |
+| One receipt in many jobs (a job for each row) | L | yes | **New**: text rows that follow each other within a second are one receipt; the slip comes behind the last. Two customers' rows mixed give nothing | `TestAReceiptSentRowByRow` |
 
 ## Kitchen, bills and other papers
 
@@ -47,11 +47,14 @@ First run: no setting is asked for. Until the owner confirms his receipts, every
 | Star commands | L | partly | Read. **New**: the slip is drawn by the Star driver, never sent as ESC/POS letters. On a «Generic / Text» driver it stays wrong | `TestAStarPrinterGetsADrawnSlip` |
 | Generic / Text Only driver | M | yes | The slip goes as bytes | `TestPrinterLanguage`, sim |
 | Drawn (EMF), v3 driver | H | yes | The text itself | `TestSpoolSamePaperFromEveryProgram`, e2e |
+| A real thermal driver (HP Receipt, signed, ESC/POS) | H | yes | Found out as ESC/POS by itself; Arabic, English and picture receipts | e2e `drivers.yml`, 56 of 56 on Server 2022 and 2025 |
 | XPS, v4 driver | M | yes | The text itself | `TestSpoolXpsPages`, e2e |
 | «Advanced printing features» off | M | yes | Switched on once, back when it does not help | e2e |
 | Chrome or Edge, also `--kiosk-printing` | M | yes | Letters read from their outlines | `OutlineTests`, e2e |
 | PCL or PostScript made by the driver | L | yes | We read the drawing before it | e2e (ARM) |
 | PCL, PostScript or PDF sent raw by the POS | L | no | No slip, one report a day | `TestAnotherPrinterGivesNothing` |
+| Upside down (a driver set to print from the foot) | L | yes | **New**: a picture whose letters are seen badly is turned and read again | the lab: 97.5% of 240, as upright |
+| 180, 203, 300 and 600 dpi, grey (dithered) print | M | yes | Nothing wrong in the lab; 180 dpi and grey print leave more receipts without a slip | the lab, 240 each |
 | 58 mm and 80 mm | H | yes | The slip is at most 384 dots wide (58 mm) | `TestQrCodeShape`; on paper: **none** |
 | A page wider than the paper | L | no | «الفاتورة أعرض من الورق» | `TestOutlineCutByThePaper` |
 | No cutter | M | yes | Four lines are fed before the cut; tear by hand | **none** |
