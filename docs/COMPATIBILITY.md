@@ -31,8 +31,8 @@ First run: no setting is asked for. Until the owner confirms his receipts, every
 | Case | Common | Works | How | Test |
 | --- | --- | --- | --- | --- |
 | Kitchen ticket before the receipt, same printer | H | yes | Ignored | `TestNotASaleGetsNothing`, `TestTheReceiptLastInItsJobKeepsItsSlip` |
-| Kitchen ticket after the receipt, its own job | H | partly | The slip goes between them if the reading is quicker than the ticket. Else no slip (Ali, 31 Dec) | sim |
-| Kitchen ticket after the receipt in the **same** job | M | no | **New**: no slip under the ticket; the sale is registered; the owner is told to print the ticket first, alone or elsewhere (`kitchen_behind`) | `TestKitchenTicketBehindTheReceiptInOneJob` |
+| Kitchen ticket after the receipt, its own job | H | yes | The slip goes between them if the reading is quicker than the ticket. Else it waits up to 3 s for the ticket to be read and goes behind it, never behind another sale (Ali, 31 Dec) | `TestTheSlipGoesBehindAFasterKitchenTicket` |
+| Kitchen ticket after the receipt in the **same** job | M | yes | The slip comes behind both | `TestKitchenTicketBehindTheReceiptInOneJob` |
 | Kitchen or bar printer of its own | H | yes | Never confirmed, so never read after the setup | `TestAnotherPrinterGivesNothing`, `TestWhatIsNotFollowed` |
 | Pre-bill, then the final bill | H | yes | Only the final one | `TestNotASaleGetsNothing` |
 | Bank card slip, Z report, refund, quotation, pay slip | H | yes | No slip | `TestOtherDocumentsOnTheReceiptPrinter` |
@@ -65,7 +65,7 @@ First run: no setting is asked for. Until the owner confirms his receipts, every
 | «Keep printed documents» | L | yes | The shop's jobs stay (`KeptJobs`) | **none** |
 | Printer renamed | L | yes | Followed by port and driver | `TestAPrinterKeepsItsPlaceUnderAnotherName`, sim, e2e |
 | Other USB port, «(Copy 1)» | H | yes | Both are ours | `TestAPrinterKeepsItsPlaceUnderAnotherName` |
-| Printer **replaced** by another model, or a new driver with a new name | M | off | **New, switched off until Ali approves (DeskConfig.FollowNewPrinters)**: a printer that is new here (or all, when the old one is gone) is looked at. After two different sales known as the shop's it is followed. The first has no slip | `TestAReplacedPrinterIsFollowed` |
+| Printer **replaced** by another model, or a new driver with a new name | M | yes | **New** (approved by Ali, 31 Dec): a printer that is new here (or all, when the old one is gone) is looked at. After two different sales known as the shop's it is followed. The first has no slip | `TestAReplacedPrinterIsFollowed` |
 | POS set to another printer that was here already | M | partly | **New**: found after 26 quiet hours, or at once with «إضافة طابعة فواتير أخرى» | as above; the wait: **none** |
 | Windows changes the default printer | M | partly | The two rows above | as above |
 | Printer pooling (one queue, several ports) | L | no | **New**: no slip (it may come out elsewhere); the doctor says to end it | `TestTheDoctorSaysWhatCannotBeDone` |
@@ -107,8 +107,6 @@ No queue sees these. The doctor looks for the proof and says what to change.
 ## Limits of what is new
 
 - A replaced printer: a kitchen printer that is new and repeats receipts is not followed, because the receipt printer had the same sale.
-- Kitchen ticket behind a receipt: told by its title and by a line with a quantity that names a thing sold. A ticket with other names, or with
-  prices, is not told, and the slip then lies behind it.
 - Two receipts in one job are told by the invoice row, in text only, not in pictures.
 
 ## Where this comes from

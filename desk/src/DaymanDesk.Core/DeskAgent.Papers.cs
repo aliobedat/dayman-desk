@@ -146,7 +146,9 @@ public sealed partial class DeskAgent
                 }
                 // The next paper waits until this one's slip is placed, not for the server's answer after it.
                 var placed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                var work = HandlePaperAsync(p, p.Read, result, printer, lane, placed);
+                // (On a thread of its own: a slip that waits for the cook's ticket must not hold up the reading of that ticket.)
+                Paper own = p;
+                var work = Task.Run(() => HandlePaperAsync(own, own.Read!, result, printer, lane, placed));
                 await Task.WhenAny(work, placed.Task).ConfigureAwait(false);
                 // (Another document teaches nothing: a second one like it would then pass for the shop's own. A new design of the shop's
                 // own receipt is told from it by the shop's name and by a number that grows from sale to sale.)
@@ -548,6 +550,11 @@ public sealed partial class DeskAgent
         if (rec.NonReceipt)
         {
             rec.Status = KindStatus(r.Kind);
+            // The cook's ticket of the sale before it: when it was faster than the slip, the slip goes behind it (Ali, 31 Dec 2026).
+            if (r.Kind == PaperKind.Kitchen)
+                lock (_slips)
+                    if (_slips.TryGetValue(printer, out var sale) && (_now() - sale.At).Duration() <= CopyWindow)
+                        sale.Copy = (url, slip) => p.Place(new Slip(url, slip, sale.Sale.InvoiceMade ? null : ReceiptExtractor.CleanInvoice(sale.Sale.InvoiceNo ?? ""), read.TakesEscPos));
             return;
         }
         if (r.Unlike)
@@ -573,8 +580,7 @@ public sealed partial class DeskAgent
             rec.Missed = Missed.Several;
             return;
         }
-        bool kitchen = r.Certain && KitchenBehind(read.Page, r);
-        bool Behind(string url, byte[] slip) => !kitchen && p.Place(new Slip(url, slip, r.InvoiceMade ? null : ReceiptExtractor.CleanInvoice(r.InvoiceNo ?? ""), read.TakesEscPos));
+        bool Behind(string url, byte[] slip) => p.Place(new Slip(url, slip, r.InvoiceMade ? null : ReceiptExtractor.CleanInvoice(r.InvoiceNo ?? ""), read.TakesEscPos));
         if (r.Old) rec.Status = "نسخة من فاتورة سابقة: بلا QR";
         else if (IsCopy(printer, r, Behind))
         {
@@ -594,19 +600,13 @@ public sealed partial class DeskAgent
                 OwnPage = true, Quick = true, CodePage = read.CodePage, CodeTable = read.CodeTable,
                 Print = (url, slip) =>
                 {
+                    var last = new LastSlip { Sale = r, At = _now(), Url = url, Bytes = slip };
                     bool ok = Behind(url, slip);
-                    if (ok) lock (_slips) _slips[printer] = new LastSlip { Sale = r, At = _now(), Url = url, Bytes = slip };
-                    placed.TrySetResult(true);
-                    return ok;
+                    lock (_slips) _slips[printer] = last;
+                    placed.TrySetResult(true); // the next paper may be read
+                    return ok || Later(printer, last);
                 },
             }, rec, null).ConfigureAwait(false);
-            if (kitchen && cfg.QrEnabled)
-            {
-                rec.Missed = Missed.Kitchen;
-                if (rec.Registered) rec.Status = "مسجّلة بلا QR: طلب المطبخ في المستند نفسه بعد الفاتورة";
-                SetProblem(Problems.KitchenBehind);
-            }
-            else if (rec.QrPrinted) ClearProblem(Problems.KitchenBehind);
         }
         else
         {
@@ -623,14 +623,39 @@ public sealed partial class DeskAgent
 
     // ---------- the POS prints two copies ----------
 
-    /// <summary>The last slip of a printer, and the copy of its receipt that came right behind it.</summary>
+    /// <summary>The last slip of a printer, and the paper of the same sale that came right behind it: a copy of the receipt, or the cook's ticket.</summary>
     sealed class LastSlip
     {
         public ReadResult Sale = new();
         public string Url = "";
         public DateTimeOffset At;
         public byte[] Bytes = Array.Empty<byte>();
-        public Func<string, byte[], bool>? Copy;
+        public volatile Func<string, byte[], bool>? Copy;
+    }
+
+    /// <summary>How long a slip waits for the paper that went before it to be read.</summary>
+    internal static TimeSpan LaterFor = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// Another paper went before this slip. When it is of the same sale (its copy, the cook's ticket, one after the other), the slip goes
+    /// behind it; never behind another sale.
+    /// </summary>
+    bool Later(string printer, LastSlip last)
+    {
+        Func<string, byte[], bool>? tried = null;
+        for (var since = Stopwatch.StartNew(); since.Elapsed < LaterFor; Thread.Sleep(20))
+        {
+            lock (_slips) if (!_slips.TryGetValue(printer, out var now) || now != last) return false; // another sale has its slip there
+            var next = last.Copy;
+            if (next == null || next == tried) continue;
+            tried = next;
+            if (!next(last.Url, last.Bytes)) continue;
+            _log.Info("the slip goes behind the next paper of the same sale");
+            return true;
+        }
+        // (A copy that comes later still gets a slip of its own.)
+        lock (_slips) if (_slips.TryGetValue(printer, out var mine) && mine == last) _slips.Remove(printer);
+        return false;
     }
 
     /// <summary>Per printer; its own lock.</summary>
@@ -656,14 +681,14 @@ public sealed partial class DeskAgent
     }
 
     /// <summary>
-    /// A slip that had its place did not come out after all. When the paper that went before it was the copy of its own receipt, it
-    /// goes behind the copy. Else its customer has no QR.
+    /// A slip that had its place did not come out after all. When the paper that went before it was the copy of its own receipt or the
+    /// cook's ticket, it goes behind that. Else its customer has no QR.
     /// </summary>
     public void SlipLost(string? printer = null)
     {
         LastSlip? last = null;
-        if (printer != null) lock (_slips) if (_slips.TryGetValue(printer, out last)) _slips.Remove(printer);
-        try { if (last?.Copy != null && last.Copy(last.Url, last.Bytes)) { _log.Info("the slip goes behind the second copy"); return; } }
+        if (printer != null) lock (_slips) _slips.TryGetValue(printer, out last);
+        try { if (last != null && Later(printer!, last)) return; }
         catch (Exception ex) { _log.Warn("slip behind the copy: " + ex.GetType().Name); }
         SlipLost();
     }

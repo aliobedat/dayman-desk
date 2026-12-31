@@ -240,10 +240,10 @@ One reading of the whole program, each finding proven before it was fixed:
 - **The exe taken away by an antivirus**: Windows would have kept every printed job until the disk was full. The watchdog task alone ends it.
 - A 4xx that is not ours (a filter, a captive portal) no longer drops receipts; those sold under a clock that said 2009 are sent; a
   second receipt printer no longer fills the memory; a slip paused while it printed goes on after a crash; more words of papers that are no sale.
-- Open: a receipt followed at once by a kitchen ticket on the same printer gets no slip when reading takes longer than the ticket (Ali
-  decides whether the slip may stand behind the ticket). Two customers with the same total in the same minute and no printed number are one
+- Open: Two customers with the same total in the same minute and no printed number are one
   sale. Shops with a proxy. A queue where the shop keeps thousands of printed jobs.
-- **The slip stands right behind its receipt, never behind a kitchen ticket (Ali, 31 Dec 2026).** So the reading must be quick: a piece whose
+- **The slip stands right behind its receipt; when the cook's ticket of that sale was faster, behind the ticket (Ali, 31 Dec 2026), never
+  behind another sale.** The reading must still be quick: a piece whose
   dots were read before is told from memory (`PrintLetters.Read`, compared dot by dot, the answer is the very same), and the program reads
   a page that means nothing at its start (`PictureText.Warm`). Four real receipts of one shop, on a busy PC: 972, then 107, 486 and 149 ms.
 

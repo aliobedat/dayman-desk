@@ -38,7 +38,7 @@ public static class CompatTests
         }
     }
 
-    /// <summary>The slip never lies under the cook's ticket: none is printed, the sale is registered, and the shop is told what to change.</summary>
+    /// <summary>The cook's ticket behind the receipt in the same job: the slip comes behind both (Ali, 31 Dec 2026).</summary>
     public static async Task TestKitchenTicketBehindTheReceiptInOneJob()
     {
         string[] ar = { "مطعم الزاوية", "رقم الفاتورة 1003", "التاريخ 25/12/2026 17:30", "برغر لحم   1.500", "كولا   0.500", "المجموع الكلي   2.000 دينار", "شكرا لزيارتكم" }, cook = { "طلب مطبخ رقم 55", "طاولة 4", "2 برغر بدون بصل", "1 كولا" };
@@ -46,14 +46,35 @@ public static class CompatTests
         {
             var rig = await Till();
             var rec = await rig.Job("both", job);
-            Assert.True(!rec.QrPrinted && rec.Registered && rig.Slips.Count == 0, rec.Status);
-            Assert.True(rig.Cfg.Current.LastProblem == Problems.KitchenBehind && Problems.Describe(Problems.KitchenBehind).Contains("المطبخ"), "said why: " + rig.Cfg.Current.LastProblem);
-            Assert.Equal(1, rig.Cfg.Current.TodayMissed[DeskAgent.Missed.Kitchen]);
-            Assert.True((await rig.Job("alone", PaperTests.Page(Sale(1004)))).QrPrinted && rig.Cfg.Current.LastProblem == null, "the next receipt alone has its slip, and the problem is over");
+            Assert.True(rec.QrPrinted && rec.InvoiceNo == "1003" && rec.Total == 2m && rig.Slips.Count == 1, rec.Status);
         }
         var own = new PaperTests.Rig();
         own.Agent.ReadPage = SmartReader.Read;
-        Assert.True(!(await own.Job("ar", PaperTests.Page(ar.Concat(cook).ToArray()))).QrPrinted && own.Cfg.Current.LastProblem == Problems.KitchenBehind, "in Arabic");
+        Assert.True((await own.Job("ar", PaperTests.Page(ar.Concat(cook).ToArray()))).QrPrinted, "in Arabic");
+    }
+
+    /// <summary>The cook's ticket is its own job and was faster than the slip: the slip goes behind it, once. Never behind another sale.</summary>
+    public static async Task TestTheSlipGoesBehindAFasterKitchenTicket()
+    {
+        var rig = await Till();
+        int had = rig.Slips.Count;
+        rig.Refuse = "receipt";
+        var sale = rig.Job("receipt", PaperTests.Page(Sale(1003)));
+        var ticket = rig.Job("ticket", PaperTests.Page(Kitchen));
+        Assert.True((await sale).QrPrinted && !(await ticket).QrPrinted, (await sale).Status);
+        Assert.Equal("ticket", string.Join(",", rig.Slips.Skip(had).Select(s => s.After)));
+        // It had its place and lost it to the ticket a moment later.
+        await rig.Job("second", PaperTests.Page(Sale(1004)));
+        await rig.Job("its ticket", PaperTests.Page(Kitchen));
+        rig.Agent.SlipLost("XP-80");
+        Assert.Equal("ticket,second,its ticket", string.Join(",", rig.Slips.Skip(had).Select(s => s.After)));
+        Assert.Equal(rig.Slips[^2].Url, rig.Slips[^1].Url);
+        // Another sale went first: no slip for this one.
+        rig.Refuse = "third";
+        var third = rig.Job("third", PaperTests.Page(Sale(1005)));
+        var fourth = rig.Job("fourth", PaperTests.Page(Sale(1006)));
+        Assert.True(!(await third).QrPrinted && (await fourth).QrPrinted, "never behind another customer's receipt");
+        Assert.Equal("fourth", rig.Slips[^1].After);
     }
 
     /// <summary>The ticket first and the receipt last, or a word about the kitchen at the foot of a receipt: the slip comes as always.</summary>
@@ -130,34 +151,12 @@ public static class CompatTests
         c.ReceiptPrinters.Add("XP-80");
         Assert.True(c.Reads("xp-80", now) && !c.Reads("HP", now), "then only the confirmed one");
         c.KnownPrinters = now.ToList();
-        Assert.True(!c.Reads("POS-58", now.Append("POS-58").ToArray()) && !c.Reads("HP", new[] { "HP" }), "the rule is off: only what the owner confirmed");
-        DeskConfig.FollowNewPrinters = true;
-        try
-        {
         Assert.True(!c.Reads("HP", now) && c.Reads("POS-58", now.Append("POS-58").ToArray()), "and one that is new on this PC");
         Assert.True(c.Reads("HP", new[] { "HP" }), "the confirmed one is gone: whichever took its place");
-        }
-        finally { DeskConfig.FollowNewPrinters = false; }
-    }
-
-    /// <summary>With the new-printer rule on. It is off until Ali says yes: then nothing is followed.</summary>
-    static async Task Following(Func<Task> test)
-    {
-        DeskConfig.FollowNewPrinters = true;
-        try { await test(); } finally { DeskConfig.FollowNewPrinters = false; }
-    }
-
-    public static async Task TestNoPrinterIsAddedWithoutTheOwner()
-    {
-        var rig = await Till();
-        for (int i = 0; i < 4; i++) Assert.True(!(await rig.Job("n", PaperTests.Page(Sale(1003 + i)), "POS-58")).QrPrinted, "not his yet");
-        Assert.Equal("XP-80", string.Join(",", rig.Cfg.Current.ReceiptPrinters));
     }
 
     /// <summary>The till's printer broke and another one prints its receipts: after two sales it is known, and the second has its slip.</summary>
-    public static Task TestAReplacedPrinterIsFollowed() => Following(AReplacedPrinterIsFollowed);
-
-    static async Task AReplacedPrinterIsFollowed()
+    public static async Task TestAReplacedPrinterIsFollowed()
     {
         var rig = await Till();
         await rig.Job("a", PaperTests.Page(Sale(1003)));
@@ -172,9 +171,7 @@ public static class CompatTests
     }
 
     /// <summary>The kitchen's new printer repeats every receipt; an office printer prints other documents; the owner adds one himself.</summary>
-    public static Task TestWhatIsNotFollowed() => Following(WhatIsNotFollowed);
-
-    static async Task WhatIsNotFollowed()
+    public static async Task TestWhatIsNotFollowed()
     {
         var rig = await Till();
         for (int i = 0; i < 4; i++)
@@ -227,9 +224,6 @@ public static class CompatTests
         }
         Says(Pc(new PrinterFact { Name = "XP-80 (redirected 2)", Port = "TS001", Driver = "Remote Desktop Easy Print", Default = true }), Doctor.PrinterShared, "Remote Desktop", "الجهاز الموصولة به الطابعة");
         Says(Pc(Till("USB001,USB002")), Doctor.PrinterError, "Enable printer pooling");
-        var kitchen = Pc(Till());
-        kitchen.KitchenBehind = true;
-        Says(kitchen, Doctor.QrNotPrinted, "المطبخ");
         var tablet = Pc(Till());
         tablet.NoPaper = true;
         Says(tablet, Doctor.NoPaper, "تابلت", "وضع الشبكة");

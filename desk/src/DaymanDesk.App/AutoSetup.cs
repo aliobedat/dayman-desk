@@ -14,7 +14,7 @@ sealed class AutoSetup : IDisposable
     /// <summary>After this long without any paper the window says why (the doctor), not «please wait».</summary>
     static readonly TimeSpan Patience = TimeSpan.FromSeconds(60), LookAgain = TimeSpan.FromSeconds(90), LookRarely = TimeSpan.FromMinutes(30);
     /// <summary>Problems of the running program whose cause the doctor may find (and repair).</summary>
-    static readonly string[] Worth = { Problems.Offline, Problems.ClockWrong, Problems.QrPrintFailed, Problems.PrinterUnreachable, Problems.OcrUnavailable, Problems.KitchenBehind };
+    static readonly string[] Worth = { Problems.Offline, Problems.ClockWrong, Problems.QrPrintFailed, Problems.PrinterUnreachable, Problems.OcrUnavailable };
 
     readonly Runtime _rt;
     readonly DoctorHints _hints = new();
@@ -283,7 +283,7 @@ sealed class AutoSetup : IDisposable
             if (!waited) return;
             _quietExam = now;
             _hints.NoPaper = true;
-            if (DeskConfig.FollowNewPrinters) _rt.Queues.All = true; // maybe the POS prints on another printer of this PC now: looked for until a receipt comes (DeskAgent.FollowTheTill)
+            _rt.Queues.All = true; // maybe the POS prints on another printer of this PC now: looked for until a receipt comes (DeskAgent.FollowTheTill)
             _ = ExamineAsync();
         }
     }

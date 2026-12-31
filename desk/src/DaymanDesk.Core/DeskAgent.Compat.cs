@@ -10,26 +10,8 @@ public sealed partial class DeskAgent
 {
     // ---------- several papers in one job ----------
 
-    static readonly Regex MoneyRx = new(@"(?<![\d.,٫:/-])[\d٠-٩]+[.,٫][\d٠-٩]{2,3}(?![\d.,٫٠-٩:/-])", RegexOptions.Compiled);
-
     static string Letters(string line) => new(TextNormalizer.Normalize(line).Where(char.IsLetter).ToArray());
     static string Digits(string line) => new(TextNormalizer.Normalize(line).Where(char.IsDigit).ToArray());
-
-    /// <summary>
-    /// The job goes on with the cook's ticket after the receipt: a slip behind the job would lie under the ticket. Told by a title of a
-    /// kitchen ticket below the last money, and by a line under it that names a thing sold above («مطبخنا مفتوح حتى 12» does not).
-    /// </summary>
-    static bool KitchenBehind(ReceiptPage page, ReadResult r)
-    {
-        int last = r.TotalRow;
-        for (int i = page.Lines.Count - 1; i > last; i--) if (MoneyRx.IsMatch(page.Lines[i])) { last = i; break; }
-        if (last < 0 || page.Rows.Count - last < 3) return false;
-        var below = new ReceiptPage(page.Rows.Skip(last + 1).SelectMany(x => x), page.Source, page.Exact, page.Width);
-        if (SmartReader.Read(below, NewMemory(), DateTime.MinValue).Kind != PaperKind.Kitchen) return false;
-        static IEnumerable<string> Words(string line) => Regex.Split(TextNormalizer.Normalize(line), @"\P{L}+").Where(w => w.Length >= 3);
-        var sold = new HashSet<string>(page.Lines.Take(Math.Max(r.TotalRow, 0)).Where(l => MoneyRx.IsMatch(l)).SelectMany(Words));
-        return below.Lines.Skip(1).Any(l => l.Any(char.IsDigit) && Words(l).Any(sold.Contains));
-    }
 
     /// <summary>The row of the invoice number stands twice, with two numbers: two receipts in one job (yesterday's printed again, a whole table's bills).</summary>
     static bool TwoSales(ReceiptPage page, ReadResult r)
@@ -81,7 +63,7 @@ public sealed partial class DeskAgent
     void FollowTheTill(PaperRead read, string printer, long own)
     {
         var cfg = _cfg.Current;
-        if (!DeskConfig.FollowNewPrinters || AddingPrinter || read.Page == null || !cfg.Listen || !cfg.Paired || Trusted(printer)) return;
+        if (AddingPrinter || read.Page == null || !cfg.Listen || !cfg.Paired || Trusted(printer)) return;
         var known = _cfg.Read(c => c.ReceiptPrinters.Where(c.Memories.ContainsKey).ToList());
         if (known.Count == 0) return;
         _elsewhere.TryGetValue(printer, out var before);

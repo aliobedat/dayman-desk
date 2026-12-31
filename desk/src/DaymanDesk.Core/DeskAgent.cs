@@ -70,9 +70,7 @@ public static class Problems
         OutOfRange = "out_of_range", UpdateInstallFailed = "update_install_failed", PrinterUnreachable = "printer_unreachable",
         OcrUnavailable = "ocr_unavailable", ImageUnreadable = "image_unreadable",
         // WO-135
-        ClockWrong = "clock_wrong", AddressChanged = "address_changed",
-        // Desk 3: receipt and kitchen ticket in one job
-        KitchenBehind = "kitchen_behind";
+        ClockWrong = "clock_wrong", AddressChanged = "address_changed";
 
     /// <summary>Arabic text: the problem, then what to do. Printing is never stopped by any of these.</summary>
     public static string Describe(string? code, string? detail = null) => code switch
@@ -98,7 +96,6 @@ public static class Problems
         ImageUnreadable => "لم يقرأ البرنامج رقم الفاتورة أو المجموع من صورة الفاتورة، فطُبعت بلا QR. إن تكرر ذلك فاضغط «إعادة تأكيد الحقول» في تبويب «الربط».",
         RestoreFailed => "لم نتأكد من إرجاع الطابعة إلى منفذها الأصلي. إن لم تطبع الفواتير فافتح خصائص الطابعة ← Ports واختر منفذها الأصلي.",
         UpdateInstallFailed => (detail ?? "تعذّر تثبيت الإصدار الجديد.") + " يعمل الإصدار المثبّت السابق كما كان.",
-        KitchenBehind => "يرسل برنامج الكاشير طلب المطبخ مع الفاتورة في ورقة واحدة وبعدها، فتُطبع الفاتورة بلا QR. من إعدادات الطباعة في برنامج الكاشير اجعل طلب المطبخ يُطبع قبل الفاتورة، أو وحده، أو على طابعة أخرى.",
         null or "" => "",
         _ => "حدث خطأ غير متوقع. تُطبع الفواتير كالمعتاد. التفاصيل في سجل البرنامج.",
     };
@@ -1804,7 +1801,7 @@ public sealed partial class DeskAgent
     {
         public const string Late = "late", UnsureTotal = "unsure_total", UnsureNumber = "unsure_number", Unlike = "unlike", Unreadable = "unreadable",
             NoCode = "no_code", OutOfRange = "out_of_range", Refused = "refused", Error = "error",
-            Kitchen = "kitchen_behind", Several = "several_sales";
+            Several = "several_sales";
     }
 
     /// <summary>A slip that had its place did not come out: its receipt was registered, its customer has no QR.</summary>

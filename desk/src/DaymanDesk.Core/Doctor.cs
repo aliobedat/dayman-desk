@@ -126,8 +126,6 @@ public sealed class PcFacts
     /// <summary>The shop's receipts are pictures, and why reading pictures does not work.</summary>
     public bool PrintsPictures { get; set; }
     public string? OcrFailure { get; set; }
-    /// <summary>The POS sends the kitchen ticket behind the receipt in the same job: no slip can stand behind the receipt.</summary>
-    public bool KitchenBehind { get; set; }
     /// <summary>The owner said twice that no paper with the QR came out.</summary>
     public bool SlipFailed { get; set; }
     /// <summary>Receipts in a row whose two numbers were not certain.</summary>
@@ -223,9 +221,7 @@ public static class Doctor
         if (pos != null) list.Add(pos);
         if (printers != null && !(pos != null && (printers.Id is NoPrinter or PrinterShared))) list.Add(printers);
         if (queue == null && pos == null && printers == null)
-            Area("printers", "الطابعات جاهزة", f.NoPaper ? Nothing(f) : f.KitchenBehind
-                ? P(QrNotPrinted, "يخرج طلب المطبخ مع الفاتورة في ورقة واحدة وبعدها، فلا مكان لورقة QR", "من إعدادات الطباعة في برنامج الكاشير اجعل طلب المطبخ يُطبع قبل الفاتورة، أو وحده، أو على طابعة أخرى.", "kitchen ticket behind the receipt in one job")
-                : !f.SlipFailed ? null
+            Area("printers", "الطابعات جاهزة", f.NoPaper ? Nothing(f) : !f.SlipFailed ? null
                 : P(QrNotPrinted, "ورقة كود QR لا تخرج من الطابعة", "انسخ التقرير وأرسله لنا: نضبط طباعتها على طابعتك. تطبع الفواتير كالمعتاد.", "both ways of printing the slip refused by the owner"));
         Area("reading", "قراءة الفواتير جاهزة", f.PrintsPictures && f.OcrFailure != null
             ? P(OcrBroken, "قراءة الفواتير المصوّرة لا تعمل على هذا الجهاز", "أعد تشغيل الجهاز. إن بقيت المشكلة فأرسل لنا التقرير.", f.OcrFailure)

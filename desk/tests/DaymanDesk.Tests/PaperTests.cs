@@ -37,6 +37,8 @@ public static class PaperTests
         public readonly DeskAgent Agent;
         public readonly OfflineQueue Queue;
         public bool Offline, TooLate;
+        /// <summary>The job whose slip is refused: another paper went first.</summary>
+        public string? Refuse;
         public readonly string Folder;
         public DateTimeOffset Now = DateTimeOffset.Parse("2026-12-25T18:00:00+03:00");
 
@@ -66,7 +68,7 @@ public static class PaperTests
 
         public Task<ReceiptRecord> Paper(params string[] lines) => Job(lines[0], Page(lines));
         public Task<ReceiptRecord> Job(string name, SpoolContent content, string printer = "XP-80", Action<PaperForm>? form = null) =>
-            Agent.ProcessPaperAsync(printer, () => content, s => { if (TooLate) return false; lock (Slips) Slips.Add((s.Url, s.InvoiceNo, name)); return true; }, form);
+            Agent.ProcessPaperAsync(printer, () => content, s => { if (TooLate || name == Refuse) return false; lock (Slips) Slips.Add((s.Url, s.InvoiceNo, name)); return true; }, form);
 
         public List<JsonElement> Bodies(string path)
         {
