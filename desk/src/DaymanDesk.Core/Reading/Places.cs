@@ -222,7 +222,7 @@ internal static class Places
     /// <summary>The same static text; read by OCR, one letter in six may differ.</summary>
     public static bool Same(Sheet s, string a, string b) => a == b || !s.Exact && a.Length >= 5 && Distance(a, b, a.Length / 6 + 1) <= a.Length / 6 + 1;
 
-    static int Distance(string a, string b, int max)
+    internal static int Distance(string a, string b, int max)
     {
         if (Math.Abs(a.Length - b.Length) > max) return max + 1;
         var prev = new int[b.Length + 1];

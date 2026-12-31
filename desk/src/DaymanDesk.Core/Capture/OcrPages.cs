@@ -37,17 +37,27 @@ public static class OcrPages
     public const string Disagree = "the readings do not agree";
 
     /// <summary>
-    /// What several readings of one picture say together: certain only when two are, or one whose digits are clear, and all that are say the same. The best one
+    /// What several readings of one picture say together: certain only when one is, its digits are clear or others see the same amount and number, and none is sure of something else. The best one
     /// becomes the first of the list. first: what the first one says.
     /// </summary>
     public static ReadResult Judge(List<ReceiptPage> readings, ReadResult first, Func<ReceiptPage, ReadResult> read)
     {
-        var sure = readings.Select((p, i) => (Page: p, Says: i == 0 ? first : read(p))).Where(x => x.Says.Certain).ToList();
-        if (sure.Count == 0) return first;
-        var best = sure[0];
+        var all = readings.Select((p, i) => (Page: p, Says: i == 0 ? first : read(p))).ToList();
+        int at = all.FindIndex(x => x.Says.Certain);
+        if (at < 0) return first;
+        var best = all[at];
         readings.Remove(best.Page);
         readings.Insert(0, best.Page);
-        if ((sure.Count > 1 || best.Says.Clear) && sure.All(x => x.Says.Total == best.Says.Total && (x.Says.InvoiceNo == best.Says.InvoiceNo || NumberReader.OwnNames && (x.Says.InvoiceMade || best.Says.InvoiceMade)))) return best.Says;
+        var others = all.Where((_, i) => i != at).Select(x => x.Says).ToList();
+        bool made = best.Says.InvoiceMade;
+        bool Against(ReadResult r) => r.TotalCertain && r.Total != best.Says.Total
+            || r.InvoiceCertain && r.InvoiceNo != best.Says.InvoiceNo && !(NumberReader.OwnNames && (r.InvoiceMade || made));
+        // Two sums of the paper give the total: then another reading that sees the same amount and one that sees the same number are enough,
+        // they need not prove it by themselves. One sum («1 x 9000 = 9000», a zero lost twice) is not: two readings lose the same digit.
+        bool backed = best.Says.Clear || others.Any(r => r.Certain) || best.Says.Solid >= 2 && others.Any(r => r.Total == best.Says.Total) && (made || others.Any(r => r.InvoiceNo == best.Says.InvoiceNo));
+        // Every reader has had its say and none is sure of anything else: the paper's own proof stands.
+        backed |= best.Page.Done && (made || best.Says.InvoiceSure);
+        if (backed && !others.Any(Against)) return best.Says;
         return new ReadResult
         {
             Kind = best.Says.Kind, Total = best.Says.Total, TotalRow = best.Says.TotalRow, InvoiceNo = best.Says.InvoiceNo, InvoiceRow = best.Says.InvoiceRow,

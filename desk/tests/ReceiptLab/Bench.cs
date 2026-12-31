@@ -102,6 +102,8 @@ public sealed class Bench
         var shop = Open(seed);
         var res = new ShopResult { Seed = seed, Family = shop.Family, Country = shop.Country, Way = shop.Path.Way.ToString(), Features = shop.Features };
         var memory = Reader.NewMemory();
+        // The program starts a shop with the three decimals of the dinar.
+        if (memory is ReaderMemory mine && shop.Country is "JO") mine.Decimals = 3;
         var given = new Dictionary<string, Verdict>();   // day and number: the paper it was given to
         var numbers = new Dictionary<int, string>();     // sale: the number it was given
         var setup = new List<Paper>();                   // the sales the owner saw at setup
@@ -377,6 +379,8 @@ public sealed class Bench
     {
         var shop = Open(seed);
         var memory = Reader.NewMemory();
+        // The program starts a shop with the three decimals of the dinar.
+        if (memory is ReaderMemory mine && shop.Country is "JO") mine.Decimals = 3;
         Out.WriteLine($"shop {seed}: {shop.Family} {shop.Country} {shop.Path.Way}; {string.Join("; ", shop.Features)}");
         var res = new ShopResult { Seed = seed, Family = shop.Family, Country = shop.Country, Way = shop.Path.Way.ToString() };
         var (given, numbers) = (new Dictionary<string, Verdict>(), new Dictionary<int, string>());

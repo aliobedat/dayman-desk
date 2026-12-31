@@ -899,6 +899,40 @@ public static class SmartReaderTests
         Assert.True(!Read(Page("KITCHEN ORDER", "Order 77", "25/12/2026 18:00", "2 x Tea   0.250")).Certain, "a ticket for the cook");
     }
 
+    /// <summary>What receipts drawn by Windows showed: headings that lost their blanks, a currency on a row of its own, columns that touch.</summary>
+    public static void TestPicturesOfWindowsReceipts()
+    {
+        var now = new DateTime(2026, 8, 14, 19, 30, 0);
+        ReadResult Say(int? decimals, params string[] lines) => SmartReader.Read(ReceiptPage.FromLines(lines, "ocr", exact: false), new ReaderMemory { Decimals = decimals }, now);
+        string[] Paper(string head, string cur, string a, string b, string total) => new[] { head, "رقم الفاتورة  3309893", "التاريخ  14/08/2026", "الساعة  19:29", "العملة  " + cur, "كباب  2  " + a, "أرز  4  " + b, "المجموع الكلي  " + total, "المدفوع  " + total };
+        foreach (var head in new[] { "حساب قبل الدفع", "حسابقبلالدفع", "حسا بقبلالدفع" }) Assert.Equal(PaperKind.PreBill, Say(3, Paper(head, "JOD", "0.125  0.250", "2.425  9.700", "9.950")).Kind, head);
+        Assert.Equal(PaperKind.Report, Say(3, Paper("تقريرإغلاق", "JOD", "0.125  0.250", "2.425  9.700", "9.950")).Kind);
+        Assert.Equal(PaperKind.Refund, Say(3, Paper("مرقجم مبيعات", "JOD", "0.125  0.250", "2.425  9.700", "9.950")).Kind);
+        // The till's own memory says otherwise: the paper's currency decides.
+        Assert.Equal(9.95m, Say(null, Paper("فاتورة بيع", "JOD", "3.125  6.250", "0.925  3.700", "9.950")).Total);
+        Assert.Equal(9950m, Say(null, Paper("فاتورة بيع", "IQD", "3,125  6,250", "1,000  3,700", "9,950")).Total);
+        // «4.60013.800», «6.750.3.375»: two columns read as one number.
+        Assert.Equal(16.9m, Say(3, Paper("فاتورة بيع", "JOD", "4.60013.800", "3.1003.100", "16.900")).Total);
+        Assert.Equal(9.8m, Say(3, Paper("فاتورة بيع", "JOD", "6.750.3.375", "3.050 3.050", "9.800")).Total);
+    }
+
+    /// <summary>One reader is sure, another sees the same amount and number: enough. Another that is sure of something else: never.</summary>
+    public static void TestAnotherReadingMayConfirm()
+    {
+        ReadResult R(decimal total, string no, bool sure, int solid = 2, bool made = false) => new() { Kind = PaperKind.Sale, Total = total, TotalCertain = sure, InvoiceNo = no, InvoiceCertain = sure, InvoiceMade = made, Solid = solid };
+        bool Judge(params ReadResult[] says)
+        {
+            var pages = says.Select(_ => new ReceiptPage(Array.Empty<TextRun>(), "ocr", false)).ToList();
+            var of = pages.Zip(says, (p, r) => (p, r)).ToDictionary(x => x.p, x => x.r);
+            return OcrPages.Judge(pages.ToList(), says[0], p => of[p]).Certain;
+        }
+        Assert.True(!Judge(R(5, "12", true)), "one alone, its digits not clear");
+        Assert.True(Judge(R(5, "12", true), R(5, "12", false)), "another sees the same");
+        Assert.True(!Judge(R(5, "12", true, solid: 1), R(5, "12", false)), "one sum only: both may have lost the same digit");
+        Assert.True(!Judge(R(5, "12", true), R(5, "13", false)), "another number");
+        Assert.True(!Judge(R(5, "12", true), R(5, "12", false), R(6, "12", true)), "one is sure of another amount");
+    }
+
     /// <summary>The program's own mark for a sale whose number is in doubt (Ali, 30 Dec 2026): one sale, one name.</summary>
     public static void TestOwnMarkNamesASaleOnce()
     {

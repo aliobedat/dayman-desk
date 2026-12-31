@@ -554,7 +554,7 @@ internal sealed class Arithmetic
     public bool TakenFrom(long v)
     {
         int row = _s.Amounts.Where(a => a.Money && a.Units == v && !a.Negative && (SumRole(a.Role) || a.Role == Role.None)).Select(a => a.Row).DefaultIfEmpty(-1).Max();
-        return row >= 0 && _s.Amounts.Any(a => a.Money && a.Row > row && a.Negative && Off(a) && (a.Units < v || a.Units == v && a.Role != Role.Paid) && !Used.Contains((v, a.Units)));
+        return row >= 0 && _s.Amounts.Any(a => a.Money && a.Row > row && (a.Negative || !_s.Exact && a.Role == Role.Discount) && Off(a) && (a.Units < v || a.Units == v && a.Role != Role.Paid) && !Used.Contains((v, a.Units)));
     }
 
     // ---- Net and tax ----

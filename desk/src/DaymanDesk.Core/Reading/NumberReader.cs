@@ -87,12 +87,12 @@ internal static class NumberReader
     /// </summary>
     internal static bool OwnNames = true;
 
-    public static NumberFound Read(Sheet s, ReaderMemory memory, CodeFacts codes, string content, TotalFound total, DayFound day)
+    public static NumberFound Read(Sheet s, ReaderMemory memory, CodeFacts codes, string content, TotalFound total, DayFound day, bool done = false)
     {
         var f = Printed(s, memory, codes, content, total, day);
         if (!OwnNames) return f;
         f.Raw = f.Made ? Unnamed(s, memory, codes) : f.No + (f.Sure || s.Exact ? "!" : "");
-        return Named(f, s, memory, content, total, day);
+        return Named(f, s, memory, content, total, day, done);
     }
 
     /// <summary>The numbers of the page that nothing explains, as they were read («!»: without doubt). A till prints the same dots again, so they read the same again, right or wrong.</summary>
@@ -104,6 +104,8 @@ internal static class NumberReader
     static bool Later(string before, string now)
     {
         string[] a = before.Split(' '), b = now.Split(' ');
+        // Random codes («4S7DYQKK», «Q10MRW9J»): half of the characters differ, which no misreading does.
+        if (b.Any(y => y.Length >= 7 && y.Any(char.IsLetter) && !a.Contains(y) && a.Any(x => x.Length == y.Length && x.Any(char.IsLetter) && !b.Contains(x) && x.Zip(y, (p, q) => p == q ? 0 : 1).Sum() * 2 >= y.Length))) return true;
         return b.Any(y => y.EndsWith("!", StringComparison.Ordinal) && !a.Contains(y) && a.Any(x => x.EndsWith("!", StringComparison.Ordinal) && x.Length == y.Length && !b.Contains(x) && NumberCandidate.Growth(x.TrimEnd('!'), y.TrimEnd('!')) is > 0 and <= MaxStep));
     }
 
@@ -112,7 +114,7 @@ internal static class NumberReader
     /// that cannot be told from another gets none. A new one with a proven total and its own printed minute gets the program's mark
     /// when its number is in doubt. The total alone never names a sale.
     /// </summary>
-    static NumberFound Named(NumberFound f, Sheet s, ReaderMemory memory, string content, TotalFound total, DayFound day)
+    static NumberFound Named(NumberFound f, Sheet s, ReaderMemory memory, string content, TotalFound total, DayFound day, bool done)
     {
         if (!total.Certain) return f;
         bool numbered = f.Certain && !f.Made && (f.Sure || s.Exact), minute = s.Exact || day.HasTime;
@@ -130,12 +132,19 @@ internal static class NumberReader
             return Name(before.No, before.Made, "the same sale as before");
         }
         // (Proven by the shop's series though not each digit of it is clear: the printed number is still the better name.)
-        if (f.Certain && (!f.Made || s.Exact)) return f;
-        if (!day.HasTime || f.Missing && (s.Exact || !f.Unread) || memory.TaughtNoNumber) return f;
+        // (Unless every reader has read the paper and no two of them see the same clear digits.)
+        if (f.Certain && (!f.Made || s.Exact) && !(done && !s.Exact && !f.Sure)) return f;
+        if (!day.HasTime && !Alone() || f.Missing && (s.Exact || !f.Unread) || memory.TaughtNoNumber) return f;
         // The same amount as a sale of today: only a number that grew says that it is another one.
         if (!s.Exact && same.Any(p => p.Raw.Length > 0 && !Later(p.Raw, raw))) return Doubt("the same amount as a sale before, and nothing tells them apart");
+        // The same amount on a paper whose day was not read, or was read when this one's was not: maybe this very sale printed again.
+        if (!s.Exact && memory.Seen.Any(p => p.Total == total.Value && p.Made && p.Date.Length == 0 != (date.Length == 0))) return Doubt("the same amount as a sale before, one of them without its day");
         bool twin = same.Any(p => p.Paper == content);
+        // (A picture's content is its total and its minute: without the minute the amounts of its items take part, never the total alone.)
+        if (!day.HasTime) return Name("M" + PaperReader.Mark(content + "|" + string.Join("|", s.Amounts.Where(a => a.Money).Select(a => a.Units)) + "|" + raw), true, "own mark by its items: " + f.Why);
         return Name("M" + content + (twin ? PaperReader.Mark(raw).Substring(0, 4) : ""), true, "own mark: " + f.Why);
+        // No minute was read: the mark is safe only for a sale that is like none before it, on a paper of today or of a till that prints no date.
+        bool Alone() => !s.Exact && total.Best is { Word: >= 1.4 } b && b.Proofs.TryGetValue(ProofKind.Items, out var sold) && (sold.Plain || sold.Strength >= TotalReader.Enough) && s.Amounts.Where(a => a.Money && a.Units > 0 && a.Units != b.Value).Select(a => a.Units).Distinct().Count() >= 2 && (day.Printed ? !day.Old : !day.Label) && !memory.Seen.Any(p => p.Total == total.Value);
         NumberFound Doubt(string why) => new() { No = f.No, Made = f.Made, Own = true, Raw = raw, Row = f.Row, Why = why };
     }
 
@@ -171,7 +180,7 @@ internal static class NumberReader
             if (c.Rank < 2 && !(c.Learned is { Same: 0, Changed: >= 1 })) continue;
             bool rival = labelled.Any(x => x != c && x.Rank == c.Rank && x.Text != c.Text && !(c.Learned?.Changed > 0 && !(x.Learned?.Changed > 0)));
             bool stuck = c.Learned is { Changed: 0 } l && NumberCandidate.Normal(l.Last) == c.Text;
-            bool read = s.Exact || c.Token.Sure || c.Twice || Expected(c, memory);
+            bool read = s.Exact || (c.Token.Sure || c.Twice || Expected(c, memory)) && !Back(c, memory, day);
             return Found(c, !rival && !stuck && read, rival ? "two numbers with the same label" : stuck ? "the number of the last sale" : read ? "label" : "label, read by OCR once");
         }
 
@@ -180,7 +189,7 @@ internal static class NumberReader
         var grown = all.Where(c => c.Rank > -1 && c.Text.Count(char.IsDigit) >= 3 && c.Learned is { Same: 0, Grew: >= 1 } l
                 && (l.Grew >= 3 ? c.Text != l.Last || memory.Seen.Any(p => p.No == c.Text) : NumberCandidate.Growth(l.Last, c.Text) is { } g && g > 0 && (g <= 3 && l.Step <= 3 || g <= MaxStep && l.Grew >= 2) || memory.Seen.Any(p => p.No == c.Text && !p.Made)))
             .OrderByDescending(c => c.Twice).ThenByDescending(c => c.Text.Count(char.IsDigit)).ThenByDescending(c => c.Learned!.Grew).ToList();
-        if (grown.Count > 0) return Found(grown[0], s.Exact || grown[0].Token.Sure || Expected(grown[0], memory) || grown[0].Twice, "grows from paper to paper");
+        if (grown.Count > 0) return Found(grown[0], s.Exact || (grown[0].Token.Sure || Expected(grown[0], memory) || grown[0].Twice) && !Back(grown[0], memory, day), "grows from paper to paper");
 
         // A barcode or a tax code that is also printed.
         if (!all.Any(c => c.Order) && all.Where(c => c.Rank > -1 && c.Coded).OrderByDescending(c => c.Rank).FirstOrDefault() is { } coded) return Found(coded, true, "printed and in a code");
@@ -199,6 +208,10 @@ internal static class NumberReader
         No = "M" + content, Made = true, Missing = missing, Unread = unread, Why = why + (missing ? ", though this shop's papers have one" : ""),
         Certain = !missing && !unread && (s.Exact || total.Certain && day.HasTime),
     };
+
+    /// <summary>A number from before the last one, on a paper whose day was not read: an older sale printed again.</summary>
+    static bool Back(NumberCandidate c, ReaderMemory memory, DayFound day) =>
+        !day.Printed && c.Learned is { } l && NumberCandidate.Growth(c.Text, l.Last) is > 0 and <= 1000 && !memory.Seen.Any(p => p.No == NumberCandidate.Normal(c.Text));
 
     /// <summary>
     /// One more than the last number: what the next sale prints. A till that was seen to skip numbers (its own steps, five at
@@ -234,6 +247,8 @@ internal static class NumberReader
                 // «Receipt no 60-TAKE AWAY»: the way of the sale, printed at the number.
                 if (WayRx.Match(t.Text) is { Success: true } way)
                     t = new Token { Kind = TokenKind.Number, Text = way.Groups[1].Value, Row = t.Row, PageRow = t.PageRow, X = t.X, Right = t.Right, Height = t.Height, Bold = t.Bold, Sure = t.Sure, Hash = t.Hash };
+                // «Till-1», «POS 2»: the till's own name.
+                if (TillRx.IsMatch(t.Text)) continue;
                 var c = new NumberCandidate { Token = t };
                 bool fromAbove;
                 int first = k;
@@ -268,6 +283,7 @@ internal static class NumberReader
         return r;
     }
 
+    static readonly Regex TillRx = new(@"^(?:TILL|POS|TERMINAL|COUNTER|REG|STATION|DESK)[-_ ]?\d{1,3}$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     static readonly Regex WayRx = new(@"^(\d+)[-/](?:TAKE(?:-?AWAY|-?OUT)?|DINE(?:-?IN)?|EAT(?:-?IN)?|DELIVERY|PICK-?UP|WALK(?:-?IN)?|TABLE|CASH|CREDIT|COPY)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     /// <summary>

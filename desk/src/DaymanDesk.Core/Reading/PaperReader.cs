@@ -13,6 +13,8 @@ internal sealed class DayFound
     /// <summary>The sale's day is printed and it is not today.</summary>
     public bool Old;
     public bool Printed;
+    /// <summary>A date's label is printed, whether the date was read or not.</summary>
+    public bool Label;
     /// <summary>How many days the printed day is away from today (a PC with a wrong clock prints the same one every time).</summary>
     public int Away;
 }
@@ -76,6 +78,14 @@ internal static class PaperReader
         for (int r = 0; r < s.Rows.Count; r++)
         {
             var hits = s.Hits[r];
+            // «حسا بقبلالدفع», «تقريرإغلاق»: a heading whose blanks were lost or moved.
+            if (!s.Exact && s.Rows[r].Tokens.Count > 0 && s.Rows[r].Tokens.All(t => t.Kind == TokenKind.Word) && Lexicon.Whole(s.Rows[r].Tokens) is { } what)
+            {
+                if (what == Role.PreBill) prebill = true; else if (what == Role.Refund) refund = true; else if (what == Role.Report) report += 2; else if (what == Role.Kitchen) kitchen = true; else slip++;
+            }
+            // «مرقجم مبيعات», «مرجع مبيعات»: a return's heading that lost its letters.
+            if (!s.Exact && r < items && s.Rows[r].Tokens.Where(t => t.Kind == TokenKind.Word).Select(t => t.Canon).ToList() is { Count: >= 2 } head && (head[head.Count - 1] is "مبيعات" or "المبيعات" or "بيع")
+                && head.Any(w => w.StartsWith("مر", StringComparison.Ordinal) && Places.Distance(w, "مرتجع", 2) <= 2)) refund = true;
             if (hits.Count == 0) continue;
             int words = s.Rows[r].Tokens.Count(t => t.Kind == TokenKind.Word && t.Canon.Length > 1);
             bool amounts = s.ByRow[r].Any(a => a.Decimals > 0 || a.Units >= 1000 && a.Token.Currency);
@@ -123,6 +133,8 @@ internal static class PaperReader
     // ---- The day ----
 
     static readonly Regex DateRx = new(@"(?<![\d./\-])(\d{1,4})([-/.])(\d{1,2})\2(\d{1,4})(?![\d/]|[.\-]\d(?!\d?:))", RegexOptions.Compiled);
+    static readonly Regex BrokenRx = new(@"(?<!\d)(\d{2})[/\-.]?(\d{2})[/\-.]?(20\d{2})(?!\d)|(?<!\d)(20\d{2})[/\-.]?(\d{2})[/\-.]?(\d{2})(?!\d)", RegexOptions.Compiled);
+    static readonly Regex OctRx = new(@"(?<=[ \-/.])0ct", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     static readonly Regex NamedRx = new(@"(?<!\d)(\d{1,2})[ \-/.,]{0,3}(\p{L}[\p{L}\p{M}]{2,12}(?: ا\p{L}{3,5})?)[ \-/.,']{0,3}(\d{4}|\d{2})(?!\d)|(\p{L}{3,10})[ .\-]{1,2}(\d{1,2}),? {1,2}(\d{4})(?!\d)|(?<!\d)(20\d{2})[\-/. ](\p{L}{3,10})[\-/. ](\d{1,2})(?!\d)", RegexOptions.Compiled);
     static readonly Regex TimeRx = new(@"(?<![\d:.])(\d{1,2}):(\d{2})(?::\d{2})?(?:\.\d+)?\s*([AaPp]\.?\s?[Mm]\b|صباحا|مساء|ص(?!\p{L})|م(?!\p{L}))?", RegexOptions.Compiled);
 
@@ -167,12 +179,25 @@ internal static class PaperReader
             }
         }
         var day = new DayFound();
+        // A picture's date may lose a mark («0801/2026», «20-062026») or take a letter for a digit («31-0ct-2026»).
+        if (!s.Exact && !all.Any(f => !f.Skip))
+            for (int r = 0; r < s.Rows.Count; r++)
+            {
+                var hits = s.Hits[r];
+                if (hits.Any(h => h.Role is Role.Policy or Role.Points or Role.Discount or Role.InvoiceNo)) continue;
+                string text = s.Rows[r].Text;
+                var days = BrokenRx.Matches(text).Cast<Match>().SelectMany(m => m.Groups[1].Success ? Numeric(m.Groups[1].Value, m.Groups[2].Value, m.Groups[3].Value) : Numeric(m.Groups[4].Value, m.Groups[5].Value, m.Groups[6].Value)).ToList();
+                if (days.Count == 0 && OctRx.Replace(text, "Oct") is var mended && mended != text && NamedRx.Match(mended) is { Success: true } named) days = Named(named);
+                if (days.Count > 0) all.Add(new Found { Row = r, At = 0, Days = days, Print = hits.Any(h => h.Role is Role.PrintTime or Role.Copy), Labelled = hits.Any(h => h.Role == Role.Date) });
+            }
+        day.Label = s.Hits.Any(h => h.Any(x => x.Role == Role.Date));
         var sale = all.Where(f => !f.Print && !f.Skip).ToList();
         if (sale.Count == 0) sale = all.Where(f => f.Print).ToList();
         DateTime today = now.Date.AddDays(shift);
         bool Today(DateTime d) => d == today || d == today.AddDays(-1) && now.Hour < 5;
         sale.RemoveAll(f => f.Days.All(d => d > today.AddDays(1)) && all.Count > 1); // a date to come is an offer's or a delivery's
-        if (sale.Count == 0) return day;
+        // A marked copy whose day cannot be read may be of any day.
+        if (sale.Count == 0) { day.Old = copy && !s.Exact; return day; }
         day.Printed = true;
         // On a marked copy the sale's own labelled day decides; else any day printed as the sale's that is today.
         var pick = copy && sale.Any(f => f.Labelled) ? sale.First(f => f.Labelled) : sale.FirstOrDefault(f => f.Days.Any(Today)) ?? sale.FirstOrDefault(f => f.Labelled) ?? sale[0];

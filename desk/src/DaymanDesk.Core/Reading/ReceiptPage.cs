@@ -50,6 +50,9 @@ public sealed class ReceiptPage
     public IReadOnlyList<string> Codes { get; }
     /// <summary>A picture: the shapes of each number's digits.</summary>
     internal List<IReadOnlyList<DigitShapes.Glyph>>? Digits { get; init; }
+
+    /// <summary>A picture that every reader has read by now: a printed number whose digits are still not clear gives way to the program's own mark.</summary>
+    public bool Done { get; set; }
     /// <summary>The runs by printed row, top to bottom, each row left to right.</summary>
     public IReadOnlyList<IReadOnlyList<TextRun>> Rows { get; }
     /// <summary>Each row as one line of text, right to left when its letters are Arabic, two spaces between pieces.</summary>

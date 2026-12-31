@@ -113,6 +113,7 @@ public sealed class PictureReader : IReader
             return All().Certain;
         }, _letters, memory.Digits).GetAwaiter().GetResult();
         var says = All();
+        if (!says.Certain) { foreach (var page in pages) page.Done = true; says = All(); }
         Interlocked.Add(ref Ticks, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
         Interlocked.Increment(ref Papers);
         // «ايصال 01-001407»: in an Arabic line the parts of the number change places on the paper, and the cashier reads them so.

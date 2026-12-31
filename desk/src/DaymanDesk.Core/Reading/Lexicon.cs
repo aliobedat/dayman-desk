@@ -83,6 +83,7 @@ internal static class Lexicon
                     if (w.Length >= 5 && AllWords.Add(w)) { if (!Words.TryGetValue(w.Length, out var l)) Words[w.Length] = l = new(); l.Add(w); }
             }
         }
+        Fill();
     }
 
     static IEnumerable<string> Lines(string data) =>
@@ -187,6 +188,21 @@ internal static class Lexicon
                     if (p != null) yield return (r, p.Role);
                 }
         }
+    }
+
+    /// <summary>The phrases of two words or more that name another paper than a sale, without blanks and articles.</summary>
+    static readonly List<(string Key, Role Role)> Others = new();
+    static void Fill() => Others.AddRange(Phrases.SelectMany(p => p.Value.Where(x => x.Words >= 2 && x.Role is Role.PreBill or Role.Refund or Role.Report or Role.Slip or Role.Kitchen).Select(x => (p.Key.Replace("ال", ""), x.Role))).Where(p => p.Item1.Length >= 7));
+
+    /// <summary>What a whole row says when its blanks do not count: a phrase of two words or more that names another paper than a sale, one letter may differ.</summary>
+    public static Role? Whole(List<Token> row)
+    {
+        // («الدفع» is kept as «دفع»: inside a glued word its «ال» stays, so it counts nowhere.)
+        string s = string.Concat(row.Select(t => t.Canon)).Replace("ال", "");
+        if (s.Length < 8 || s.Length > 30) return null;
+        foreach (var (key, role) in Others)
+            if (Math.Abs(key.Length - s.Length) <= 1 && (key == s || OneOff(s, key))) return role;
+        return null;
     }
 
     static double Gap(Token a, Token b) => Math.Max(b.X - a.Right, a.X - b.Right);

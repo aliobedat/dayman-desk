@@ -26,6 +26,8 @@ internal sealed class Token
     public bool Torn;
     /// <summary>Number: letters or a currency are glued to it or stand right beside it («RM5.00», «5.00SR»).</summary>
     public bool Currency;
+    /// <summary>The decimals of the currency glued to its end («3.500JD»: 3), -1 when none is.</summary>
+    public int Coins = -1;
     /// <summary>Number: part of «2 x 5.00», «7.90*3», «@1.75».</summary>
     public bool Factor;
     /// <summary>Number: a weight or size («1.25L», «0.350 kg»), never money.</summary>
@@ -216,12 +218,16 @@ internal static class PageText
     }
 
     static readonly Regex DateThenTimeRx = new(@"(?<![\d/.\-])(\d{1,2}[/\-.]\d{1,2}[/\-.](?:20\d{2}|\d{2}))(?=(?:[01]?\d|2[0-3]):[0-5]\d)", RegexOptions.Compiled);
-    static readonly Regex TimeThenDateRx = new(@"(?<![\d:])((?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?)(?=20\d{2}[/\-]\d{1,2}[/\-]\d{1,2}(?!\d)|\d{2}[/\-]\d{1,2}[/\-]20\d{2}(?!\d))", RegexOptions.Compiled);
+    static readonly Regex TimeThenDateRx = new(@"(?<![\d:])((?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?)(?=20\d{2}[/\-]\d{1,2}[/\-]\d{1,2}(?!\d)|\d{2}[/\-]\d{1,2}[/\-]20\d{2}(?!\d)|\d{2}[/\-]\d{2}[/\-]\d{2}(?!\d))", RegexOptions.Compiled);
+    static readonly Regex TwoAmountsRx = new(@"(?<![\d.,٫/:\-])(\d{1,4}([.,٫])\d{3})(?:\2(?=\d{1,2}\2)|(?=\d))(\d{1,4}\2\d{3})(?![\d.,٫/:\-])", RegexOptions.Compiled);
+    static readonly Regex TwoShortAmountsRx = new(@"(?<![\d.,٫/:\-])(\d{1,4}([.,٫])\d{2})(\d{2,4}\2\d{2})(?![\d.,٫/:\-])", RegexOptions.Compiled);
     static readonly Regex DotLeaderRx = new(@"(?<=\p{L}{4}\.)(?=\d+(?:,\d{3})*[.,]\d{2,3}(?!\d))", RegexOptions.Compiled);
 
     /// <summary>What a narrow paper sets without a blank: «29/04/2613:15», «16:02:522026/03/23», «TOTAL.7.400».</summary>
     static string Parted(string s)
     {
+        // «4.60013.800», «6.750.3.375»: two amounts of neighbouring columns.
+        if (s.Length > 7) s = TwoShortAmountsRx.Replace(TwoAmountsRx.Replace(s, "$1 $3"), "$1 $3");
         if (s.IndexOf(':') > 0) s = TimeThenDateRx.Replace(DateThenTimeRx.Replace(s, "$1 "), "$1 ");
         return s.IndexOf('.') > 0 ? DotLeaderRx.Replace(s, " ") : s;
     }
@@ -416,7 +422,8 @@ internal static class PageText
                 t.Hash = i > 0 && s[i - 1] == '#';
                 t.Unit = tail.Length > 0 && Units.Contains(tail.ToLowerInvariant());
                 // «5.00JD», «80.91SR», «7.90 T»: a currency, or a tax letter after decimals.
-                t.Currency = Lexicon.IsCurrency(tail) || (dec && tail.Length is 1 or 2 && !t.Unit && tail.ToLowerInvariant() != "x");
+                t.Coins = Lexicon.CurrencyDecimals(tail);
+                t.Currency = t.Coins >= 0 || (dec && tail.Length is 1 or 2 && !t.Unit && tail.ToLowerInvariant() != "x");
                 t.Factor = next == '*' && e + 1 < s.Length && char.IsDigit(s[e + 1]) || next == 'x' || next == 'X' || (i > 0 && (s[i - 1] == '*' && i > 1 && char.IsDigit(s[i - 2]) || s[i - 1] == '@' || ((s[i - 1] == 'x' || s[i - 1] == 'X') && (i < 2 || !IsWordChar(s[i - 2])))));
                 t.Spaced = n.Value.IndexOf(' ') > 0;
                 t.Negative = Minus(s, i, e);
@@ -529,7 +536,8 @@ internal static class PageText
         if (At(a - 1) == '-' && IsWordChar(At(a - 2))) return Lexicon.IsCurrency(LastWord(s, a - 1));
         if (At(e) == '-' && IsWordChar(At(e + 1)) && s.Substring(e + 1).Split(' ')[0].Replace(".", "") is var after && Lexicon.IsCurrency(after)) return true;
         if (At(e) == '-' && At(e + 1) != '-' && !char.IsLetterOrDigit(At(e + 1)) && !(At(e + 1) == ' ' && At(e + 2) == '-')) return true;
-        return At(a - 1) == '(' && At(e) == ')' && s.IndexOfAny(Seps, a, e - a) > 0;
+        // In an Arabic line the brackets come out turned: «)132.00(».
+        return (At(a - 1) == '(' && At(e) == ')' || At(a - 1) == ')' && At(e) == '(') && s.IndexOfAny(Seps, a, e - a) > 0;
     }
 
     static string LastWord(string s, int end)

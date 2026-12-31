@@ -330,6 +330,7 @@ public sealed partial class DeskAgent
             await OcrPages.ReadAsync(_ocr, bmp, Agreed, known: digits).ConfigureAwait(false);
         }
         catch (Exception ex) { _log.Error("ocr failed: " + ex.GetType().Name + ": " + ex.Message); }
+        if (read > 0 && !Judge(r, printer).Certain) foreach (var page in r.Readings) page.Done = true;
         r.OcrMs = watch.ElapsedMilliseconds;
         if (read > 0) { _log.Info($"ocr: {read} readings, {r.OcrMs} ms ({bmp.Width}x{bmp.Height})"); return; }
         r.NoEngine = true;
@@ -468,8 +469,8 @@ public sealed partial class DeskAgent
         if (a.Runs.Count == 0) return b;
         double gap = a.Runs.Max(r => r.Y + 2 * r.Height);
         double top = b.Runs.Count == 0 ? 0 : b.Runs.Min(r => r.Y);
-        return new ReceiptPage(a.Runs.Concat(b.Runs.Select(r => new TextRun(r.Text, r.X, r.Y - top + gap, r.Width, r.Height, r.Bold))),
-            a.Source, a.Exact && b.Exact, Math.Max(a.Width, b.Width), a.Codes.Concat(b.Codes));
+        return new ReceiptPage(a.Runs.Concat(b.Runs.Select(r => new TextRun(r.Text, r.X, r.Y - top + gap, r.Width, r.Height, r.Bold) { Sure = r.Sure, Torn = r.Torn })),
+            a.Source, a.Exact && b.Exact, Math.Max(a.Width, b.Width), a.Codes.Concat(b.Codes)) { Done = a.Done || b.Done };
     }
 
     // ---------- after reading ----------

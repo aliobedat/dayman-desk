@@ -229,6 +229,8 @@ internal static class TotalReader
     /// </summary>
     static bool Doubtful(Sheet s, Arithmetic math, Candidate best) =>
         best.At.Any(a => Word(a) >= 2.4 && s.Numbers[a.Row].Any(b => b != a && !b.Money && !b.Token.Unit && b.Role != Role.Qty && (b.Token.Text.IndexOfAny(PageText.Seps) > 0 || !s.Clean && Math.Abs(b.At - a.At) == 1)))
+        // A picture's item row taken for the total: rows of larger amounts without a word still follow it.
+        || !s.Exact && best.At.Max(a => a.Row) is var last && s.Amounts.Where(a => a.Money && a.Row > last && a.Role == Role.None && a.Units > best.Value).Select(a => a.Row).Distinct().Count() >= 3
         || s.Amounts.Any(a => a.Money && a.Role == Role.Sub && !a.Borrowed && !a.Negative && a.Row > math.ItemsEnd && a.Units > best.Value && !Leads(math, a.Units, best.Value));
 
     /// <summary>Another amount with an equation of its own. (The net and the tax beside it in a table's last row are none.)</summary>

@@ -29,6 +29,10 @@ public sealed class ReadResult
     public bool Unlike { get; init; }
     /// <summary>A picture: the digits of the total and of the number were read without doubt, or the paper's own sums prove them. One such reading is enough.</summary>
     public bool Clear { get; init; }
+    /// <summary>How many sums of the paper itself give the total (its items, its payment, a tax inside, ...).</summary>
+    public int Solid { get; init; }
+    /// <summary>The number's own digits were read without doubt.</summary>
+    public bool InvoiceSure { get; init; }
     public bool Certain => Kind == PaperKind.Sale && TotalCertain && InvoiceCertain && !Old;
 }
 
@@ -172,7 +176,7 @@ public static class SmartReader
                 Kind = r.Number.Missing && r.Kind == PaperKind.Sale ? PaperKind.Unknown : r.Kind,
                 Total = total ? r.Total.Value / 1000m : null,
                 TotalCertain = total && r.Total.Certain, TotalWhy = r.Total.Why, TotalRow = r.Total.Row,
-                InvoiceNo = r.Number.No, InvoiceCertain = r.Number.Certain, InvoiceMade = r.Number.Made, InvoiceWhy = r.Number.Why, InvoiceRow = r.Number.Row,
+                InvoiceNo = r.Number.No, InvoiceCertain = r.Number.Certain, InvoiceMade = r.Number.Made, InvoiceWhy = r.Number.Why, InvoiceRow = r.Number.Row, Solid = r.Total.Best?.Solid ?? 0, InvoiceSure = r.Number.Sure,
                 PrintedTime = r.Day.Time, Old = r.Day.Old,
                 Clear = total && r.Total.Best!.At.Any(a => !a.Token.Torn) && (r.Total.Best!.Solid >= 2 || r.Total.Best.At.Any(a => a.Token.Sure)) && (r.Number.Made || r.Number.Sure),
             };
@@ -225,7 +229,7 @@ public static class SmartReader
         if (alike < 0.5 && r.Sheet.Exact && r.Total.Certain && r.Total.Best is { Solid: 0 }) r.Total.Certain = false;
         // One word of a report is enough on a paper that does not look like this till's sales.
         if (r.Kind == PaperKind.Sale && alike < 0.5 && PaperReader.Reports(r.Sheet, excused) >= 1) r.Kind = PaperKind.Report;
-        r.Number = NumberReader.Read(r.Whole, memory, codes, r.Content, r.Total, r.Day);
+        r.Number = NumberReader.Read(r.Whole, memory, codes, r.Content, r.Total, r.Day, page.Done);
         return r;
     }
 

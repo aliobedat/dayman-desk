@@ -59,7 +59,7 @@ internal static class Money
         var digits = new Dictionary<int, int>();
         var open = new Dictionary<char, int>();
         var zero = new HashSet<char>();
-        int currency = -1, footIntegers = 0;
+        int currency = -1, footIntegers = 0, fils = 0;
         bool doubt = false;
         void Add<T>(Dictionary<T, int> d, T k, int n = 1) where T : notnull => d[k] = d.TryGetValue(k, out int c) ? c + n : n;
         foreach (var row in rows)
@@ -75,12 +75,15 @@ internal static class Money
                     int c = Lexicon.CurrencyDecimals(t.Text);
                     // A currency counts beside a number or among words of money, not inside a sentence («le», «us», «da»).
                     bool near = i > 0 && t.Height * 3 > PageText.Gap(row.Tokens[i - 1], t) && row.Tokens[i - 1].Kind == TokenKind.Number
-                        || i + 1 < row.Tokens.Count && row.Tokens[i + 1].Kind == TokenKind.Number || foot || row.Tokens.Count == 1;
+                        || i + 1 < row.Tokens.Count && row.Tokens[i + 1].Kind == TokenKind.Number || foot || row.Tokens.Count == 1
+                        || row.Tokens.Count <= 3 && t.Text.Length == 3 && t.Text.All(l => l is >= 'A' and <= 'Z') && !row.Tokens.Any(x => x.Kind is TokenKind.Number or TokenKind.Code)
+                        || row.Tokens.Count <= 4 && row.Tokens.Any(x => x.Canon is "العمله" or "عمله" or "currency"); // «العملة JOD»
                     // «Call us 3600», «Le 05/03»: short names that are words too stand beside a real amount.
                     if (c >= 0 && Lexicon.IsWordToo(t.Canon)) near = i > 0 && Parted(row.Tokens[i - 1]) || i + 1 < row.Tokens.Count && Parted(row.Tokens[i + 1]);
                     if (c >= 0 && near && (currency < 0 || c == 3 || c == 0)) currency = c;
                 }
                 if (t.Kind != TokenKind.Number || t.Unit) continue;
+                if (t.Coins >= 0 && (currency < 0 || t.Coins != 2) && t.Text.IndexOfAny(Seps) > 0) currency = t.Coins;
                 // A size inside an item's name («0.7 مم», «16 x 22») is no money: only the numbers after the last word count.
                 bool inside = !foot && !t.Currency && row.Tokens.Skip(i + 1).Any(x => x.Kind == TokenKind.Word && x.Canon.Length > 1 && !Lexicon.IsCurrency(x.Text))
                     && row.Tokens.Skip(i + 1).Any(x => x.Kind == TokenKind.Number);
@@ -96,7 +99,7 @@ internal static class Money
                     if (d > 4 || d == 0) continue;
                     // («0.543 x 26.000 = 14.118»: a weight has three decimals whatever the money is.)
                     if (d == 3 && t.Factor) continue;
-                    if (d == 3) zero.Add(m);
+                    if (d == 3) { zero.Add(m); if (s.Any(c => c is >= '1' and <= '9')) fils++; }
                     Add(dec, m, foot ? 4 : 2);
                     if (d <= 3) Add(digits, d, foot ? 2 : 1);
                     if (d < 3 && !t.Sure) doubt = true;
@@ -107,12 +110,23 @@ internal static class Money
             }
         }
         var h = new Habit();
+        // «JOD» read as «IQD» beside «0.450» and «0.275»: Iraq prints no fils.
+        if (currency == 0 && fils >= 2) { currency = shop == 3 ? 3 : -1; h.Unsure = shop != 3; }
         char mark = dec.Count == 0 ? '\0' : dec.OrderByDescending(x => x.Value).ThenBy(x => x.Key).First().Key;
+        // Dinars of three decimals: a lone «0,318» misread among «3.500» and «2.000» does not make thousands of them.
+        if (mark != '\0' && (currency == 3 || currency < 0 && shop == 3) && thousands.Count == 0 && open.Count > 0 && open.OrderByDescending(x => x.Value).First() is var most && most.Key != mark && most.Value > dec[mark])
+        {
+            mark = most.Key;
+            dec[mark] = (dec.TryGetValue(mark, out int had) ? had : 0) + most.Value;
+            zero.Add(mark);
+        }
         // A mark that parts thousands somewhere is no decimal mark, whatever a stray number says.
         if (mark != '\0' && thousands.TryGetValue(mark, out int th) && th >= dec[mark]) mark = '\0';
         // Mostly «60.000», and a lone «2.00» (a count, a rate): the stray one tells nothing about the money.
         // «0.850» and «1250.500» do tell: three decimals.
         if (mark != '\0' && !zero.Contains(mark) && open.TryGetValue(mark, out int many) && many > dec[mark]) { mark = '\0'; digits.Clear(); }
+        // Iraq's dinar: «٠٫٠٠٠» and «٢٫٠٢٣» part thousands (or are a weight), as everything else with three digits.
+        if (currency == 0 && mark != '\0' && open.Values.Sum() + (digits.TryGetValue(3, out int threes) ? threes : 0) > digits.Where(x => x.Key != 3).Sum(x => x.Value)) { mark = '\0'; digits.Clear(); }
         // «0.850» beside «26.000 Rp»: a weight, or money after all.
         if (mark != '\0' && open.ContainsKey(mark) && !digits.Keys.Any(d => d != 3) && currency is 0 or 2 && shop != 3) h.Unsure = true;
         // «1.00  255,000  255,000»: the decimals are the quantities', the largest number of every row has none.
