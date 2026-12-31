@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 
 namespace DaymanDesk.Core;
 
@@ -230,6 +231,9 @@ internal static class NumberReader
                 if (t.Kind is not (TokenKind.Number or TokenKind.Code)) continue;
                 nth++;
                 if (t.Unit || t.Factor || !t.Text.Any(char.IsDigit) || t.Text.Length > 45) continue;
+                // «Receipt no 60-TAKE AWAY»: the way of the sale, printed at the number.
+                if (WayRx.Match(t.Text) is { Success: true } way)
+                    t = new Token { Kind = TokenKind.Number, Text = way.Groups[1].Value, Row = t.Row, PageRow = t.PageRow, X = t.X, Right = t.Right, Height = t.Height, Bold = t.Bold, Sure = t.Sure, Hash = t.Hash };
                 var c = new NumberCandidate { Token = t };
                 bool fromAbove;
                 int first = k;
@@ -263,6 +267,8 @@ internal static class NumberReader
         }
         return r;
     }
+
+    static readonly Regex WayRx = new(@"^(\d+)[-/](?:TAKE(?:-?AWAY|-?OUT)?|DINE(?:-?IN)?|EAT(?:-?IN)?|DELIVERY|PICK-?UP|WALK(?:-?IN)?|TABLE|CASH|CREDIT|COPY)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     /// <summary>
     /// «Invoice No 0191 6086»: a number printed in groups, one blank apart. A short group before a word is that word's

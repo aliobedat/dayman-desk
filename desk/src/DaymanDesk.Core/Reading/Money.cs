@@ -15,6 +15,8 @@ internal sealed class Habit
     public bool Unsure;
     /// <summary>The page itself shows its habit (a leading zero, a currency, two marks): worth remembering.</summary>
     public bool Shown;
+    /// <summary>Money of three decimals whose points were read as commas here and there: before three digits both are the point.</summary>
+    public bool Either;
 }
 
 /// <summary>A number of the page that may be money.</summary>
@@ -143,6 +145,8 @@ internal static class Money
         // «3 600» in Arabic with no currency: 3600, or a dinar's column beside the fils.
         else if (mark == '\0' && currency < 0 && shop == null && langs.TryGetValue("ar", out int arabic) && arabic > 0 && !(langs.TryGetValue("fr", out int french) && french > 0) && rows.Any(row => row.Tokens.Any(t => t.Spaced))) h.Unsure = true;
         h.Mark = mark;
+        // «11,000» beside «11.000K.D.»: no till prints both, a picture's reader does. No number of the page has two marks.
+        h.Either = (currency == 3 || currency < 0 && shop == 3) && thousands.Count == 0 && mark is '.' or ',' && (open.ContainsKey(mark == '.' ? ',' : '.') || dec.ContainsKey(mark == '.' ? ',' : '.')) && digits.Keys.All(d => d == 3);
         if (mark != '\0' && digits.Count > 0)
         {
             h.Decimals = digits.OrderByDescending(x => x.Value).ThenByDescending(x => x.Key).First().Key;
@@ -197,7 +201,7 @@ internal static class Money
             char m = s[last];
             int d = s.Length - last - 1, first = s.IndexOfAny(Seps);
             bool single = first == last, mixed = s[first] != m;
-            bool isDec = mixed || (single && (m == h.Mark || d != 3 || (s[0] == '0' && last == 1)));
+            bool isDec = mixed || (single && (m == h.Mark || h.Either && d == 3 || d != 3 || (s[0] == '0' && last == 1)));
             if (mixed && s.IndexOf(m) != last) return null;            // «1.234,56,78»
             if (!single && !mixed && d != 3) return null;              // «1.2.3»
             if (isDec) { whole = s.Substring(0, last); frac = s.Substring(last + 1); decimals = d; }

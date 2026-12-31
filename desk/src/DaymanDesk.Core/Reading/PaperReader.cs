@@ -64,6 +64,10 @@ internal static class PaperReader
         bool refund = codes.Refund, prebill = false, kitchen = false, voucher = false, check = false, paid = false;
         // The heading ends where the items begin: at their table's header, or at a row of several numbers.
         int items = Enumerable.Range(0, s.Rows.Count).FirstOrDefault(r => s.Hits[r].Count(h => h.Role is Role.Item or Role.Qty or Role.Amount) >= 2 || s.Numbers[r].Count >= 2 && !s.Hits[r].Any(h => h.Role is Role.Other or Role.Date or Role.No));
+        // («1290 Elm Terrace, Suite 105» and a phone are numbers too: what stands above the sale's own date, when that is not at the
+        // foot, is the heading, and no item's line.)
+        int dated = s.Rows.FindIndex(r => r.Tokens.Any(t => t.Kind == TokenKind.Date));
+        if (foot < 0 || dated < foot) items = Math.Max(items, Math.Min(dated, s.Rows.Count / 2));
         foreach (var (row, role) in Lexicon.Broken(s.Rows))
         {
             if (known.Contains(s.Rows[row].Static)) continue;

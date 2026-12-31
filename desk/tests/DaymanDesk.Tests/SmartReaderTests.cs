@@ -428,6 +428,35 @@ public static class SmartReaderTests
                 }
     }
 
+    /// <summary>«Receipt no 60-TAKE AWAY» is number 60; a branch's own letters stay.</summary>
+    public static void TestTheWayOfTheSaleIsNoPartOfItsNumber()
+    {
+        string[] Way(string no) => new[] { "Harbour Fig", "RECEIPT NO " + no, "25/12/2026 17:48", "Leather Belt   1   76.25   76.25", "BALANCE DUE   76.25", "Cash   76.25" };
+        foreach (var (printed, no) in new[] { ("60-TAKE AWAY", "60"), ("1060-DINE IN", "1060"), ("1060-DELIVERY", "1060"), ("1060-AMM", "1060-AMM") })
+        {
+            var r = Read(Page(Way(printed)));
+            Assert.True(r.Certain && r.InvoiceNo == no, printed + ": " + r.InvoiceNo + " " + r.InvoiceWhy);
+        }
+    }
+
+    /// <summary>A refund's title under an address with numbers and a phone is still the paper's title.</summary>
+    public static void TestACreditNoteUnderAnAddress()
+    {
+        var note = new[] { "Sandgrouse MARKET", "1290 Elm Terrace, Suite 105", "Ph 0700 0000491", "CREDIT NOTE", "Invoice Date :  25-Dec-2026 15:00", "Description   Total", "Vitamin C 1000mg   13000", "Cough Syrup 120ml   54000", "6 x 9000", "Bill Total:   67000", "CASH   67000", "Change Due :   0" };
+        Assert.True(Read(Page(note)).Kind == PaperKind.Refund, "a credit note");
+        Assert.True(Read(Page(note.Where(l => l != "CREDIT NOTE").ToArray())).Kind == PaperKind.Sale, "without the title: a sale");
+    }
+
+    /// <summary>A picture's reader takes a point for a comma: eleven dinars are never eleven thousand.</summary>
+    public static void TestAPointReadAsACommaIsNoThousand()
+    {
+        foreach (var cur in new[] { "K.D.", "JOD", "" })
+        {
+            var r = Read(Ocr("سوبرماركت", "فاتورة ضريبية رقم 1676", "25/12/2026 17:48", "كيبل شاحن   11,000", "الخصم   0,000", "المستحق   11.000" + cur, "فيزا   11.000", "الفكة   0,000"), new ReaderMemory { Decimals = 3 });
+            Assert.True(r.Total == 11m, cur + ": " + r.Total + " " + r.TotalWhy);
+        }
+    }
+
     public static void TestOneDigitIsRepairedWhenEverythingElseAgrees()
     {
         var m = new ReaderMemory();

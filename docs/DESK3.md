@@ -244,3 +244,19 @@ One reading of the whole program, each finding proven before it was fixed:
 - **The slip stands right behind its receipt, never behind a kitchen ticket (Ali, 31 Dec 2026).** So the reading must be quick: a piece whose
   dots were read before is told from memory (`PrintLetters.Read`, compared dot by dot, the answer is the very same), and the program reads
   a page that means nothing at its start (`PictureText.Warm`). Four real receipts of one shop, on a busy PC: 972, then 107, 486 and 149 ms.
+
+## The letters network taught on receipts (31 Dec 2026)
+Old and new, the letters reader alone (no second reader), own mark on, same rules:
+
+| exam | right, old | right, new | wrong, old | wrong, new |
+|---|---|---|---|---|
+| 60 closed shops (seed 7001) | 75.4% | 75.7% | 1 | 1 (the same paper) |
+| 60 shops (seed 5001) | 80.1% | 82.0% | 1 | 0 |
+| 60 shops of the development (seed 1) | 66.1% | 66.1% | 1 | 0 |
+| receipt shapes (seed 9001) | 60.8% | 61.0% | 0 | 0 |
+| total right on a drawn bench of Jordan and Egypt (160) | 88.1% | 97.5% | 1 certain | 0 |
+| total right on real Arabic receipts, phone pictures (30 unseen) | 37% | 63% | 0 | 0 |
+| four real print jobs of a shop: total certain | 3 | 4 | 0 | 0 |
+
+Rules found by it: a refund's title under an address with numbers was no title (`PaperReader.Kind`); «11,000» beside «11.000K.D.» is eleven
+(`Habit.Either`); «Receipt no 60-TAKE AWAY» is number 60. What is left is mostly rules and faint print, not letters.
