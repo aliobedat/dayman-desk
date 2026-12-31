@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 namespace DaymanDesk.Core;
 
 /// <summary>
@@ -76,7 +77,26 @@ public static class PictureText
             string text = Logical(seen);
             if (text.Length > 0) runs.Add(new TextRun(text, p.Left, p.RowTop, p.Width, Math.Max(1, p.RowBottom - p.RowTop + 1)) { Sure = sure, Torn = torn });
         }
-        return new ReceiptPage(runs, "ocr", exact: false, image.Width, codes) { Digits = numbers };
+        return new ReceiptPage(Mended(runs), "ocr", exact: false, image.Width, codes) { Digits = numbers };
+    }
+
+    static readonly Regex DotZeroRx = new(@"(?<=[٠-٩٫٬,])\.(?=[٠-٩٫٬.]|$)|(?<![٠-٩A-Za-zء-ي.])\.(?=[٠-٩٫])", RegexOptions.Compiled);
+    static readonly Regex IndicDotRx = new(@"(?<![٠-٩.])[٠-٩]{1,3}\.[٠-٩]{2,3}(?![٠-٩.])", RegexOptions.Compiled);
+    static readonly Regex IndicMoneyRx = new(@"[٠-٩][٫,][٠-٩]{2,3}(?![٠-٩])", RegexOptions.Compiled);
+
+    /// <summary>What only the whole page tells: which dots are zeros, and which letters are the lines of a table.</summary>
+    static List<TextRun> Mended(List<TextRun> runs)
+    {
+        // «٣٣٧٢.٤٩» on a paper whose amounts are «٩٫٣٧٥»: its marks are «٫», so a dot among such digits is a «٠».
+        // (Another till prints «٩.٣٧٥»: there the dot is the mark itself.)
+        if (runs.Count(r => IndicMoneyRx.IsMatch(r.Text)) is >= 4 and var marks && marks >= 4 * runs.Count(r => IndicDotRx.IsMatch(r.Text)))
+            runs = runs.Select(r => r.Text.IndexOf('.') >= 0 && r.Text.Any(c => c is >= '٠' and <= '٩') && !r.Text.Any(c => c is >= '0' and <= '9') && DotZeroRx.Replace(r.Text, "٠") is var t && t != r.Text
+                ? new TextRun(t, r.X, r.Y, r.Width, r.Height, r.Bold) { Torn = r.Torn } : r).ToList();
+        // The upright line between two columns is read as «I» in row after row. (Never a digit: a column of ones is one.)
+        bool Line(TextRun r) => r.Text is "I" or "|" or "l" or "T" or "إ" or "ا" or "أ" or "J_" or "[" or "]" && r.Width < 0.8 * r.Height;
+        var lines = runs.Where(Line).ToList();
+        var drawn = lines.Where(a => lines.Count(b => Math.Abs(a.X + a.Width / 2 - b.X - b.Width / 2) < 5) >= 3).ToList();
+        return drawn.Count < 3 ? runs : runs.Where(r => !drawn.Contains(r)).ToList();
     }
 
     /// <summary>Reads a few shapes that mean nothing, so that the first receipt of the day does not wait for the program to get ready.</summary>

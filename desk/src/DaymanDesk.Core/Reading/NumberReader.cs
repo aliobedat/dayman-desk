@@ -71,6 +71,8 @@ internal sealed class NumberFound
     /// <summary>The number as it was read, sure or not; and whether the sale goes by the program's own mark though a number may be printed.</summary>
     public string Raw = "";
     public bool Own, Unread;
+    /// <summary>Greater than the number before it at its place: no older sale printed again.</summary>
+    public bool Grows;
     /// <summary>The papers of this printer always carry a number, and this one does not.</summary>
     public bool Missing;
 }
@@ -144,7 +146,7 @@ internal static class NumberReader
         if (!day.HasTime) return Name("M" + PaperReader.Mark(content + "|" + string.Join("|", s.Amounts.Where(a => a.Money).Select(a => a.Units)) + "|" + raw), true, "own mark by its items: " + f.Why);
         return Name("M" + content + (twin ? PaperReader.Mark(raw).Substring(0, 4) : ""), true, "own mark: " + f.Why);
         // No minute was read: the mark is safe only for a sale that is like none before it, on a paper of today or of a till that prints no date.
-        bool Alone() => !s.Exact && total.Best is { Word: >= 1.4 } b && b.Proofs.TryGetValue(ProofKind.Items, out var sold) && (sold.Plain || sold.Strength >= TotalReader.Enough) && s.Amounts.Where(a => a.Money && a.Units > 0 && a.Units != b.Value).Select(a => a.Units).Distinct().Count() >= 2 && (day.Printed ? !day.Old : !day.Label) && !memory.Seen.Any(p => p.Total == total.Value);
+        bool Alone() => !s.Exact && total.Best is { Word: >= 1.4 } b && b.Proofs.TryGetValue(ProofKind.Items, out var sold) && (sold.Plain || sold.Strength >= TotalReader.Enough) && s.Amounts.Where(a => a.Money && a.Units > 0 && a.Units != b.Value).Select(a => a.Units).Distinct().Count() >= 2 && (day.Printed ? !day.Old : !day.Label || f.Grows) && !memory.Seen.Any(p => p.Total == total.Value);
         NumberFound Doubt(string why) => new() { No = f.No, Made = f.Made, Own = true, Raw = raw, Row = f.Row, Why = why };
     }
 
@@ -199,7 +201,7 @@ internal static class NumberReader
         return Made(content, unread ? "a number whose label was not read" : "no number printed", s, total, day, memory.Numbered >= 3 || taught != null, unread);
     }
 
-    static NumberFound Found(NumberCandidate c, bool certain, string why) => new() { No = Cut(c.Text), Certain = certain, Sure = c.Token.Sure, Why = why, Row = c.Token.PageRow };
+    static NumberFound Found(NumberCandidate c, bool certain, string why) => new() { No = Cut(c.Text), Certain = certain, Sure = c.Token.Sure && !MixedRx.IsMatch(c.Text), Grows = c.Learned is { Grew: >= 1 } l && NumberCandidate.Growth(l.Last, c.Text) > 0, Why = why, Row = c.Token.PageRow };
 
     static string Cut(string no) => no.Length <= 40 ? no : no.Substring(no.Length - 40);
 
@@ -248,7 +250,7 @@ internal static class NumberReader
                 if (WayRx.Match(t.Text) is { Success: true } way)
                     t = new Token { Kind = TokenKind.Number, Text = way.Groups[1].Value, Row = t.Row, PageRow = t.PageRow, X = t.X, Right = t.Right, Height = t.Height, Bold = t.Bold, Sure = t.Sure, Hash = t.Hash };
                 // «Till-1», «POS 2»: the till's own name.
-                if (TillRx.IsMatch(t.Text)) continue;
+                if (TillRx.IsMatch(t.Text) || !s.Exact && MonthRx.IsMatch(t.Text)) continue;
                 var c = new NumberCandidate { Token = t };
                 bool fromAbove;
                 int first = k;
@@ -283,6 +285,10 @@ internal static class NumberReader
         return r;
     }
 
+    /// <summary>A date whose parts changed places («Nov-2026-22»).</summary>
+    static readonly Regex MonthRx = new(@"(?:^|[-/. ])(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|0ct|nov|dec)[a-z]*[-/. ]", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    /// <summary>«7R0NP0AN»: digits and letters in one word, where an O and a 0 (an I and a 1) are told apart by nobody on a picture.</summary>
+    static readonly Regex MixedRx = new(@"(?=[A-Za-z0-9]*[01OIl])(?:[A-Za-z]+\d+[A-Za-z]|\d+[A-Za-z]+\d|\d+[A-Za-z]*[OIl]|[A-Za-z]*[OIl]\d)", RegexOptions.Compiled);
     static readonly Regex TillRx = new(@"^(?:TILL|POS|TERMINAL|COUNTER|REG|STATION|DESK)[-_ ]?\d{1,3}$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     static readonly Regex WayRx = new(@"^(\d+)[-/](?:TAKE(?:-?AWAY|-?OUT)?|DINE(?:-?IN)?|EAT(?:-?IN)?|DELIVERY|PICK-?UP|WALK(?:-?IN)?|TABLE|CASH|CREDIT|COPY)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
