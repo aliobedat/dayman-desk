@@ -108,15 +108,18 @@ public sealed partial class DeskAgent
     async Task RunLaneAsync(string printer, PaperLane lane)
     {
         Paper? next = null;
+        var left = new Queue<Paper>(); // pieces that made no receipt together: each is what it is alone
         while (true)
         {
             Paper p;
+            bool alone = false;
             lock (_lock)
             {
-                if (next != null) p = next;
+                if (left.Count > 0) (p, alone) = (left.Dequeue(), true);
+                else if (next != null) p = next;
                 else if (lane.Waiting.Count > 0) p = lane.Waiting.Dequeue();
                 else { lane.Running = false; return; }
-                next = null;
+                if (!alone) next = null;
             }
             try
             {
@@ -131,9 +134,26 @@ public sealed partial class DeskAgent
                     if (SaleLike(seen)) (p.Read, result) = (picture, seen);
                 }
                 p.Read.Took = p.Since.ElapsedMilliseconds;
-                if (p.Read.Page != null && MayBeAPart(result))
+                if (!alone && next == null && Piece(p.Read) && !result.Certain)
                 {
-                    next = await NextPartAsync(lane, p).ConfigureAwait(false);
+                    var (pieces, other) = await PiecesAsync(lane, p, printer).ConfigureAwait(false);
+                    next = other;
+                    if (pieces.Count >= 3 && await TogetherAsync(pieces.Select(x => x.Read!).ToList(), printer).ConfigureAwait(false) is { } sum)
+                    {
+                        _log.Info($"{pieces.Count} jobs read as one receipt");
+                        p = pieces[pieces.Count - 1]; // the slip goes behind the last one
+                        p.Read = sum.Read;
+                        p.Read.Took = p.Since.ElapsedMilliseconds;
+                        FollowTheTill(p.Read, printer, p.Own);
+                        result = sum.Result;
+                        foreach (var x in pieces) if (x != p) _ = p.Done.Task.ContinueWith(t => x.Done.TrySetResult(t.Result), TaskContinuationOptions.OnlyOnRanToCompletion);
+                    }
+                    else if (pieces.Count == 2 && next == null) next = pieces[1]; // maybe two halves, as ever
+                    else foreach (var x in pieces.Skip(1)) left.Enqueue(x);
+                }
+                if (!alone && p.Read.Page != null && MayBeAPart(result) && left.Count == 0)
+                {
+                    next ??= await NextPartAsync(lane, p).ConfigureAwait(false);
                     if (next != null)
                     {
                         next.Read ??= await ReadPaperAsync(next, printer).ConfigureAwait(false);
@@ -188,6 +208,71 @@ public sealed partial class DeskAgent
                 catch (Exception again) { _log.Error("paper failed, and telling of it: " + again.GetType().Name + ": " + again.Message); }
             }
         }
+    }
+
+    // ---------- a receipt sent row by row ----------
+
+    /// <summary>A POS that prints row by row pauses no longer than this between two rows.</summary>
+    static readonly TimeSpan RowPause = TimeSpan.FromSeconds(1);
+    const int MaxPieces = 200;
+
+    /// <summary>A few rows of text, or a printer command between them.</summary>
+    static bool Piece(PaperRead r) => r.Nothing || r.Raw is { Length: <= 300 } || r.Page is { } page && (page.Exact || r.Raw != null) && page.Rows.Count <= 3;
+
+    /// <summary>
+    /// p and the pieces that follow it without a pause, and the paper that ended them when it is none. Only when they stop is it known
+    /// where the receipt ends: a slip before that would come out in its middle.
+    /// </summary>
+    async Task<(List<Paper> Pieces, Paper? Other)> PiecesAsync(PaperLane lane, Paper p, string printer)
+    {
+        var all = new List<Paper> { p };
+        while (all.Count < MaxPieces)
+        {
+            Paper? x = null;
+            Task arrived;
+            lock (_lock)
+            {
+                if (lane.Waiting.Count > 0)
+                {
+                    if (all[all.Count - 1].Since.Elapsed - lane.Waiting.Peek().Since.Elapsed > RowPause) return (all, null);
+                    x = lane.Waiting.Dequeue();
+                }
+                if (lane.Arrived.Task.IsCompleted) lane.Arrived = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                arrived = lane.Arrived.Task;
+            }
+            if (x == null)
+            {
+                var rest = RowPause - all[all.Count - 1].Since.Elapsed;
+                if (rest <= TimeSpan.Zero || await Task.WhenAny(arrived, Task.Delay(rest)).ConfigureAwait(false) != arrived) return (all, null);
+                continue;
+            }
+            x.Read ??= await ReadPaperAsync(x, printer).ConfigureAwait(false);
+            if (!Piece(x.Read) || Judge(x.Read, printer).Certain) return (all, x);
+            all.Add(x);
+        }
+        return (all, null);
+    }
+
+    /// <summary>The pieces one under the other, when they are a certain sale: one, not two in a row.</summary>
+    async Task<(PaperRead Read, ReadResult Result)?> TogetherAsync(List<PaperRead> pieces, string printer)
+    {
+        PaperRead whole;
+        if (pieces.All(x => x.Raw != null))
+        {
+            // Bytes are one stream to the printer: the code page set by the first row counts for the last.
+            var job = new SpoolContent { Kind = SpoolKind.Raw, Raw = pieces.SelectMany(x => x.Raw!).ToArray() };
+            whole = await ReadPaperAsync(new Paper { Content = () => job, At = _now() }, printer).ConfigureAwait(false);
+        }
+        else
+        {
+            var text = pieces.Where(x => x.Page != null).ToList();
+            if (text.Count < 3 || text.Any(x => x.Page!.Source != text[0].Page!.Source || x.Kind != text[0].Kind)) return null;
+            whole = new PaperRead { Kind = text[0].Kind, Why = text[0].Why, Readings = { text.Select(x => x.Page!).Aggregate(Under) } };
+        }
+        if (whole.Page == null) return null;
+        whole.Why = $"{pieces.Count} jobs, {whole.Why}";
+        var r = Judge(whole, printer);
+        return r.Certain && !TwoSales(whole.Page, r) ? (whole, r) : null;
     }
 
     /// <summary>The next job of this printer, when it came within PartWindow of p (the other half of a receipt sent as two jobs).</summary>

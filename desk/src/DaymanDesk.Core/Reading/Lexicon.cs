@@ -42,6 +42,7 @@ internal static class Lexicon
     static readonly HashSet<string> Alarms = new(StringComparer.Ordinal);
     /// <summary>The four-letter words of the lexicon: read right as they are.</summary>
     static readonly HashSet<string> Short = new(StringComparer.Ordinal);
+    static readonly HashSet<string> Every = new(StringComparer.Ordinal);
     const int MaxWords = 7;
 
     // Currencies by how many decimals they print (0: 12.500 is twelve thousand; 3: 12.500 is twelve and a half).
@@ -78,12 +79,13 @@ internal static class Lexicon
                 if (list.FirstOrDefault(p => p.Lang == head[0]) is { } same) { same.Words = Math.Max(same.Words, words.Count); continue; }
                 list.Add(new Phrase { Role = role, Lang = head[0], Words = words.Count, Shy = shy.Contains(head[0] + key) });
                 if (role is Role.Refund or Role.Copy or Role.Report or Role.PreBill) foreach (var w in words) if (w.Length == 5) Alarms.Add(w);
-                foreach (var w in words) if (w.Length == 4) Short.Add(w);
+                foreach (var w in words) { Every.Add(w); if (w.Length == 4) Short.Add(w); }
                 foreach (var w in words)
                     if (w.Length >= 5 && AllWords.Add(w)) { if (!Words.TryGetValue(w.Length, out var l)) Words[w.Length] = l = new(); l.Add(w); }
             }
         }
         Fill();
+        foreach (var w in Alarms.Where(w => w[0] >= 0x80)) Bones[Bone(w)] = w;
     }
 
     static IEnumerable<string> Lines(string data) =>
@@ -212,7 +214,13 @@ internal static class Lexicon
         PageText.Canon(code.Replace('0', 'o').Replace('1', 'l').Replace('5', 's').Replace('8', 'b'));
 
     /// <summary>The word is the lexicon's own, letter by letter.</summary>
-    public static bool Spelled(Token t) => t.Kind != TokenKind.Word || AllWords.Contains(t.Canon);
+    public static bool Spelled(Token t) => t.Kind != TokenKind.Word || Every.Contains(t.Canon);
+
+    /// <summary>The alarm words by their bones: «ملعاء» is «ملغاة» whose dots a small print lost, two letters away.</summary>
+    static readonly Dictionary<string, string> Bones = new(StringComparer.Ordinal);
+
+    /// <summary>A word without what tells apart letters of one shape.</summary>
+    static string Bone(string w) => new(w.Select(c => "غع ةه ءه ثت خح جح ذد زر شس ضص ظط".IndexOf(c) is var i && i >= 0 && i % 3 == 0 ? "غع ةه ءه ثت خح جح ذد زر شس ضص ظط"[i + 1] : c).ToArray());
 
     static readonly HashSet<string> Innocent = new(LexiconData.Innocent.Split('|').SelectMany(SplitWords), StringComparer.Ordinal);
 
@@ -222,6 +230,7 @@ internal static class Lexicon
         if (Innocent.Contains(w)) return w;
         if (w.Length == 4 && w[0] >= 0x80 && !Short.Contains(w)) foreach (var x in Alarms) if (OneOff(w, x)) return x;
         if (w.Length < 5 || w.Length > 20 || AllWords.Contains(w)) return w;
+        if (w[0] >= 0x80 && Bones.TryGetValue(Bone(w), out var same)) return same;
         for (int d = 0; d < 3; d++)
         {
             int len = d == 0 ? w.Length : d == 1 ? w.Length + 1 : w.Length - 1;

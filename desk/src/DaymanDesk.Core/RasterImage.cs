@@ -19,6 +19,14 @@ public sealed class MonoBitmap
 
     public bool this[int x, int y] => Pixels[y * Width + x] != 0;
 
+    /// <summary>The other way up.</summary>
+    public MonoBitmap Turned()
+    {
+        var p = (byte[])Pixels.Clone();
+        Array.Reverse(p);
+        return new MonoBitmap(Width, Height, p);
+    }
+
     public bool BlankRow(int y)
     {
         int o = y * Width;

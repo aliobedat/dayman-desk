@@ -922,7 +922,7 @@ public static class SmartReaderTests
         var now = new DateTime(2026, 8, 11, 20, 30, 0);
         PaperKind Kind(string head, string item) => SmartReader.Read(ReceiptPage.FromLines(new[] { "صيدلية الحي", head, "رقم الفاتورة  9705346", "التاريخ  11/08/2026", "الساعة  20:29", item, "13.750  2.750  x  5", "خبز", "1.000  1.000  x  1", "المجموع  14.750", "المدفوع  14.750" }, "ocr", exact: false), new ReaderMemory { Decimals = 3 }, now).Kind;
         foreach (var item in new[] { "كمامة طبية", "كنافة ملكية", "Craft", "جبنة قلبية", "ماء معدئي", "علبية حليب" }) Assert.Equal(PaperKind.Sale, Kind("إيصال دفع", item), item);
-        foreach (var head in new[] { "مرتجع", "مرتفع", "مرتجع مبيعات" }) Assert.Equal(PaperKind.Refund, Kind(head, "خبز"), head);
+        foreach (var head in new[] { "مرتجع", "مرتفع", "مرتجع مبيعات", "** فاتورة ملعاء **" }) Assert.Equal(PaperKind.Refund, Kind(head, "خبز"), head);
         foreach (var head in new[] { "فاتورة مبدئية", "فاتورة مبدنية", "طلبية" }) Assert.Equal(PaperKind.PreBill, Kind(head, "خبز"), head);
     }
 

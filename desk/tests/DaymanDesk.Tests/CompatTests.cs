@@ -38,6 +38,41 @@ public static class CompatTests
         }
     }
 
+    /// <summary>A POS that sends every row as a job of its own: one receipt, one slip, behind the last row.</summary>
+    public static async Task TestAReceiptSentRowByRow()
+    {
+        foreach (bool bytes in new[] { false, true })
+        {
+            var rig = await Till();
+            async Task<ReceiptRecord[]> Print(int no, int from = 0)
+            {
+                var rows = Sale(no).Skip(from).Append("Thank you").ToArray();
+                var all = new List<Task<ReceiptRecord>>();
+                if (bytes) all.Add(rig.Job("start", PaperTests.Raw(new byte[] { 0x1b, (byte)'@' })));
+                for (int i = 0; i < rows.Length; i++)
+                {
+                    all.Add(rig.Job(no + " row " + i, bytes ? PaperTests.Raw(Encoding.ASCII.GetBytes(rows[i] + "\n")) : PaperTests.Page(rows[i])));
+                    await Task.Delay(30);
+                }
+                return await Task.WhenAll(all);
+            }
+            var got = await Print(1003);
+            Assert.True(got.Distinct().Count() == 1 && got[0].QrPrinted && got[0].InvoiceNo == "1003" && got[0].Total == 2m, $"bytes {bytes}: {got[^1].Status}");
+            Assert.Equal("1003 row " + (Sale(1003).Length), string.Join(",", rig.Slips.Select(s => s.After)), "behind the last row");
+            // Two customers in one breath: nothing is better than one's code under the other's receipt.
+            int had = rig.Slips.Count;
+            var two = Print(1004);
+            await two;
+            Assert.Equal(had + 1, rig.Slips.Count, "the next customer has his own");
+            var both = await Task.WhenAll(Print(1005), Print(1006));
+            Assert.True(rig.Slips.Skip(had + 1).All(s => s.Invoice is null), "mixed rows give nothing: " + string.Join(",", rig.Slips.Select(s => s.Invoice)));
+            // A whole receipt right behind some lost rows is read as always.
+            var torn = rig.Job("torn", PaperTests.Page("Coffee"));
+            var whole = rig.Job("whole", PaperTests.Page(Sale(1007)));
+            Assert.True(!(await torn).QrPrinted && (await whole).QrPrinted, "the whole one");
+        }
+    }
+
     /// <summary>The cook's ticket behind the receipt in the same job: the slip comes behind both (Ali, 31 Dec 2026).</summary>
     public static async Task TestKitchenTicketBehindTheReceiptInOneJob()
     {

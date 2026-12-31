@@ -10,6 +10,9 @@ public static class OcrPages
     const string NumberChars = "0123456789.,:/-%";
     const string CodeChars = "0123456789.,-/_#ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
+    /// <summary>Letters of a page on its head are seen less clearly than this (0.70 to 0.87 in the lab); an upright one's mostly above 0.95.</summary>
+    const double Upright = 0.9;
+
     /// <summary>
     /// Readings of a picture until two agree on a certain sale: the page as a column of lines, its numbers again one by one, then
     /// both once more as one block at another size.
@@ -21,7 +24,18 @@ public static class OcrPages
         var found = CodeReader.InPicture(bmp);
         var codes = found.Where(f => f.Text != null).Select(f => f.Text!).ToList();
         bmp = CodeReader.Without(bmp, found);
-        if (letters != null && agreed(PictureText.Read(bmp, letters, codes, known))) return;
+        if (letters != null)
+        {
+            var page = PictureText.Read(bmp, letters, codes, known, out double clear);
+            if (clear < Upright)
+            {
+                // Some printers are set to print the paper from its foot to its head.
+                var turned = bmp.Turned();
+                var other = PictureText.Read(turned, letters, codes, known, out double better);
+                if (better > clear + 0.08) (bmp, page) = (turned, other);
+            }
+            if (agreed(page)) return;
+        }
         if (ocr == null) return;
         var clean = bmp.Despeckled();
         int h = clean.TextLineHeight();

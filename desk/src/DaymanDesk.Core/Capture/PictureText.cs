@@ -31,8 +31,12 @@ public static class PictureText
     /// The page as the letters say it; null without them. Every piece is looked at twice: with the room of its row, and alone, where
     /// it is a little larger. A number is sure when both looks give the same digits and signs, and every one of them clearly.
     /// </summary>
-    public static ReceiptPage? Read(MonoBitmap image, PrintLetters? letters = null, IEnumerable<string>? codes = null, DigitMemory? known = null)
+    public static ReceiptPage? Read(MonoBitmap image, PrintLetters? letters = null, IEnumerable<string>? codes = null, DigitMemory? known = null) => Read(image, letters, codes, known, out _);
+
+    /// <summary>clear: how clearly its letters were seen, from 0 to 1. A page that stands on its head is hardly ever above Upright.</summary>
+    public static ReceiptPage? Read(MonoBitmap image, PrintLetters? letters, IEnumerable<string>? codes, DigitMemory? known, out double clear)
     {
+        clear = 0;
         letters ??= PrintLetters.Shipped;
         if (letters == null) return null;
         var all = new List<(Piece P, PrintLetters.Said A, PrintLetters.Said? B, DigitShapes.Glyph?[] Shapes)>();
@@ -45,6 +49,8 @@ public static class PictureText
             if (Weakest(b) > Weakest(a) && Digits(a.Text) != Digits(b.Text)) (a, b) = (b, a);
             all.Add((p, a, b, Shapes(p, a)));
         }
+        var each = all.SelectMany(x => x.A.Sure).ToList();
+        if (each.Count > 0) clear = each.Average();
         DigitShapes.Check(all.SelectMany(x => x.Shapes).Where(g => g != null).Select(g => g!).Concat(known?.Known() ?? Enumerable.Empty<DigitShapes.Glyph>()).ToList());
         var runs = new List<TextRun>();
         var numbers = new List<IReadOnlyList<DigitShapes.Glyph>>();
