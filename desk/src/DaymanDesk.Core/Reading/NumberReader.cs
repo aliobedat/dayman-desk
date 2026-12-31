@@ -123,7 +123,7 @@ internal static class NumberReader
         string date = day.Time?.Date.ToString("yyMMdd", CultureInfo.InvariantCulture) ?? "", raw = f.Raw;
         NumberFound Name(string no, bool made, string why) => new() { No = no, Certain = true, Made = made, Own = made, Sure = true, Raw = raw, Row = f.Row, Why = why };
         var same = memory.Seen.Where(p => p.Total == total.Value && p.Date == date).ToList();
-        var before = same.LastOrDefault(p => raw.Length > 0 && p.Raw == raw && (!f.Made || p.Paper == content || p.Made))
+        var before = same.LastOrDefault(p => raw.Length > 0 && p.Raw == raw && (s.Exact || p.Paper == content || raw.EndsWith("!", StringComparison.Ordinal) || raw.Count(char.IsDigit) >= 3) && (!f.Made || p.Paper == content || p.Made))
             ?? same.LastOrDefault(p => minute && p.Paper == content && !(numbered && p.Sure && !p.Made && p.No != f.No) && !Later(p.Raw, raw));
         if (before != null)
         {
@@ -251,6 +251,10 @@ internal static class NumberReader
                     t = new Token { Kind = TokenKind.Number, Text = way.Groups[1].Value, Row = t.Row, PageRow = t.PageRow, X = t.X, Right = t.Right, Height = t.Height, Bold = t.Bold, Sure = t.Sure, Hash = t.Hash };
                 // «Till-1», «POS 2»: the till's own name.
                 if (TillRx.IsMatch(t.Text) || !s.Exact && MonthRx.IsMatch(t.Text)) continue;
+                if (!s.Exact && t.Kind == TokenKind.Number && t.Text == "0") continue; // the label's colon, read as «٠»
+                // «Sl-91131» on a picture: the small l among capitals is the I of «SI», a sales invoice.
+                if (!s.Exact && t.Kind == TokenKind.Code && SmallRx.IsMatch(t.Text))
+                    t = new Token { Kind = t.Kind, Text = t.Text.Replace('l', 'I'), Row = t.Row, PageRow = t.PageRow, X = t.X, Right = t.Right, Height = t.Height, Bold = t.Bold, Sure = t.Sure, Hash = t.Hash };
                 var c = new NumberCandidate { Token = t };
                 bool fromAbove;
                 int first = k;
@@ -289,6 +293,7 @@ internal static class NumberReader
     static readonly Regex MonthRx = new(@"(?:^|[-/. ])(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|0ct|nov|dec)[a-z]*[-/. ]", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     /// <summary>«7R0NP0AN»: digits and letters in one word, where an O and a 0 (an I and a 1) are told apart by nobody on a picture.</summary>
     static readonly Regex MixedRx = new(@"(?=[A-Za-z0-9]*[01OIl])(?:[A-Za-z]+\d+[A-Za-z]|\d+[A-Za-z]+\d|\d+[A-Za-z]*[OIl]|[A-Za-z]*[OIl]\d)", RegexOptions.Compiled);
+    static readonly Regex SmallRx = new(@"^(?=[A-Zl]*[A-Z])(?=[A-Zl]*l)[A-Zl]+[-/_.#]?\d", RegexOptions.Compiled);
     static readonly Regex TillRx = new(@"^(?:TILL|POS|TERMINAL|COUNTER|REG|STATION|DESK)[-_ ]?\d{1,3}$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     static readonly Regex WayRx = new(@"^(\d+)[-/](?:TAKE(?:-?AWAY|-?OUT)?|DINE(?:-?IN)?|EAT(?:-?IN)?|DELIVERY|PICK-?UP|WALK(?:-?IN)?|TABLE|CASH|CREDIT|COPY)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
@@ -327,6 +332,7 @@ internal static class NumberReader
             int words = 0;
             for (int i = l.To + 1; i < k; i++)
             {
+                if (!s.Exact && tokens[i] is { Kind: TokenKind.Number, Text: "0" }) continue; // the label's colon, read as «٠»
                 if (tokens[i].Kind is TokenKind.Number or TokenKind.Code or TokenKind.Date or TokenKind.Time) { words = 9; break; }
                 if (tokens[i].Kind == TokenKind.Word) words++;
             }

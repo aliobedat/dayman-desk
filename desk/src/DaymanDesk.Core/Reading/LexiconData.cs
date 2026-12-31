@@ -543,4 +543,10 @@ ku ژ|کۆ|بڕ|باج|درا|کۆی|کات|لق|باقی|گشتی|جۆر|نرخ
 ru с|до|ед|рн|зн|фп|мир|нал|фд|фн|кол|марка|повтор|стол|зал|сно|открыт|закрыт
 hi नाम|दर|जमा|कर|नग|भाव
 ";
+
+    /// <summary>
+    /// Everyday words one letter away from a word that stops a slip («كمامة طبية» and «طلبية»). On a picture they are themselves, never its
+    /// misreading. Found by reading the 23,000 commonest Arabic and English words as products.
+    /// </summary>
+    public const string Innocent = "الطبية|الملكية|الطلبة|طبية|تسعى|تسير|استعداد|السلبية|ملكية|التدريس|سلبية|الإبداع|محدود|قلبية|أرجاء|طلبة|موقعه|وقته|موته|الاستعداد|تدريس|إبداع|الطلابية|طلبه|تلبية|موقفه|والإبداع|القلبية|الموقعة|الابداع|المحدود|موقعة|الإيقاع|مستر|الاستبداد|quite|review|davis|informed|reporter|craft|devil|كرافت|kraft";
 }

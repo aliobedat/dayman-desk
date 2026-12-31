@@ -168,6 +168,8 @@ internal static class TotalReader
         if (trust < 3) doubt |= Word(known.amount) < 0 || there.Solid == 0 && (math.Loose(there.Value) || known.amount.Role is Role.Paid or Role.Cash or Role.Card && s.Amounts.Any(a => a.Money && a.Units > 0 && a.Units != there.Value));
         // The best guess of the papers before, and a total's word further down with another amount.
         if (trust < 3) doubt |= order.Any(c => c != there && !c.Step && c.At.Any(a => Word(a) >= 2.4 && a.Row > known.amount.Row));
+        // A picture's subtotal above it is larger, and nothing printed took anything off: a digit of the total was lost («١٠٨٧٦», then «١٨٧٦»).
+        doubt |= !s.Exact && there.Solid < 2 && s.Amounts.Any(a => a.Money && a.Role == Role.Sub && !a.Borrowed && !a.Negative && a.Row > math.ItemsEnd && a.Units > there.Value && !Leads(math, a.Units, there.Value));
         // Only its place speaks for it: then nothing larger stands on the paper but what was paid.
         if ((trust < 3 || !Places.Worded(known.place.Key)) && there.Solid == 0) doubt |= order.Any(c => c.Value > there.Value && !c.Step && !c.At.All(a => a.Role is Role.Paid or Role.Cash or Role.Card));
         // Never against the exact sum of the items, printed under them.

@@ -916,6 +916,28 @@ public static class SmartReaderTests
         Assert.Equal(9.8m, Say(3, Paper("فاتورة بيع", "JOD", "6.750.3.375", "3.050 3.050", "9.800")).Total);
     }
 
+    /// <summary>«كمامة طبية» was read as «طلبية» misspelt: no pharmacy that sells masks got a slip. A return's misspelt heading still counts.</summary>
+    public static void TestEverydayWordsStopNoSlip()
+    {
+        var now = new DateTime(2026, 8, 11, 20, 30, 0);
+        PaperKind Kind(string head, string item) => SmartReader.Read(ReceiptPage.FromLines(new[] { "صيدلية الحي", head, "رقم الفاتورة  9705346", "التاريخ  11/08/2026", "الساعة  20:29", item, "13.750  2.750  x  5", "خبز", "1.000  1.000  x  1", "المجموع  14.750", "المدفوع  14.750" }, "ocr", exact: false), new ReaderMemory { Decimals = 3 }, now).Kind;
+        foreach (var item in new[] { "كمامة طبية", "كنافة ملكية", "Craft", "جبنة قلبية" }) Assert.Equal(PaperKind.Sale, Kind("إيصال دفع", item), item);
+        foreach (var head in new[] { "مرتجع", "مرتفع", "مرتجع مبيعات" }) Assert.Equal(PaperKind.Refund, Kind(head, "خبز"), head);
+    }
+
+    /// <summary>What a picture makes of a label's marks: a colon read as «٠» before the number is no number, and the small l of «Sl-» is an I.</summary>
+    public static void TestMarksOfALabelAreNoNumber()
+    {
+        var now = new DateTime(2026, 8, 11, 20, 30, 0);
+        ReadResult Of(string number)
+        {
+            var page = ReceiptPage.FromLines(new[] { "بقالة الحي", "فاتورة ضريبية مبسطة", number, "التاريخ  11/08/2026", "الساعة  20:29", "شاي  13.750  2.750  x  5", "خبز  1.000  1.000  x  1", "المجموع  14.750", "المدفوع  14.750" }, "ocr", exact: false);
+            return SmartReader.Read(new ReceiptPage(page.Runs.Select(r => new TextRun(r.Text, r.X, r.Y, r.Width, r.Height, r.Bold) { Sure = true }).ToList(), "ocr", exact: false), new ReaderMemory { Decimals = 3 }, now);
+        }
+        Assert.Equal("047573", Of("047573  ٠  رقم الفاتورة").InvoiceNo, "colon read as zero");
+        Assert.Equal("SI-91131", Of("Invoice No  Sl-91131").InvoiceNo, "small l among capitals");
+    }
+
     /// <summary>The discount's word was misread and the net amount too: what was paid less the change says that the total is not the end.</summary>
     public static void TestATotalThatWasLoweredBelow()
     {

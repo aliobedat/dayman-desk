@@ -75,12 +75,14 @@ public static class PictureText
                 sure = !torn && Whole(p, a) && Weakest(new PrintLetters.Said(seen, weak, a.At)) >= Least && (Digits(seen) == Digits(second.Text) ? backed || Clear(second) : false);
             }
             string text = Logical(seen);
-            if (text.Length > 0) runs.Add(new TextRun(text, p.Left, p.RowTop, p.Width, Math.Max(1, p.RowBottom - p.RowTop + 1)) { Sure = sure, Torn = torn });
+            if (text.Length > 0) runs.Add(new TextRun(text, p.Left, p.RowTop, p.Width, Math.Max(1, p.RowBottom - p.RowTop + 1)) { Sure = sure && !GluedRx.IsMatch(text), Torn = torn });
         }
         return new ReceiptPage(Mended(runs), "ocr", exact: false, image.Width, codes) { Digits = numbers };
     }
 
     static readonly Regex DotZeroRx = new(@"(?<=[٠-٩٫٬,])\.(?=[٠-٩٫٬.]|$)|(?<![٠-٩A-Za-zء-ي.])\.(?=[٠-٩٫])", RegexOptions.Compiled);
+    /// <summary>«الرقم التسلسلي٤٤٠»: the label's own dot («التسلسلي. ٤٤») or a zero, nobody knows.</summary>
+    static readonly Regex GluedRx = new(@"[ء-ي][٠-٩]+٠$", RegexOptions.Compiled);
     static readonly Regex IndicDotRx = new(@"(?<![٠-٩.])[٠-٩]{1,3}\.[٠-٩]{2,3}(?![٠-٩.])", RegexOptions.Compiled);
     static readonly Regex IndicMoneyRx = new(@"[٠-٩][٫,][٠-٩]{2,3}(?![٠-٩])", RegexOptions.Compiled);
 
