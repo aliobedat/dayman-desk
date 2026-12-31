@@ -17,7 +17,9 @@ namespace DaymanDesk.E2E;
 static partial class Program
 {
     const string Slow = "E2E SLOW", Direct = "E2E DIRECT", New = "E2E NEW", Renamed = "E2E NEW NAME", ArabicRaw = "E2E ARABIC", Office = "E2E OFFICE";
-    const string TextDriver = "Generic / Text Only", V3 = "MS Publisher Imagesetter", V4 = "Microsoft PCL6 Class Driver";
+    const string TextDriver = "Generic / Text Only", V4 = "Microsoft PCL6 Class Driver";
+    /// <summary>The classic driver: Windows' own, or a thermal printer's that was installed before (drivers.yml).</summary>
+    static readonly string V3 = Environment.GetEnvironmentVariable("E2E_V3") is { Length: > 0 } d ? d : "MS Publisher Imagesetter";
     /// <summary>A shop's first papers: the reader may still be unsure of them, never wrong.</summary>
     const int Learning = 2;
     static readonly string Data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "DaymanDesk");

@@ -1,36 +1,72 @@
 name: drivers
 
-# Real drivers of thermal printers, from their makers' own sites: which ones install on this Windows, and what they are called.
+# The end-to-end lab with a real thermal printer's driver as the classic one.
 on:
   push:
     branches: ['desk3-drivers']
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  look:
-    runs-on: windows-2022
-    timeout-minutes: 20
+  e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     steps:
-      - name: Install and list
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      # The reading data never changes: kept between runs, so GitHub's 503s stop nothing.
+      - uses: actions/cache@v4
+        with:
+          path: desk/src/DaymanDesk.App/tessdata
+          key: tessdata-fast-4.1.0-ara-eng
+          enableCrossOsArchive: true
+
+      - name: OCR data
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Continue'
+          $d = "desk/src/DaymanDesk.App/tessdata"
+          New-Item -ItemType Directory -Force $d | Out-Null
+          foreach ($l in "ara", "eng") { if (Test-Path "$d/$l.traineddata") { continue }; Invoke-WebRequest "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/$l.traineddata" -OutFile "$d/$l.traineddata" -MaximumRetryCount 8 -RetryIntervalSec 10 }
+
+      - name: Build
+        shell: pwsh
+        run: |
+          dotnet build desk/src/DaymanDesk.App -c Release
+          if ($LASTEXITCODE) { exit 1 }
+          dotnet build desk/tests/SpoolE2E -c Release -o desk/e2e
+          if ($LASTEXITCODE) { exit 1 }
+
+      # HP's own signed driver of its thermal printers (ESC/POS), from HP's site.
+      - name: A real thermal printer's driver
+        shell: pwsh
+        run: |
           Set-Service Spooler -StartupType Automatic; Start-Service Spooler
-          mkdir d | Out-Null; cd d
-          $all = @{ hp = 'https://ftp.hp.com/pub/softpaq/sp99501-100000/sp99659.exe'; wasp = 'https://dl.waspbarcode.com/wasp/WRP8055drv.zip' }
-          foreach ($k in $all.Keys) {
-            $f = "$k" + [IO.Path]::GetExtension($all[$k])
-            try { Invoke-WebRequest $all[$k] -OutFile $f -MaximumRetryCount 3 -RetryIntervalSec 5 } catch { "$k : $_"; continue }
-            Get-FileHash $f | Format-List Hash; Get-AuthenticodeSignature $f | Format-List Status, SignerCertificate
-            7z x $f -o"$k" -y | Select-Object -Last 3
-            foreach ($i in 1..3) { Get-ChildItem $k -Recurse -Include *.exe, *.msi, *.cab, *.zip | ? { -not (Test-Path "$($_.FullName).x") } | % { 7z x $_.FullName -o"$($_.FullName).x" -y | Out-Null } }
-            Get-ChildItem $k -Recurse -File | ? { $_.Extension -match 'inf|exe|gpd|cat|msi' } | % { $_.FullName.Substring($pwd.Path.Length) + "  " + $_.Length } | Select-Object -First 80
-          }
-          foreach ($inf in Get-ChildItem -Recurse -Filter *.inf) {
-            "=== $($inf.FullName)"; Get-AuthenticodeSignature (Get-ChildItem $inf.Directory -Filter *.cat | Select-Object -First 1).FullName | Format-List Status
-            pnputil /add-driver $inf.FullName /install
-            Get-Content $inf.FullName | Select-String '^\s*"[^"]+"\s*=\s*' | Select-Object -First 12
-          }
-          Get-WindowsDriver -Online | ? ClassName -eq 'Printer' | Format-Table OriginalFileName, ProviderName, Version
+          Invoke-WebRequest 'https://ftp.hp.com/pub/softpaq/sp99501-100000/sp99659.exe' -OutFile hp.exe -MaximumRetryCount 5 -RetryIntervalSec 5
+          if ((Get-FileHash hp.exe).Hash -ne '2D4957E3BECC46EA234AE26D39799E4E3061DB42BAEE31C28B5CA31C14D7265A') { exit 1 }
+          7z x hp.exe -ohp -y | Out-Null
+          pnputil /add-driver hp\amd64\Receipt\HP_RECEIPT_64.INF /install
+          Add-PrinterDriver -Name 'HP Receipt'
+          Get-PrinterDriver 'HP Receipt' | Format-List Name, MajorVersion, Monitor, ConfigFile, DataFile
+
+      - name: End to end
+        shell: pwsh
+        run: |
+          # Windows' own print log, with the documents' names: the order of printing where the fake paper cannot tell it.
+          $ErrorActionPreference = 'Continue'
+          reg add 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Printers' /v ShowJobTitleInEventLogs /t REG_DWORD /d 1 /f
+          wevtutil sl Microsoft-Windows-PrintService/Operational /e:true /ms:20000000
+          Set-Service Spooler -StartupType Automatic; Restart-Service Spooler
+          # The program must never reach the real server from here, also when the scheduled task starts it.
+          Add-Content "$env:windir\System32\drivers\etc\hosts" "`n127.0.0.1 daymanjo.com"
+          [Environment]::SetEnvironmentVariable('CI', 'true', 'Machine')
+          $env:E2E_V3 = 'HP Receipt'
+          & desk/e2e/SpoolE2E.exe desk/src/DaymanDesk.App/bin/Release/net48/DaymanDesk.exe
+          exit $LASTEXITCODE
