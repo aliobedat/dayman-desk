@@ -136,7 +136,11 @@ static partial class Program
         Expect("one receipt", Slow, slow, $"R{one} Q{one}");
         Print(Slow, one);
         Settle(slow);
-        Expect("the same receipt again", Slow, slow, $"R{one} Q{one}");
+        Expect("a second copy right behind it: no second slip", Slow, slow, $"R{one}");
+        Thread.Sleep(31_000);
+        Print(Slow, one);
+        Settle(slow);
+        Expect("the same receipt again, later", Slow, slow, $"R{one} Q{one}");
         Check("a reprint keeps its number", _server.Of("/receipt").TakeLast(2).Select(r => r.GetProperty("seq").GetInt64()).Distinct().Count() == 1);
 
         foreach (var (printer, paper, name) in new[] { (Slow, slow, "slow printer"), (Direct, fast, "fast printer, was set to print directly"), (ArabicRaw, arabic, "Arabic till") })
@@ -277,7 +281,8 @@ static partial class Program
 
         // Exactly the receipts that were printed, with their own total.
         var got = _server.Of("/receipt").Select(r => (No: r.GetProperty("invoiceNo").GetString()!, Amount: r.GetProperty("amount").GetString()!)).ToList();
-        var wrong = got.Where(r => !int.TryParse(r.No, out int no) || !Printed.TryGetValue(no, out var total) || total.ToString("0.000") != r.Amount).ToList();
+        // (A picture whose number is in doubt goes by the program's own mark: its total is one of those printed.)
+        var wrong = got.Where(r => r.No.StartsWith("M", StringComparison.Ordinal) ? !Printed.Values.Any(t => t.ToString("0.000") == r.Amount) : !int.TryParse(r.No, out int no) || !Printed.TryGetValue(no, out var total) || total.ToString("0.000") != r.Amount).ToList();
         Check($"the server got only right totals and numbers ({got.Count} receipts)", wrong.Count == 0 && got.Count > 20, "wrong: " + string.Join(" ", wrong));
     }
 

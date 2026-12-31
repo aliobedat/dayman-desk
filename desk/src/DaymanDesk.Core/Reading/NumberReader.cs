@@ -128,7 +128,8 @@ internal static class NumberReader
             if (before.Paper != content && before.Made && f.Made) return Doubt("like a sale before, at another time");
             return Name(before.No, before.Made, "the same sale as before");
         }
-        if (numbered || s.Exact && f.Certain) return f;
+        // (Proven by the shop's series though not each digit of it is clear: the printed number is still the better name.)
+        if (f.Certain && (!f.Made || s.Exact)) return f;
         if (!day.HasTime || f.Missing && (s.Exact || !f.Unread) || memory.TaughtNoNumber) return f;
         // The same amount as a sale of today: only a number that grew says that it is another one.
         if (!s.Exact && same.Any(p => p.Raw.Length > 0 && !Later(p.Raw, raw))) return Doubt("the same amount as a sale before, and nothing tells them apart");
