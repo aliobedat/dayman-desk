@@ -51,7 +51,10 @@ sealed partial class Runtime : IDisposable
         Setup = new PrinterSetup(Shell, Log);
         Ocr = new TesseractOcr(Log, locked);
         // WO-116b: no proxy auto-detection (offline on .NET Framework it blocks a pool thread on every call).
-        _http = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(10) };
+        // Where the straight way fails and Windows has a proxy, that one is taken.
+        var way = new ProxyFallback(new HttpClientHandler { UseProxy = false }, DoctorNet.ThroughProxy);
+        way.Changed += proxy => Log.Info("server: reached " + (proxy ? "through the proxy of Windows" : "directly"));
+        _http = new HttpClient(way) { Timeout = TimeSpan.FromSeconds(10) };
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("DaymanDesk/" + Version);
         Server = new PassThroughServer(new WinspoolQueue(), Log, OnForwardFailed);
         Server.JobForwarded += OnJob;
