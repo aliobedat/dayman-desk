@@ -48,7 +48,7 @@ sealed class DriverSlip
     /// </summary>
     public bool SpeaksEscPos(string printer, string driver)
     {
-        if (driver.StartsWith("Generic / Text", StringComparison.OrdinalIgnoreCase)) return true; // it can draw no QR
+        if (TextOnly(driver)) return true;
         string key = printer + "|" + driver;
         if (_cfg.Read(c => c.SpeaksEscPos.TryGetValue(key, out var known) ? known : (bool?)null) is { } yes) return yes;
         lock (_asked)
@@ -64,6 +64,9 @@ sealed class DriverSlip
         });
         return false;
     }
+
+    /// <summary>It can draw no QR.</summary>
+    public static bool TextOnly(string driver) => driver.StartsWith("Generic / Text", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>A driver that gives no page is asked this often, once per slip.</summary>
     const int MostTimes = 3;
@@ -144,9 +147,9 @@ sealed class DriverSlip
                 PatBlt(_dc, 0, dpi / 4, Math.Min(width, dpi / 2), dpi / 8, Blackness);
                 return EndPage(_dc) > 0;
             }
-            // Receipt paper prints at most 72 mm wide; on a big page the slip stays that size, at the top.
-            int w = Math.Min(width, dpi * 72 * 10 / 254);
-            int x = (width - w) / 2, y = dpi / 12;
+            // Receipt paper prints at most 72 mm wide; on a big page the slip stays that size, at the top, where the receipts are.
+            var (x, w) = SlipWays.Area(width, dpi, _slip.Ink);
+            int y = dpi / 12;
             y += Text(_slip.Caption, x, y, w, dpi / 7, bold: true) + dpi / 12;
             var qr = QrCode.Encode(System.Text.Encoding.ASCII.GetBytes(_slip.Url));
             int n = qr.GetLength(0);

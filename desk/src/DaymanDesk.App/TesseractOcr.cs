@@ -16,6 +16,9 @@ sealed class TesseractOcr : IOcr, IDisposable
     readonly RollingLog _log;
     TesseractEngine? _engine;
     bool _failed;
+    readonly System.Diagnostics.Stopwatch _sinceFailed = new();
+    /// <summary>After a failure (an antivirus took a file, a full disk) it is tried again this much later, not at every receipt.</summary>
+    static readonly TimeSpan TryAgain = TimeSpan.FromHours(6);
 
     readonly bool _dirLocked;
 
@@ -52,6 +55,30 @@ sealed class TesseractOcr : IOcr, IDisposable
         }
     }
 
+    /// <summary>The files of earlier versions, some 40 MB each: an old till's disk is small.</summary>
+    static void RemoveOldVersions()
+    {
+        foreach (var old in Directory.GetDirectories(Path.GetDirectoryName(Dir)!).Where(d => !Path.GetFileName(d).Equals(Runtime.Version, StringComparison.OrdinalIgnoreCase)))
+            try { Directory.Delete(old, recursive: true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // still open in the version that is just leaving
+    }
+
+    /// <summary>The engine from the start: its files checked again, its memory given back. False when it was never used.</summary>
+    public async Task<bool> RestartAsync()
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (!_dirLocked || (_engine == null && !_failed)) return false;
+            _lineEngine?.Dispose();
+            _engine?.Dispose();
+            (_lineEngine, _engine, _failed) = (null, null, false);
+            _log.Info("ocr engine: started again");
+            return true;
+        }
+        finally { _gate.Release(); }
+    }
+
     static bool Same(string path, byte[] want)
     {
         var have = File.ReadAllBytes(path);
@@ -62,7 +89,7 @@ sealed class TesseractOcr : IOcr, IDisposable
 
     TesseractEngine? Engine()
     {
-        if (_engine != null || _failed) return _engine;
+        if (_engine != null || (_failed && (!_dirLocked || _sinceFailed.Elapsed < TryAgain))) return _engine;
         if (!_dirLocked)
         {
             _failed = true;
@@ -79,11 +106,14 @@ sealed class TesseractOcr : IOcr, IDisposable
             if (ForcePreload || !Win10OrLater()) Preload(native);
             _engine = new TesseractEngine(Path.Combine(Dir, "tessdata"), Languages, EngineMode.LstmOnly);
             LanguageTag = "tesseract-" + Languages;
+            (_failed, Failure) = (false, null);
+            RemoveOldVersions();
             _log.Info("ocr engine: tesseract " + Languages);
         }
         catch (Exception ex)
         {
-            _failed = true; // once per run: a missing VC++ runtime or a broken extract does not retry on every receipt
+            _failed = true;
+            _sinceFailed.Restart();
             _log.Error("ocr unavailable: " + ex.GetType().Name + ": " + ex.Message);
             // WO-135: a quarantined DLL is the usual cause: name the antivirus (one PowerShell, once per run).
             Failure = $"تعذّر تحميل ملفات قراءة الصور ({ex.GetType().Name}). " + PrinterSetup.AntivirusHint(PrinterSetup.AntivirusNames(new PowerShellShell(_log)));

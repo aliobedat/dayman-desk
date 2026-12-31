@@ -271,6 +271,15 @@ public sealed class DeskConfig
     /// <summary>Printer -> true: its slip goes as ESC/POS bytes, false: drawn by its driver. Only where the owner said the usual way gave no paper.</summary>
     public Dictionary<string, bool> SlipWay { get; set; } = new();
 
+    // What the program found out by itself about this PC and its printers (SelfCare.cs, docs/ADAPT.md).
+    public SelfCare Care { get; set; } = new();
+    /// <summary>"printer|sale" or "printer|other": whether the slow second reader of pictures is any use there.</summary>
+    public Dictionary<string, SecondReader> SecondReaders { get; set; } = new();
+    /// <summary>"printer|raw" or "printer|drawn": how often in a row Windows refused or stopped on a slip sent that way (SlipWays).</summary>
+    public Dictionary<string, int> SlipFails { get; set; } = new();
+    /// <summary>Printer -> the left and right end of the shop's drawn receipts, as parts of the driver's page.</summary>
+    public Dictionary<string, double[]> Ink { get; set; } = new();
+
     // Unknown print formats already reported today (WO-89: one report per format per day).
     public string? UnknownFormatsDay { get; set; }
     public List<string> UnknownFormatsReported { get; set; } = new();
@@ -301,11 +310,28 @@ public sealed class DeskConfig
         return o;
     }
 
+    /// <summary>
+    /// A printer's port and driver. Another driver than before (a repair, an update, another model under the old name): what was found
+    /// out about the old one's ways is found out again. What the shop's receipts look like stays.
+    /// </summary>
+    public void Placed(string printer, string port, string driver)
+    {
+        if (PrinterPlaces.TryGetValue(printer, out var was) && !was.EndsWith("|" + driver, StringComparison.Ordinal))
+        {
+            SlipWay.Remove(printer);
+            SlipFails.Remove(printer + "|raw");
+            SlipFails.Remove(printer + "|drawn");
+            Ink.Remove(printer);
+            if (KeepsText.TryGetValue(printer, out bool keeps) && !keeps && !Listened.Any(l => l.Name == printer && l.RawOnly)) KeepsText.Remove(printer);
+        }
+        PrinterPlaces[printer] = port + "|" + driver;
+    }
+
     /// <summary>What is known of a printer goes to its new name; both: the old one keeps it too (its Windows settings are its own).</summary>
     public void Follow(string old, string name, bool both)
     {
         void Take<T>(Dictionary<string, T> d) { if (d.TryGetValue(old, out var v)) { d[name] = v; if (!both) d.Remove(old); } }
-        Take(Memories); Take(Shapes); Take(SlipWay); Take(PrinterPlaces);
+        Take(Memories); Take(Shapes); Take(SlipWay); Take(Ink); Take(PrinterPlaces);
         foreach (var list in new[] { ReceiptPrinters, SalePrinters })
         {
             int i = list.IndexOf(old);
@@ -343,6 +369,10 @@ public sealed class DeskConfig
         PrinterPlaces ??= new();
         SlipWay ??= new();
         Shapes ??= new();
+        Care ??= new();
+        SecondReaders ??= new();
+        SlipFails ??= new();
+        Ink ??= new();
         if (Printers.Count == 0 && !string.IsNullOrEmpty(PrinterName))
             Printers.Add(new PrinterRoute
             {

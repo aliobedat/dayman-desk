@@ -65,6 +65,9 @@ sealed class SpoolWatcher : IDisposable
         public uint Drawn;
         /// <summary>How the last slip went: as ESC/POS bytes, or drawn by the driver.</summary>
         public bool? SlipRaw;
+        /// <summary>A slip that went this way stopped with an error: it counts once a paper of the till has printed after it.</summary>
+        public bool? Troubled;
+        public long TroubledAt;
         /// <summary>Guards Jobs, Next and LastGone. Never held while something prints.</summary>
         public readonly object Lock = new();
         public readonly Dictionary<uint, Known> Jobs = new();
@@ -106,7 +109,17 @@ sealed class SpoolWatcher : IDisposable
         /// <summary>Why it was taken back.</summary>
         public string? Lost;
         public int Moves;
+        /// <summary>It went as bytes. Since when it stands with an error (0: it does not), and whether it printed.</summary>
+        public bool Raw;
+        public int ErrorAt;
+        public bool Came;
     }
+
+    /// <summary>
+    /// A slip that Windows refuses to print («blocked»: its driver cannot) is taken away after the first of these, one with an error on the
+    /// printer after the second, in milliseconds: the till's next paper waits behind it.
+    /// </summary>
+    const int BlockedFor = 3000, ErrorFor = 30_000;
 
     readonly ConfigStore _cfg;
     readonly RollingLog _log;
@@ -127,6 +140,8 @@ sealed class SpoolWatcher : IDisposable
     public event Action<SpoolJob>? SlipLost;
     /// <summary>A printer was found, lost or changed.</summary>
     public event Action? Changed;
+    /// <summary>The slips of a printer go the other way from now on (English, no name of it).</summary>
+    public event Action<string>? Adapted;
 
     public SpoolWatcher(ConfigStore cfg, RollingLog log, DriverSlip slips) { _cfg = cfg; _log = log; _slips = slips; }
 
@@ -295,7 +310,7 @@ sealed class SpoolWatcher : IDisposable
         }
         // (Its own port may have changed under the same name.)
         var places = now.Where(p => _cfg.Read(c => (c.ReceiptPrinters.Contains(p.Name) || c.Listened.Any(l => l.Name == p.Name)) && !(c.PrinterPlaces.TryGetValue(p.Name, out var at) && at == p.Port + "|" + p.Driver))).ToList();
-        if (places.Count > 0) _cfg.Update(c => { foreach (var p in places) c.PrinterPlaces[p.Name] = p.Port + "|" + p.Driver; });
+        if (places.Count > 0) _cfg.Update(c => { foreach (var p in places) c.Placed(p.Name, p.Port, p.Driver); });
     }
 
     /// <summary>A printer that is not (or no longer) read goes back to how it was; one that does not answer is tried again at the next look.</summary>
@@ -380,6 +395,7 @@ sealed class SpoolWatcher : IDisposable
                 k.Read = true;
             }
             WatchSwitch(q, j, k);
+            WatchSlip(q, j, k);
             if (j.Finished && (k.Ours || (k.Read && !q.KeptJobs))) SpoolNative.Delete(q.Handle, j.Id);
         }
         try { foreach (var s in Tend(q, q.Handle)) Lost(s); }
@@ -738,6 +754,39 @@ sealed class SpoolWatcher : IDisposable
         else if (j.Finished && q.Drawn == j.Id) { q.SwitchedAt = -1; _cfg.Update(c => c.KeepsText[q.Name] = true); }
     }
 
+    /// <summary>
+    /// What became of a slip: printed, or stopped with an error of its own. Then it goes, nothing of the till waits for it. (Out of paper,
+    /// off or open is the printer's, not the slip's: Windows says so, and the slip waits as every paper does.)
+    /// </summary>
+    void WatchSlip(PrinterQueue q, SpoolNative.Job j, Known k)
+    {
+        if (!k.Ours)
+        {
+            if (j.Has(SpoolNative.Error | SpoolNative.Blocked)) q.Troubled = null; // the printer's trouble
+            else if (j.Finished && q.Troubled is { } way && k.Order > q.TroubledAt) { q.Troubled = null; Tell(q, way, ok: false); }
+            return;
+        }
+        QueuedSlip? s;
+        lock (q.Lock) q.Slips.TryGetValue(j.Id, out s);
+        if (s == null || s.Came) return;
+        if (j.Finished) { s.Came = true; q.Troubled = null; Tell(q, s.Raw, ok: true); return; }
+        bool blocked = j.Has(SpoolNative.Blocked);
+        if (!blocked && !(j.Has(SpoolNative.Error) && j.Has(SpoolNative.Printing)) || j.Has(SpoolNative.PaperOut | SpoolNative.Offline | SpoolNative.UserIntervention | SpoolNative.Deleting)) { s.ErrorAt = 0; return; }
+        if (s.ErrorAt == 0) s.ErrorAt = Environment.TickCount | 1;
+        if (Environment.TickCount - s.ErrorAt < (blocked ? BlockedFor : ErrorFor)) return;
+        _log.Warn($"slip: {j.Id} for job {s.Receipt.Id} stopped on the printer ({(blocked ? "blocked" : "error")}): taken away");
+        s.Came = true; // looked at no more
+        SpoolNative.Delete(q.Handle, j.Id);
+        (q.Troubled, q.TroubledAt) = (s.Raw, k.Order);
+        if (s.Told) Lost(s.Receipt);
+    }
+
+    void Tell(PrinterQueue q, bool raw, bool ok)
+    {
+        if (!SlipWays.Tell(_cfg, q.Name, raw, ok) || ok) return;
+        _log.Warn($"slip: «{q.Name}» did not take a slip " + (raw ? "as bytes" : "drawn by its driver"));
+    }
+
     // ---------- the slip ----------
 
     volatile PrinterQueue[] _live = Array.Empty<PrinterQueue>();
@@ -753,9 +802,22 @@ sealed class SpoolWatcher : IDisposable
         var q = Find(receipt.Printer);
         if (q == null || receipt.Of is not Known of) return false;
         if (q.Pool) { Once($"slip: «{q.Name}» prints on several ports: no slips on it"); return false; }
+        bool raw = GoesRaw(q, slip);
+        if (Place(q, of, receipt, slip, raw) is { } placed) return placed;
+        // Windows or the driver refused it before anything was printed: the other way, now, where the printer is known to take it.
+        Tell(q, raw, ok: false);
+        if (!OtherWay(q, slip, raw)) return false;
+        if (Place(q, of, receipt, slip, !raw) is { } other) return other;
+        Tell(q, !raw, ok: false); // both: the printer, or Windows
+        return false;
+    }
+
+    /// <summary>Null: it was refused, and nothing of it is left in the queue.</summary>
+    bool? Place(PrinterQueue q, Known of, SpoolJob receipt, Slip slip, bool raw)
+    {
         IntPtr h = IntPtr.Zero;
         SlipJob? job = null;
-        var mine = new QueuedSlip { Receipt = receipt, Of = of, AskedAt = receipt.Since.ElapsedMilliseconds };
+        var mine = new QueuedSlip { Receipt = receipt, Of = of, Raw = raw, AskedAt = receipt.Since.ElapsedMilliseconds };
         try
         {
             h = SpoolNative.Open(q.Name);
@@ -764,14 +826,13 @@ sealed class SpoolWatcher : IDisposable
                 var jobs = Listed(q, h);
                 if (Decide(q, jobs, mine).Late is { } late) { _log.Info($"slip: for job {receipt.Id} not printed: {late} ({Times(q, mine)})"); return false; }
             }
-            bool raw = GoesRaw(q, slip);
             job = raw ? new RawSlipJob(q.Name, slip) : _slips.Drawn(q.Name, slip);
             uint id = job.Begin();
-            if (id == 0) { _log.Warn("slip: the printer did not take it"); return false; }
+            if (id == 0) { _log.Warn("slip: the printer did not take it"); return null; }
             lock (q.Lock) { mine.Id = id; q.Slips[id] = mine; }
             // Paused while it is still empty: from its first page on it could be printed at any moment.
             if (!SpoolNative.Pause(h, id)) { _log.Warn("slip: could not wait in the queue: " + new Win32Exception().Message); return false; }
-            if (!job.Print()) { _log.Warn("slip: not written"); return false; }
+            if (!job.Print()) { _log.Warn("slip: not written"); return null; }
             job.End();
             q.SlipRaw = raw;
             mine.WrittenAt = receipt.Since.ElapsedMilliseconds;
@@ -779,7 +840,7 @@ sealed class SpoolWatcher : IDisposable
             foreach (var other in Tend(q, h)) Lost(other);
             lock (q.Lock) return mine.Told = mine.Lost == null;
         }
-        catch (Win32Exception ex) { _log.Error("slip: " + ex.Message); return false; }
+        catch (Win32Exception ex) { _log.Error("slip: " + ex.Message); return mine.Ready ? false : null; } // (written: it may come out yet)
         finally
         {
             if (mine.Id != 0 && !mine.Told && mine.Lost == null)
@@ -792,9 +853,23 @@ sealed class SpoolWatcher : IDisposable
         }
     }
 
-    /// <summary>As the owner found it works, else ESC/POS bytes when the POS or the driver speaks them.</summary>
-    bool GoesRaw(PrinterQueue q, Slip slip) =>
-        _cfg.Read(c => c.SlipWay.TryGetValue(q.Name, out var way) ? way : (bool?)null) ?? (slip.Raw || _slips.SpeaksEscPos(q.Name, q.Driver));
+    /// <summary>As the owner found it works, else ESC/POS bytes when the POS or the driver speaks them; the other way after that one failed (SlipWays).</summary>
+    bool GoesRaw(PrinterQueue q, Slip slip)
+    {
+        bool usual = _cfg.Read(c => c.SlipWay.TryGetValue(q.Name, out var way) ? way : (bool?)null) ?? (slip.Raw || _slips.SpeaksEscPos(q.Name, q.Driver));
+        if (_cfg.Read(c => c.SlipFails.Count == 0)) return usual;
+        bool other = OtherWay(q, slip, usual), goes = _cfg.Read(c => SlipWays.Choose(c, q.Name, usual, other));
+        if (goes != usual && q.SlipRaw == usual)
+        {
+            string how = "slips go " + (goes ? "as bytes" : "through the driver") + " now, the other way was refused";
+            _log.Info($"slip: «{q.Name}»: {how}");
+            Adapted?.Invoke(how);
+        }
+        return goes;
+    }
+
+    /// <summary>Whether this printer is known to take a slip the other way too: letters all over the paper are worse than no slip.</summary>
+    bool OtherWay(PrinterQueue q, Slip slip, bool raw) => raw ? !DriverSlip.TextOnly(q.Driver) : slip.Raw || _slips.SpeaksEscPos(q.Name, q.Driver);
 
     /// <summary>The owner saw no slip: this one again, now, the other way, which the printer keeps.</summary>
     public bool PrintOtherWay(string printer, Slip slip)
@@ -802,7 +877,7 @@ sealed class SpoolWatcher : IDisposable
         var q = Find(printer);
         if (q == null) return false;
         bool raw = !(q.SlipRaw ?? GoesRaw(q, slip)); // (the driver may have told its language only after that slip)
-        _cfg.Update(c => c.SlipWay[printer] = raw);
+        _cfg.Update(c => { c.SlipWay[printer] = raw; c.SlipFails.Remove(printer + "|raw"); c.SlipFails.Remove(printer + "|drawn"); });
         _log.Info($"slip: «{printer}»: no paper came out, now " + (raw ? "as ESC/POS bytes" : "drawn by its driver"));
         return Alone(printer, slip, raw);
     }

@@ -45,6 +45,10 @@ static class SpoolNative
     const int BetweenMs = 15;
     /// <summary>Milliseconds the program loses at this call.</summary>
     public static Func<int>? Freeze;
+    /// <summary>Every so many slips one stops on the printer: with this status until it is deleted. Nothing of it comes out.</summary>
+    public static int StopEvery;
+    public static uint StopWith;
+    static int _slipsSeen;
     /// <summary>Documents that went before older ones, and slips that were paused on the printer.</summary>
     public static int Jumped, Halted;
 
@@ -141,6 +145,14 @@ static class SpoolNative
                 if (j != null) j.Status |= Printing;
             }
             if (j == null) { Work.WaitOne(1); continue; }
+            if (StopEvery > 0 && j.Name == SlipName && ++_slipsSeen % StopEvery == 0)
+            {
+                lock (L) j.Status |= StopWith;
+                Tell();
+                while (true) { lock (L) if ((j.Status & Deleting) != 0) { Queue.Remove(j); break; } Thread.Sleep(5); }
+                Tell();
+                continue;
+            }
             Tell();
             Thread.Sleep(PrintMs);
             while (true) { lock (L) if ((j.Status & (Spooling | Paused)) == 0) break; Thread.Sleep(1); }

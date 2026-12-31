@@ -29,6 +29,8 @@ sealed partial class Runtime : IDisposable
     readonly HttpClient _http;
     System.Threading.Timer? _heartbeat;
     public DeskAgent Agent { get; private set; }
+    /// <summary>What the self-check may repair in Windows, in this order (DeskAgent.Care.cs).</summary>
+    public readonly List<Remedy> Repairs = new();
 
     public event Action<ReceiptRecord>? ReceiptProcessed;
     public event Action? StateChanged;
@@ -64,6 +66,9 @@ sealed partial class Runtime : IDisposable
         // (Not on the watcher's thread: the slip may go behind the receipt's second copy, and that asks the watcher.)
         Queues.SlipLost += j => Task.Run(() => Agent.SlipLost(j.Printer));
         Queues.Changed += () => StateChanged?.Invoke();
+        Queues.Adapted += what => _ = Agent.AdaptedAsync(what);
+        Repairs.Add(new Remedy("reader_again", new[] { DeskAgent.Missed.Unreadable, DeskAgent.Missed.UnsureTotal, DeskAgent.Missed.UnsureNumber, DeskAgent.Missed.Error, SelfCare.Slow },
+            _ => Ocr.RestartAsync()));
         Agent = BuildAgent();
         if (Cfg.TokenUnreadable) Agent.SetProblem(Problems.TokenUnreadable);
     }
@@ -95,7 +100,7 @@ sealed partial class Runtime : IDisposable
         var url = Cfg.Current.ServerUrl;
         if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
             && !(url.StartsWith("http://127.0.0.1:", StringComparison.Ordinal) && Environment.GetEnvironmentVariable("CI") == "true")) url = DeskApiClient.DefaultBaseUrl;
-        var a = new DeskAgent(Cfg, new DeskApiClient(_http, url), Queue, Log, PrintSlipIfCurrent, Version, ocr: Ocr) { RenderMetafile = MetafileRenderer.Render, DecodePicture = MetafileRenderer.Picture, Fonts = () => _fonts.Value };
+        var a = new DeskAgent(Cfg, new DeskApiClient(_http, url), Queue, Log, PrintSlipIfCurrent, Version, ocr: Ocr) { RenderMetafile = MetafileRenderer.Render, DecodePicture = MetafileRenderer.Picture, Fonts = () => _fonts.Value, Repairs = Repairs };
         a.ReceiptProcessed += r => { ReceiptProcessed?.Invoke(r); StateChanged?.Invoke(); };
         a.ConfirmationNeeded += p => ConfirmationNeeded?.Invoke(p);
         a.UpdateAvailable += (v, u) => UpdateAvailable?.Invoke(v, u);

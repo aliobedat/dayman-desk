@@ -47,7 +47,11 @@ public sealed partial class DeskAgent
         /// <summary>Its letters, when they were read from their outlines: a proven total teaches their shapes.</summary>
         public OutlineReading? Outlines;
         public int? CodePage, CodeTable;
+        /// <summary>The width in dots of a receipt that came as the printer's own picture.</summary>
+        public int Head;
         public long? OcrMs;
+        /// <summary>From its arrival until it was read, in milliseconds.</summary>
+        public long Took;
         public string Wire => KindWire(Kind);
     }
 
@@ -126,6 +130,7 @@ public sealed partial class DeskAgent
                     var seen = Judge(picture, printer);
                     if (SaleLike(seen)) (p.Read, result) = (picture, seen);
                 }
+                p.Read.Took = p.Since.ElapsedMilliseconds;
                 if (p.Read.Page != null && MayBeAPart(result))
                 {
                     next = await NextPartAsync(lane, p).ConfigureAwait(false);
@@ -139,6 +144,7 @@ public sealed partial class DeskAgent
                             var first = p;
                             (p, next) = (next, null);
                             p.Read = whole.Read;
+                            p.Read.Took = p.Since.ElapsedMilliseconds;
                             result = whole.Result;
                             _ = p.Done.Task.ContinueWith(t => first.Done.TrySetResult(t.Result), TaskContinuationOptions.OnlyOnRanToCompletion);
                         }
@@ -231,6 +237,7 @@ public sealed partial class DeskAgent
                 else if (a.Kind == ReceiptKind.Image)
                 {
                     drawn = true;
+                    r.Head = a.ImageWidth;
                     p.Form?.Invoke(PaperForm.RawDrawn);
                     await ReadPictureAsync(r, Blind ? null : RasterDecoder.Decode(job), printer).ConfigureAwait(false);
                 }
@@ -324,6 +331,7 @@ public sealed partial class DeskAgent
         if (bmp == null) { r.Status = "صيغة صورة غير معروفة: بلا QR"; r.UnknownFormat = "picture-undecodable"; return; }
         var watch = Stopwatch.StartNew();
         int read = 0;
+        var second = SecondFor(r, printer);
         bool Agreed(ReceiptPage? page)
         {
             if (page == null) return false;
@@ -335,10 +343,12 @@ public sealed partial class DeskAgent
         {
             DigitMemory? digits;
             lock (_reader) digits = MemoryOf(printer) is { } m ? new DigitMemory { Shapes = m.Digits.Shapes.ToList() } : null;
-            await OcrPages.ReadAsync(_ocr, bmp, Agreed, known: digits).ConfigureAwait(false);
+            await OcrPages.ReadAsync(second, bmp, Agreed, known: digits).ConfigureAwait(false);
         }
         catch (Exception ex) { _log.Error("ocr failed: " + ex.GetType().Name + ": " + ex.Message); }
-        if (read > 0 && !Judge(r, printer).Certain) foreach (var page in r.Readings) page.Done = true;
+        // (Passed over is not «every reader has had its say»: the paper stays in doubt.)
+        if (read > 0 && second?.Refused != true && !Judge(r, printer).Certain) foreach (var page in r.Readings) page.Done = true;
+        if (second?.Used == true) ToldBySecond(second, Judge(r, printer).Certain, printer);
         r.OcrMs = watch.ElapsedMilliseconds;
         if (read > 0) { _log.Info($"ocr: {read} readings, {r.OcrMs} ms ({bmp.Width}x{bmp.Height})"); return; }
         r.NoEngine = true;
@@ -498,6 +508,7 @@ public sealed partial class DeskAgent
         finally { placed.TrySetResult(true); }
         _log.Info($"paper: {PaperSummary(read, r)}: {(rec.QrPrinted ? "qr" : "no qr")}");
         bool paired = _cfg.Current.Paired;
+        var care = SelfCare.Step.None;
         if (!rec.NonReceipt && !rec.Unconfirmed && !rec.Copy) Count(c =>
         {
             c.TodayReceipts++;
@@ -508,7 +519,11 @@ public sealed partial class DeskAgent
             else if (paired && c.QrEnabled && !r.Old && rec.Status != StatusCashier && rec.Status != StatusVoided)
                 Add(c, rec.Missed ??= !r.Certain ? Missed.Error : rec.Status.StartsWith("رفضها", StringComparison.Ordinal) ? Missed.Refused
                     : r.Total is < MinAmount or > MaxAmount ? Missed.OutOfRange : Missed.Late);
+            else return;
+            care = Watched(c, rec, printer, (int)Math.Min(p.Read?.Took ?? 0, 600_000));
         });
+        if (care != SelfCare.Step.None) _ = Task.Run(() => CareAsync(care));
+        if (rec.QrPrinted && r.Certain && !rec.Unconfirmed) KeepInk(printer, read.Page);
         try { ReceiptProcessed?.Invoke(rec); }
         catch (Exception ex) { _log.Error("paper: its listener failed: " + ex.GetType().Name + ": " + ex.Message); }
         p.Done.TrySetResult(rec);
@@ -554,7 +569,7 @@ public sealed partial class DeskAgent
             if (r.Kind == PaperKind.Kitchen)
                 lock (_slips)
                     if (_slips.TryGetValue(printer, out var sale) && (_now() - sale.At).Duration() <= CopyWindow)
-                        sale.Copy = (url, slip) => p.Place(new Slip(url, slip, sale.Sale.InvoiceMade ? null : ReceiptExtractor.CleanInvoice(sale.Sale.InvoiceNo ?? ""), read.TakesEscPos));
+                        sale.Copy = (url, slip) => p.Place(new Slip(url, slip, sale.Sale.InvoiceMade ? null : ReceiptExtractor.CleanInvoice(sale.Sale.InvoiceNo ?? ""), read.TakesEscPos) { Ink = InkOf(printer, null) });
             return;
         }
         if (r.Unlike)
@@ -580,7 +595,7 @@ public sealed partial class DeskAgent
             rec.Missed = Missed.Several;
             return;
         }
-        bool Behind(string url, byte[] slip) => p.Place(new Slip(url, slip, r.InvoiceMade ? null : ReceiptExtractor.CleanInvoice(r.InvoiceNo ?? ""), read.TakesEscPos));
+        bool Behind(string url, byte[] slip) => p.Place(new Slip(url, slip, r.InvoiceMade ? null : ReceiptExtractor.CleanInvoice(r.InvoiceNo ?? ""), read.TakesEscPos) { Ink = InkOf(printer, read.Page) });
         if (r.Old) rec.Status = "نسخة من فاتورة سابقة: بلا QR";
         else if (IsCopy(printer, r, Behind))
         {
@@ -597,7 +612,7 @@ public sealed partial class DeskAgent
             await RegisterAsync(new Sale
             {
                 InvoiceNo = invoice, Total = Math.Round(r.Total!.Value, 3), Printed = r.PrintedTime, Kind = read.Wire, Summary = PaperSummary(read, r),
-                OwnPage = true, Quick = true, CodePage = read.CodePage, CodeTable = read.CodeTable,
+                OwnPage = true, Quick = true, CodePage = read.CodePage, CodeTable = read.CodeTable, Head = read.Head,
                 Print = (url, slip) =>
                 {
                     var last = new LastSlip { Sale = r, At = _now(), Url = url, Bytes = slip };
@@ -690,7 +705,7 @@ public sealed partial class DeskAgent
         if (printer != null) lock (_slips) _slips.TryGetValue(printer, out last);
         try { if (last != null && Later(printer!, last)) return; }
         catch (Exception ex) { _log.Warn("slip behind the copy: " + ex.GetType().Name); }
-        SlipLost();
+        CountLost(printer);
     }
 
     static string KindStatus(PaperKind kind) => kind switch

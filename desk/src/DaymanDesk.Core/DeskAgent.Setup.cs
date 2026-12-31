@@ -148,7 +148,7 @@ public sealed partial class DeskAgent
         string token = DeskSigner.CheckToken(DeskSigner.Payload(num, salt, (long)Math.Round(total * 1000m), DeskSigner.Day(_now()), invoice), signer);
         string url = DeskSigner.CheckUrl(c.ClaimBase!, token);
         var read = (receipt.Kept as KeptPaper)?.Read;
-        return (new Slip(url, QrReceipt.Build(url, read?.CodePage, read?.CodeTable, caption: QrReceipt.CheckCaption), invoice.Length > 0 ? invoice : null, read?.TakesEscPos == true, QrReceipt.CheckCaption),
+        return (new Slip(url, QrReceipt.Build(url, read?.CodePage, read?.CodeTable, caption: QrReceipt.CheckCaption, head: read?.Head ?? 0), invoice.Length > 0 ? invoice : null, read?.TakesEscPos == true, QrReceipt.CheckCaption) { Ink = InkOf(receipt.Printer ?? "", read?.Page) },
             DeskSigner.CheckNumber(token));
     }
 

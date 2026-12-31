@@ -60,6 +60,8 @@ sealed class AutoSetup : IDisposable
         if (preview) return;
         _rt.ReceiptProcessed += OnPaper;
         _rt.StateChanged += OnState;
+        // The self-check's first remedy: whatever the doctor can repair.
+        _rt.Repairs.Insert(0, new Remedy("doctor", null, async _ => { await ExamineAsync().ConfigureAwait(false); return Findings.Any(f => f.State == FindingState.Fixed); }));
         _clock = new System.Threading.Timer(_ => Tick(), null, 5000, 5000);
         if (rt.Cfg.Current.Listen && rt.Cfg.Current.Paired && SetupSteps.Done(rt.Cfg.Current)) Now = Step.Ready;
     }

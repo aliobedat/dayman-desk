@@ -10,6 +10,8 @@ public sealed class Slip
     public byte[] EscPos { get; }
     /// <summary>As printed on the receipt; null when the receipt has none.</summary>
     public string? InvoiceNo { get; }
+    /// <summary>The left and right end of the shop's receipts, as parts of the driver's page (SlipWays.Area); null: not known.</summary>
+    public (double Left, double Right)? Ink { get; init; }
     /// <summary>The receipt itself came as ESC/POS: the printer speaks it, no need to ask the driver.</summary>
     public bool Raw { get; }
 }
