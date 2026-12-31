@@ -49,7 +49,7 @@ sealed class DoctorPc : IDoctorPc
         var f = new PcFacts
         {
             Installed = _cfg.Listen || _cfg.Active || _cfg.Network.Enabled, Listening = _listens, Build = DeskAgent.BuildDate,
-            NoPaper = hints.NoPaper, Blocked = hints.Blocked, OcrFailure = hints.OcrFailure, SlipFailed = hints.SlipFailed, Unread = hints.Unread, NotSales = hints.NotSales,
+            NoPaper = hints.NoPaper, Blocked = hints.Blocked, OcrFailure = hints.OcrFailure, SlipFailed = hints.SlipFailed, KitchenBehind = _cfg.LastProblem == Problems.KitchenBehind, Unread = hints.Unread, NotSales = hints.NotSales,
             PrintsPictures = _cfg.LastPrintKind == "image", NetworkPrinting = hints.NetworkPrinting,
         };
         // Each probe fills its own part, so one left behind never changes what the doctor already read.

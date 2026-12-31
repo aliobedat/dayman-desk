@@ -38,6 +38,8 @@ public sealed partial class DeskAgent
         public string Status = "صيغة غير معروفة: بلا QR";
         /// <summary>The job came as ESC/POS bytes.</summary>
         public byte[]? Raw;
+        /// <summary>And they are ESC/POS, not a Star printer's own commands: a slip in bytes would come out there as letters.</summary>
+        public bool TakesEscPos => Raw != null && !EscPosParser.Parse(Raw).Star;
         public string? UnknownFormat;
         public bool NoEngine;
         /// <summary>Its letters were read from their outlines, but it holds pictures too: the sale may be in one of them.</summary>
@@ -55,6 +57,8 @@ public sealed partial class DeskAgent
         public Func<Slip, bool> Place = null!;
         public Action<PaperForm>? Form;
         public DateTimeOffset At;
+        /// <summary>Papers of confirmed printers when it came (FollowTheTill).</summary>
+        public long Own;
         public readonly Stopwatch Since = Stopwatch.StartNew();
         public PaperRead? Read;
         public readonly TaskCompletionSource<ReceiptRecord> Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -83,9 +87,10 @@ public sealed partial class DeskAgent
         Interlocked.Increment(ref _handling);
         _ = p.Done.Task.ContinueWith(_ => Interlocked.Decrement(ref _handling), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         PaperLane? lane;
-        bool start;
+        bool start, own = Trusted(printer);
         lock (_lock)
         {
+            p.Own = own ? ++_own : _own;
             if (!_lanes.TryGetValue(printer, out lane)) _lanes[printer] = lane = new PaperLane();
             lane.Waiting.Enqueue(p);
             lane.Arrived.TrySetResult(true);
@@ -112,6 +117,7 @@ public sealed partial class DeskAgent
             try
             {
                 p.Read ??= await ReadPaperAsync(p, printer).ConfigureAwait(false);
+                FollowTheTill(p.Read, printer, p.Own);
                 var result = Judge(p.Read, printer);
                 if (p.Read.Pictures is { } content && !result.Certain && !SaleLike(result))
                 {
@@ -144,7 +150,7 @@ public sealed partial class DeskAgent
                 await Task.WhenAny(work, placed.Task).ConfigureAwait(false);
                 // (Another document teaches nothing: a second one like it would then pass for the shop's own. A new design of the shop's
                 // own receipt is told from it by the shop's name and by a number that grows from sale to sale.)
-                if (p.Read.Page is { } page)
+                if (p.Read.Page is { } page && !TwoSales(page, result))
                 {
                     bool adopted = false;
                     Learn(printer, m => { if (result.Unlike) adopted = SmartReader.Meet(page, m, TillTime); else SmartReader.Remember(page, result, m, TillTime); });
@@ -559,7 +565,15 @@ public sealed partial class DeskAgent
             _cfg.UpdateSoon(c => c.SamplesSent++);
             rows = SampleOf(read.Page);
         }
-        bool Behind(string url, byte[] slip) => p.Place(new Slip(url, slip, r.InvoiceMade ? null : ReceiptExtractor.CleanInvoice(r.InvoiceNo ?? ""), read.Raw != null));
+        if (r.Certain && TwoSales(read.Page, r))
+        {
+            placed.TrySetResult(true);
+            rec.Status = "أكثر من فاتورة في مستند واحد: بلا QR";
+            rec.Missed = Missed.Several;
+            return;
+        }
+        bool kitchen = r.Certain && KitchenBehind(read.Page, r);
+        bool Behind(string url, byte[] slip) => !kitchen && p.Place(new Slip(url, slip, r.InvoiceMade ? null : ReceiptExtractor.CleanInvoice(r.InvoiceNo ?? ""), read.TakesEscPos));
         if (r.Old) rec.Status = "نسخة من فاتورة سابقة: بلا QR";
         else if (IsCopy(printer, r, Behind))
         {
@@ -571,6 +585,7 @@ public sealed partial class DeskAgent
         else if (r.Certain && ReceiptExtractor.CleanInvoice(r.InvoiceNo ?? "") is { Length: > 0 and <= 40 } invoice)
         {
             lane.Unsure = 0;
+            invoice = OneName(read.Page, r, invoice);
             if (!cfg.QrEnabled) placed.TrySetResult(true);
             await RegisterAsync(new Sale
             {
@@ -584,6 +599,13 @@ public sealed partial class DeskAgent
                     return ok;
                 },
             }, rec, null).ConfigureAwait(false);
+            if (kitchen && cfg.QrEnabled)
+            {
+                rec.Missed = Missed.Kitchen;
+                if (rec.Registered) rec.Status = "مسجّلة بلا QR: طلب المطبخ في المستند نفسه بعد الفاتورة";
+                SetProblem(Problems.KitchenBehind);
+            }
+            else if (rec.QrPrinted) ClearProblem(Problems.KitchenBehind);
         }
         else
         {

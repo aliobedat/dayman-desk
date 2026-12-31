@@ -14,7 +14,7 @@ sealed class AutoSetup : IDisposable
     /// <summary>After this long without any paper the window says why (the doctor), not «please wait».</summary>
     static readonly TimeSpan Patience = TimeSpan.FromSeconds(60), LookAgain = TimeSpan.FromSeconds(90), LookRarely = TimeSpan.FromMinutes(30);
     /// <summary>Problems of the running program whose cause the doctor may find (and repair).</summary>
-    static readonly string[] Worth = { Problems.Offline, Problems.ClockWrong, Problems.QrPrintFailed, Problems.PrinterUnreachable, Problems.OcrUnavailable };
+    static readonly string[] Worth = { Problems.Offline, Problems.ClockWrong, Problems.QrPrintFailed, Problems.PrinterUnreachable, Problems.OcrUnavailable, Problems.KitchenBehind };
 
     readonly Runtime _rt;
     readonly DoctorHints _hints = new();
@@ -249,6 +249,7 @@ sealed class AutoSetup : IDisposable
         _hints.NoPaper = false;
         _pos?.Dispose();
         _pos = null;
+        if (!Adding) _rt.Queues.All = false;
     }
 
     /// <summary>
@@ -282,6 +283,7 @@ sealed class AutoSetup : IDisposable
             if (!waited) return;
             _quietExam = now;
             _hints.NoPaper = true;
+            _rt.Queues.All = true; // maybe the POS prints on another printer of this PC now: looked for until a receipt comes (DeskAgent.FollowTheTill)
             _ = ExamineAsync();
         }
     }
@@ -299,6 +301,7 @@ sealed class AutoSetup : IDisposable
     void OnPaper(ReceiptRecord r)
     {
         if (!_rt.Cfg.Current.Listen) return;
+        if (r.Unconfirmed && Now == Step.Ready) return; // another printer, looked at only to find where the till prints now
         _rt.Cfg.Update(c =>
         {
             c.LastPaperAt = DateTimeOffset.UtcNow;
@@ -349,7 +352,7 @@ sealed class AutoSetup : IDisposable
     public void AddPrinter()
     {
         if (Now != Step.Ready || Adding || !_rt.Cfg.Current.Listen) return;
-        Adding = true;
+        Adding = _rt.Agent.AddingPrinter = true;
         Steps.Restart();
         _number = null;
         Offer = null;
@@ -363,7 +366,7 @@ sealed class AutoSetup : IDisposable
     public void StopAdding()
     {
         if (!Adding) return;
-        Adding = false;
+        Adding = _rt.Agent.AddingPrinter = false;
         _rt.Queues.All = false;
         StopWaiting();
         if (Now != Step.Ready) { Steps.Restart(); Go(Step.Ready); }

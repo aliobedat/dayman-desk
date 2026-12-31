@@ -73,7 +73,7 @@ static class DoctorPrinters
             string name = S(x.PrinterName), server = S(x.ServerName).Trim('\\');
             list.Add(new PrinterFact
             {
-                Name = name, Driver = S(x.DriverName), Port = S(x.PortName), OtherPc = server.Length > 0 ? server : ShareOwner(name) ?? ShareOwner(S(x.PortName)),
+                Name = name, Driver = S(x.DriverName), Port = S(x.PortName), OtherPc = server.Length > 0 ? server : QueueFilter.SharedFrom(name, S(x.PortName)),
                 Default = name == def, Used = used(name), Direct = (x.Attributes & Direct) != 0, Paused = (x.Status & StPaused) != 0,
                 Offline = (x.Attributes & WorkOffline) != 0 || (x.Status & (StOffline | StNotAvailable)) != 0,
                 PaperOut = (x.Status & (StPaperOut | StPaperProblem)) != 0,
@@ -85,7 +85,7 @@ static class DoctorPrinters
         {
             var x = Marshal.PtrToStructure<PRINTER_INFO_4>(p + i * Marshal.SizeOf<PRINTER_INFO_4>());
             string name = S(x.PrinterName), server = S(x.ServerName).Trim('\\');
-            if (list.Any(l => l.Name == name)) return;
+            if (list.Any(l => l.Name == name) || (ShareOwner(name) ?? server) is { Length: > 0 } pc && QueueFilter.IsThisPc(pc)) return; // «\\THISPC\till»: its own queue is in the list
             list.Add(new PrinterFact { Name = name, OtherPc = server.Length > 0 ? server : ShareOwner(name) ?? "?", Default = name == def });
         });
         foreach (var f in list.Where(f => f.OtherPc == null && f.Waiting > 0)) Jobs(f);

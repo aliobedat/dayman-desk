@@ -55,6 +55,8 @@ sealed class SpoolWatcher : IDisposable
         public IntPtr Handle, Change;
         /// <summary>The shop itself keeps printed documents: its jobs stay.</summary>
         public bool KeptJobs;
+        /// <summary>Several printers behind this queue: no slip can be sure to come out where its receipt did.</summary>
+        public bool Pool;
         public bool First = true;
         /// <summary>«Advanced printing features» are off on it now.</summary>
         public bool RawOnly;
@@ -220,22 +222,24 @@ sealed class SpoolWatcher : IDisposable
 
     /// <summary>
     /// The printers the owner confirmed are read, and no other: an office printer is as it was before Desk. Until he confirmed one
-    /// (the setup), every printer on this PC that prints paper, a newly plugged one too.
+    /// (the setup), every printer on this PC that prints paper, a newly plugged one too. Afterwards also one that is new on this PC, or
+    /// all when his own are gone: the till's printer may have been replaced (DeskConfig.Reads, DeskAgent.FollowTheTill).
     /// </summary>
     void FindPrinters()
     {
         var all = SpoolNative.LocalPrinters();
         FollowNames(all);
-        var receipts = _cfg.Read(c => c.ReceiptPrinters.ToList());
+        var here = all.Select(p => p.Name).ToList();
+        if (here.Count > 0 && _cfg.Read(c => c.ReceiptPrinters.Count > 0 && c.KnownPrinters == null)) _cfg.Update(c => c.KnownPrinters = here.ToList());
         foreach (var p in all)
         {
-            if (receipts.Count > 0 && !_all && !receipts.Contains(p.Name, StringComparer.OrdinalIgnoreCase)) { LetGo(p.Name); continue; }
-            if (QueueFilter.Skip(p.Name, p.Port, p.Driver) is { } why) { Once($"queue: «{p.Name}» not read: {why}"); continue; }
+            if (!_all && !_cfg.Read(c => c.Reads(p.Name, here))) { LetGo(p.Name); continue; }
+            if (QueueFilter.Skip(p.Name, p.Port, p.Driver) is { } why && !(QueueFilter.Redirected(p.Name, p.Port, p.Driver) && _cfg.Read(c => c.ReceiptPrinters.Contains(p.Name)))) { Once($"queue: «{p.Name}» not read: {why}"); continue; }
             _queues.TryGetValue(p.Name, out var q);
             const uint need = SpoolNative.AttrKeepPrinted;
             bool rawOnly = (p.Attributes & SpoolNative.AttrRawOnly) != 0;
             bool ready = (p.Attributes & (need | SpoolNative.AttrDirect)) == need && !(rawOnly && KeepsText(p.Name) == true);
-            if (q != null) q.RawOnly = rawOnly;
+            if (q != null) (q.RawOnly, q.Pool) = (rawOnly, QueueFilter.Pool(p.Port));
             if (q != null && q.Handle != IntPtr.Zero && ready) continue;
             IntPtr h = IntPtr.Zero;
             try
@@ -245,7 +249,7 @@ sealed class SpoolWatcher : IDisposable
                 if (q == null)
                 {
                     bool kept = _cfg.Read(c => c.Listened.FirstOrDefault(x => x.Name == p.Name)?.KeptJobs ?? true);
-                    q = new PrinterQueue { Name = p.Name, KeptJobs = kept, RawOnly = rawOnly };
+                    q = new PrinterQueue { Name = p.Name, KeptJobs = kept, RawOnly = rawOnly, Pool = QueueFilter.Pool(p.Port) };
                     _log.Info($"queue: reading «{p.Name}» ({p.Driver}, {p.Port})" + (armed ? "" : ", its settings were ready"));
                 }
                 else if (q.Handle != IntPtr.Zero) continue;
@@ -748,6 +752,7 @@ sealed class SpoolWatcher : IDisposable
     {
         var q = Find(receipt.Printer);
         if (q == null || receipt.Of is not Known of) return false;
+        if (q.Pool) { Once($"slip: «{q.Name}» prints on several ports: no slips on it"); return false; }
         IntPtr h = IntPtr.Zero;
         SlipJob? job = null;
         var mine = new QueuedSlip { Receipt = receipt, Of = of, AskedAt = receipt.Since.ElapsedMilliseconds };
