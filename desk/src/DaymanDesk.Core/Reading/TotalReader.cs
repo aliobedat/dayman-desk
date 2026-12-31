@@ -233,6 +233,23 @@ internal static class TotalReader
         || !s.Exact && best.At.Max(a => a.Row) is var last && s.Amounts.Where(a => a.Money && a.Row > last && a.Role == Role.None && a.Units > best.Value).Select(a => a.Row).Distinct().Count() >= 3
         || s.Amounts.Any(a => a.Money && a.Role == Role.Sub && !a.Borrowed && !a.Negative && a.Row > math.ItemsEnd && a.Units > best.Value && !Leads(math, a.Units, best.Value));
 
+    /// <summary>
+    /// A picture whose words under the total were lost («الخسم 13585, .. 122300, الباقي 35» under 135850): one amount below, taken off, gives
+    /// another amount below or what was paid less the change. Then the total is not what the customer pays.
+    /// </summary>
+    static bool Lowered(Sheet s, Candidate best)
+    {
+        int row = best.At.Max(a => a.Row);
+        var below = s.Amounts.Where(a => a.Money && a.Units > 0 && a.Row > row).ToList();
+        foreach (var x in below)
+        {
+            if (x.Units >= best.Value || x.Role is Role.Tax or Role.Net or Role.Paid or Role.Cash or Role.Card or Role.Change) continue;
+            long rest = best.Value - x.Units;
+            if (below.Any(a => a != x && a.Role is not (Role.Tax or Role.Net) && (a.Units == rest || a.Units > rest && below.Any(b => b.Row > a.Row && a.Units - b.Units == rest)))) return true;
+        }
+        return false;
+    }
+
     /// <summary>Another amount with an equation of its own. (The net and the tax beside it in a table's last row are none.)</summary>
     static bool Rival(List<Candidate> order, Candidate best) =>
         order.Any(c => c != best && !c.Step && !c.At.All(a => best.At.Any(b => b.Row == a.Row)) && c.Proofs.Values.Any(p => p.Kind is ProofKind.Items or ProofKind.Foot or ProofKind.Pay && (p.Plain || p.Strength >= Enough)));
@@ -257,6 +274,7 @@ internal static class TotalReader
         // Without a word, a payment under its own word must agree.
         if (!word && best.Word < 1.4 && !paid && s.Amounts.Any(a => a.Money && a.Units > 0 && !a.Negative && a.Role is Role.Paid or Role.Cash or Role.Card)) return false;
         if (!paid && math.TakenFrom(best.Value)) return false;
+        if (!paid && !s.Exact && Lowered(s, best)) return false;
         // «OFFER 100% -4.000, BALANCE DUE 0.000»: nothing is payable.
         if (Nothing(s, best)) return false;
         // No word, and another amount with an equation of its own («OLD 20.000, NEW 25.000»): either may be it.

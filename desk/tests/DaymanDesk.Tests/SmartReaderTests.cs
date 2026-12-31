@@ -916,6 +916,15 @@ public static class SmartReaderTests
         Assert.Equal(9.8m, Say(3, Paper("فاتورة بيع", "JOD", "6.750.3.375", "3.050 3.050", "9.800")).Total);
     }
 
+    /// <summary>The discount's word was misread and the net amount too: what was paid less the change says that the total is not the end.</summary>
+    public static void TestATotalThatWasLoweredBelow()
+    {
+        var now = new DateTime(2026, 8, 14, 14, 15, 0);
+        ReadResult Say(params string[] foot) => SmartReader.Read(ReceiptPage.FromLines(new[] { "رقم الفاتورة  39239", "التاريخ  14/08/2026  14:14", "خاتم  2  42800.00  85600.00", "سلسلة  3  16750.00  50250.00", "المجموع  135850.00" }.Concat(foot).ToArray(), "ocr", exact: false), new ReaderMemory { Decimals = 2 }, now);
+        Assert.True(Say().TotalCertain, "nothing below");
+        Assert.True(!Say("الخسم  13585.00", "نقي  122300.00", "الباقي  35.00").TotalCertain, "paid less change is less");
+    }
+
     /// <summary>One reader is sure, another sees the same amount and number: enough. Another that is sure of something else: never.</summary>
     public static void TestAnotherReadingMayConfirm()
     {
