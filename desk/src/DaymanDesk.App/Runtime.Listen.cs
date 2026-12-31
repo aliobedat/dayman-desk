@@ -115,6 +115,11 @@ sealed partial class Runtime
             using var p = Process.Start(new ProcessStartInfo("schtasks.exe", "/Run /TN \"" + ScheduledTasks.Folder + ScheduledTasks.Tray + "\"")
             { UseShellExecute = false, CreateNoWindow = true });
             p?.WaitForExit(20_000);
+            Thread.Sleep(5000);
+            // Another account is signed in: its own task (Windows starts nothing for a user who is not there).
+            if (!ProgramRuns())
+                using (var other = Process.Start(new ProcessStartInfo("schtasks.exe", "/Run /TN \"" + ScheduledTasks.Folder + ScheduledTasks.TrayOthers + "\"") { UseShellExecute = false, CreateNoWindow = true }))
+                    other?.WaitForExit(20_000);
         }
         catch (Exception ex) { log.Error("watchdog: " + ex.Message); }
         SpoolWatcher.Clean(store, log);

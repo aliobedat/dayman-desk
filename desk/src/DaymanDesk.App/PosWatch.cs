@@ -39,7 +39,7 @@ sealed class PosWatch : IDisposable
     [DllImport("iphlpapi.dll", SetLastError = true)]
     static extern int GetExtendedTcpTable(IntPtr table, ref int size, bool order, int family, int tableClass, uint reserved);
 
-    /// <summary>The programs connected right now to port 9100-9109 of another device (never Windows' own spooler).</summary>
+    /// <summary>The programs connected right now to port 9100-9109 (raw) or 515 (LPR) of another device (never Windows' own spooler).</summary>
     public static List<string> NetworkPrinting()
     {
         var names = new List<string>();
@@ -56,7 +56,7 @@ sealed class PosWatch : IDisposable
             {
                 var r = Marshal.PtrToStructure<TcpRow>(buf + 4 + i * Marshal.SizeOf<TcpRow>());
                 int port = (int)(((r.RemotePort & 0xFF) << 8) | ((r.RemotePort >> 8) & 0xFF));
-                if (port < 9100 || port > 9109 || (r.RemoteAddr & 0xFF) == 127 || r.Pid <= 4) continue;
+                if ((port < 9100 || port > 9109) && port != 515 || (r.RemoteAddr & 0xFF) == 127 || r.Pid <= 4) continue;
                 var name = ProgramName((int)r.Pid);
                 if (name != null && !names.Contains(name)) names.Add(name);
             }

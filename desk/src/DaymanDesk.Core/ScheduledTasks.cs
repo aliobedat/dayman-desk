@@ -11,6 +11,8 @@ public static class ScheduledTasks
     public const string Folder = @"\DaymanDesk\";
     public const string Watchdog = "Watchdog";
     public const string Tray = "Tray";
+    /// <summary>The same for any other administrator who signs in: an evening cashier with his own Windows account.</summary>
+    public const string TrayOthers = "TrayOthers";
 
     const string Settings =
         "<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>" +
@@ -61,6 +63,10 @@ public static class ScheduledTasks
         Xml($"<LogonTrigger><UserId>{SecurityElement.Escape(user)}</UserId><Enabled>true</Enabled></LogonTrigger>",
             $"<UserId>{SecurityElement.Escape(user)}</UserId><LogonType>InteractiveToken</LogonType>", Exec(exe, "--tray"));
 
+    /// <summary>At the logon of any member of Administrators, in his own session (a trigger without a user, a group as principal). Two at once: the program runs once.</summary>
+    public static string TrayOthersXml(string exe) =>
+        Xml("<LogonTrigger><Enabled>true</Enabled></LogonTrigger>", "<GroupId>S-1-5-32-544</GroupId>", Exec(exe, "--tray"));
+
     /// <summary>Writes the XML (UTF-16, as schtasks wants it) to a temp file and imports it, replacing the task.</summary>
     static string CreateScript(string name, string xml) =>
         $"$f = [IO.Path]::GetTempFileName(); [IO.File]::WriteAllText($f, {PrinterSetup.Q(xml)}, [Text.Encoding]::Unicode)\n" +
@@ -77,7 +83,8 @@ public static class ScheduledTasks
 
     public static string RemoveScript() =>
         $"$ErrorActionPreference = 'Continue'; & schtasks.exe /Delete /F /TN {PrinterSetup.Q(Folder + Watchdog)} | Out-Null; " +
-        $"& schtasks.exe /Delete /F /TN {PrinterSetup.Q(Folder + Tray)} | Out-Null; $global:LASTEXITCODE = 0";
+        $"& schtasks.exe /Delete /F /TN {PrinterSetup.Q(Folder + Tray)} | Out-Null; " +
+        $"& schtasks.exe /Delete /F /TN {PrinterSetup.Q(Folder + TrayOthers)} | Out-Null; $global:LASTEXITCODE = 0";
 
     public static void Register(IShell sh, string exe, string user)
     {
@@ -85,6 +92,7 @@ public static class ScheduledTasks
         if (!w.Ok) throw new SetupException("تعذّر إنشاء مهمة الحماية (الحارس).", w.Stderr, "task_watchdog");
         var t = sh.Run(TrayScript(exe, user));
         if (!t.Ok) throw new SetupException("تعذّر إنشاء مهمة التشغيل عند الدخول.", t.Stderr, "task_logon");
+        sh.Run(CreateScript(TrayOthers, TrayOthersXml(exe))); // best effort: most tills have one account
     }
 
     public static void Remove(IShell sh) => sh.Run(RemoveScript());

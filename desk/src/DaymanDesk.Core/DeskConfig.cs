@@ -103,6 +103,21 @@ public sealed class DeskConfig
     /// are spoken of to the server. Empty: the setup is not over, every printer's papers are shown to him and go nowhere.
     /// </summary>
     public List<string> ReceiptPrinters { get; set; } = new();
+    /// <summary>
+    /// The printers Windows had when the receipt printers were known. One that comes later may be the till's new printer: its papers are
+    /// looked at, in memory only, until they are told apart (DeskAgent.FollowTheTill). Null: not noted yet.
+    /// </summary>
+    public List<string>? KnownPrinters { get; set; }
+
+    /// <summary>
+    /// Whether a printer's papers are read: the confirmed ones; every one while none is confirmed, or when none of them is in Windows any
+    /// more; and one that is new on this PC. An office printer that was there stays as it was before Desk.
+    /// </summary>
+    public bool Reads(string printer, IReadOnlyList<string> now)
+    {
+        bool Has(IEnumerable<string> list, string n) => list.Contains(n, StringComparer.OrdinalIgnoreCase);
+        return ReceiptPrinters.Count == 0 || Has(ReceiptPrinters, printer) || !ReceiptPrinters.Any(r => Has(now, r)) || KnownPrinters is { } known && !Has(known, printer);
+    }
     /// <summary>"port|driver" of each printer we read or changed: Windows may give it another name.</summary>
     public Dictionary<string, string> PrinterPlaces { get; set; } = new();
     /// <summary>

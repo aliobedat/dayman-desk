@@ -58,6 +58,8 @@ public sealed class ParsedJob
     public int TruncatedRaster { get; set; }
     /// <summary>WO-134: inside Star Line-mode raster (ESC * r A … ESC * r B), where «b n1 n2 data» is one row.</summary>
     public bool StarRaster { get; set; }
+    /// <summary>It holds commands only Star printers have (ESC GS, ESC RS, ESC * r).</summary>
+    public bool Star { get; set; }
     /// <summary>The complete image commands, in print order.</summary>
     public List<RasterPiece> RasterPieces { get; } = new();
 
@@ -203,6 +205,7 @@ public static class EscPosParser
                 return Math.Min(d.Length, p + 1);
             case '*' when p < d.Length && d[p] == (byte)'r': // WO-134: Star Line-mode raster commands, ESC * r X
             {
+                job.Star = true;
                 if (p + 1 >= d.Length) return d.Length;
                 char x = (char)d[p + 1];
                 if (x == 'A') { job.StarRaster = true; return p + 2; }
@@ -212,8 +215,12 @@ public static class EscPosParser
                 while (q < d.Length && d[q] != 0) q++;
                 return Math.Min(d.Length, q + 1);
             }
+            case '\x1e': // ESC RS: Star commands of one parameter (F: font, a: status, C: code table)
+                job.Star = true;
+                return Skip(d, p, 2);
             case '\x1d': // ESC GS: Star commands
             {
+                job.Star = true;
                 if (p < d.Length && d[p] == (byte)'S' && p + 6 < d.Length)
                 {
                     // WO-134: StarPRNT raster ESC GS S m xL xH yL yH n data (x bytes by y rows, MSB left), like GS v 0.
