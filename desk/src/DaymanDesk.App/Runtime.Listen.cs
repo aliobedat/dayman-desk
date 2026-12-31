@@ -112,14 +112,13 @@ sealed partial class Runtime
         log.Warn("watchdog: the program is not reading the print queues, starting the tray task");
         try
         {
-            using var p = Process.Start(new ProcessStartInfo("schtasks.exe", "/Run /TN \"" + ScheduledTasks.Folder + ScheduledTasks.Tray + "\"")
+            // Tried a minute ago and still not running: another account is signed in, it has its own task (Windows starts nothing for a user
+            // who is not there). No waiting here: while this runs, Windows starts the watchdog no second time.
+            bool again = cfg.TrayTriedAt is { } at && (DateTimeOffset.UtcNow - at).Duration() < TimeSpan.FromMinutes(3);
+            store.Update(c => c.TrayTriedAt = again ? null : DateTimeOffset.UtcNow);
+            using var p = Process.Start(new ProcessStartInfo("schtasks.exe", "/Run /TN \"" + ScheduledTasks.Folder + (again ? ScheduledTasks.TrayOthers : ScheduledTasks.Tray) + "\"")
             { UseShellExecute = false, CreateNoWindow = true });
             p?.WaitForExit(20_000);
-            for (int i = 0; i < 20 && !ProgramRuns(); i++) Thread.Sleep(250); // no longer than needed: while this runs, Windows starts the task no second time
-            // Another account is signed in: its own task (Windows starts nothing for a user who is not there).
-            if (!ProgramRuns())
-                using (var other = Process.Start(new ProcessStartInfo("schtasks.exe", "/Run /TN \"" + ScheduledTasks.Folder + ScheduledTasks.TrayOthers + "\"") { UseShellExecute = false, CreateNoWindow = true }))
-                    other?.WaitForExit(20_000);
         }
         catch (Exception ex) { log.Error("watchdog: " + ex.Message); }
         SpoolWatcher.Clean(store, log);

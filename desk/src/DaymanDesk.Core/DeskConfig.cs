@@ -271,6 +271,8 @@ public sealed class DeskConfig
     /// <summary>Printer -> true: its slip goes as ESC/POS bytes, false: drawn by its driver. Only where the owner said the usual way gave no paper.</summary>
     public Dictionary<string, bool> SlipWay { get; set; } = new();
 
+    /// <summary>When the watchdog last asked Windows to start the program for its own user (null: it asked for another account's).</summary>
+    public DateTimeOffset? TrayTriedAt { get; set; }
     // What the program found out by itself about this PC and its printers (SelfCare.cs, docs/ADAPT.md).
     public SelfCare Care { get; set; } = new();
     /// <summary>"printer|sale" or "printer|other": whether the slow second reader of pictures is any use there.</summary>

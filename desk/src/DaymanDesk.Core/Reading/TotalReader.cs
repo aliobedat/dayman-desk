@@ -275,6 +275,8 @@ internal static class TotalReader
         if (!word && best.Word < 1.4 && !paid && s.Amounts.Any(a => a.Money && a.Units > 0 && !a.Negative && a.Role is Role.Paid or Role.Cash or Role.Card)) return false;
         if (!paid && math.TakenFrom(best.Value)) return false;
         if (!paid && !s.Exact && Lowered(s, best)) return false;
+        // «٨٥١٠٠٠٠» beside «٩٧٠١٫٤٠»: a picture's mark was lost, the zeros after it were not.
+        if (!s.Exact && (s.Habit.Decimals is 2 or 3) && best.At.All(a => a.Decimals == 0 && a.Token.Text.Length >= s.Habit.Decimals + 3 && a.Token.Text.EndsWith(new string('0', s.Habit.Decimals), StringComparison.Ordinal))) return false;
         // «OFFER 100% -4.000, BALANCE DUE 0.000»: nothing is payable.
         if (Nothing(s, best)) return false;
         // No word, and another amount with an equation of its own («OLD 20.000, NEW 25.000»): either may be it.

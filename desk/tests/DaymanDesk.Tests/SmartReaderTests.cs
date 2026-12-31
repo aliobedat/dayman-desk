@@ -922,6 +922,8 @@ public static class SmartReaderTests
         var now = new DateTime(2026, 8, 14, 14, 15, 0);
         ReadResult Say(params string[] foot) => SmartReader.Read(ReceiptPage.FromLines(new[] { "رقم الفاتورة  39239", "التاريخ  14/08/2026  14:14", "خاتم  2  42800.00  85600.00", "سلسلة  3  16750.00  50250.00", "المجموع  135850.00" }.Concat(foot).ToArray(), "ocr", exact: false), new ReaderMemory { Decimals = 2 }, now);
         Assert.True(Say().TotalCertain, "nothing below");
+        ReadResult Lost(string total) => SmartReader.Read(ReceiptPage.FromLines(new[] { "رقم الفاتورة  81876", "التاريخ  14/08/2026  14:14", "كرسي  4  1150000  4600000", "طاولة  2  780.00  1560000", "وحدة  1  2350000  2350000", "المجموع  " + total, "الاجما  9701.40", "البافي  98.60" }, "ocr", exact: false), new ReaderMemory { Decimals = 2 }, now);
+        Assert.True(!Lost("8510000").TotalCertain, "the mark was lost, its zeros were not");
         Assert.True(!Say("الخسم  13585.00", "نقي  122300.00", "الباقي  35.00").TotalCertain, "paid less change is less");
     }
 
