@@ -965,11 +965,13 @@ public sealed partial class DeskAgent
         public bool Quick { get; init; }
         public int? CodePage { get; init; }
         public int? CodeTable { get; init; }
+        /// <summary>The dots of the printer's head, when the receipt was a picture (0: not known).</summary>
+        public int Head { get; init; }
         /// <summary>The shop it was sold in: every call about it carries this token, whatever this PC is paired with by then.</summary>
         public string Token { get; set; } = "";
 
         public byte[] Slip(string url, DeskConfig c) =>
-            OwnPage ? QrReceipt.Build(url, CodePage, CodeTable) : QrReceipt.Build(url, c.CodePage, c.CodeTable);
+            OwnPage ? QrReceipt.Build(url, CodePage, CodeTable, head: Head) : QrReceipt.Build(url, c.CodePage, c.CodeTable);
     }
 
     /// <summary>Prints the sale's QR and registers it (signed QR, else a pool code, else the server's answer), or queues it.</summary>
@@ -1772,6 +1774,7 @@ public sealed partial class DeskAgent
         _cfg.Update(c =>
         {
             c.ShopName = null; c.PairedCode = null; c.SetupCode = code; c.SetupStage = null; c.Doctor = null;
+            c.Care = new(); c.SecondReaders.Clear(); c.Ink.Clear();
             c.Shapes.Clear(); c.SalePrinters.Clear(); c.ReceiptPrinters.Clear(); c.KnownPrinters = null; c.LastPaperAt = null; c.CodePage = null; c.CodeTable = null; c.LastPrintKind = "unknown";
             c.StatsDay = null; c.TodayReceipts = c.TodayRegistered = c.TodayQr = c.TodayNotRegistered = c.TodayCorrected = 0;
             c.TodayMissed.Clear();
@@ -1805,8 +1808,9 @@ public sealed partial class DeskAgent
     }
 
     /// <summary>A slip that had its place did not come out: its receipt was registered, its customer has no QR.</summary>
-    void SlipLost() => Count(c =>
+    void CountLost(string? printer) => Count(c =>
     {
+        c.Care.TakeBack(printer ?? "", Missed.Late);
         c.TodayQr = Math.Max(0, c.TodayQr - 1);
         Add(c, Missed.Late);
     });

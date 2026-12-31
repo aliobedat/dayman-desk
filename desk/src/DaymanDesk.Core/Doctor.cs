@@ -40,6 +40,8 @@ public sealed class PrinterFact
     public bool Direct { get; set; }
     public bool Paused { get; set; }
     public bool Offline { get; set; }
+    /// <summary>«Use Printer Offline» is on: a person chose it, or Windows left it on after the cable was out.</summary>
+    public bool SetOffline { get; set; }
     public bool PaperOut { get; set; }
     public bool Error { get; set; }
     /// <summary>Jobs still to print, and how long the oldest has waited.</summary>
@@ -372,7 +374,8 @@ public static class Doctor
         if (ours.FirstOrDefault(p => p.PaperOut) is { } empty)
             return P(PrinterError, $"لا ورق في الطابعة «{empty.Name}»", "ضع لفّة ورق وأغلق الغطاء جيداً.", "paper out");
         if (ours.FirstOrDefault(p => p.Offline) is { } off)
-            return P(PrinterOffline, $"الطابعة «{off.Name}» غير متصلة", "شغّل الطابعة وتأكد من كابلها، ثم أعد الفحص.", $"offline, {off.Waiting} waiting");
+            return P(PrinterOffline, $"الطابعة «{off.Name}» غير متصلة", "شغّل الطابعة وتأكد من كابلها، ثم أعد الفحص.", $"offline, {off.Waiting} waiting{(off.SetOffline ? ", set offline in windows" : "")}",
+                off.SetOffline && !off.Resumed ? $"أعدنا تشغيل الطابعة «{off.Name}» بعد أن كانت على وضع «بلا اتصال»" : null);
         if (ours.FirstOrDefault(p => p.Error) is { } bad)
             return P(PrinterError, $"الطابعة «{bad.Name}» فيها عطل", "أطفئ الطابعة ثم شغّلها، وتأكد أن الورق غير عالق وأن الغطاء مغلق.", $"error state, {bad.Waiting} waiting");
         if (ours.FirstOrDefault(p => p.Waiting > 0 && p.OldestMinutes >= 2) is { } stuck)

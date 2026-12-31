@@ -265,6 +265,13 @@ sealed class DoctorPc : IDoctorPc
                     DoctorPrinters.Resume(p.Name);
                 }
                 return true;
+            case Doctor.PrinterOffline:
+                foreach (var p in Doctor.Ours(f.Printers!).Where(p => p.SetOffline && !p.Resumed))
+                {
+                    _hints().Resumed.Add(p.Name);
+                    DoctorPrinters.BackOnline(p.Name);
+                }
+                return true;
             case Doctor.TasksMissing:
                 if (!File.Exists(Installer.InstalledExe)) return false;
                 ScheduledTasks.Register(_shell, Installer.InstalledExe, Installer.TillUser);

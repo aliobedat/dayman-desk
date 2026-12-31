@@ -21,6 +21,7 @@ var Runs = new (string Name, int Rounds, int Freezes, int FreezeMs, int PrintMs,
     ("pressure: drawn on a freezing PC, printer 100 ms", 40, 20, 30, 100, 40, 15, 10, 0, ""),
     ("the program is started again and again", 30, 0, 0, 60, 30, 15, 10, 0, "restarts"),
     ("the printer gets another name again and again", 12, 0, 0, 100, 40, 0, 0, 100, "renames"),
+    ("every third slip stops the printer", 4, 0, 0, 100, 1000, 0, 0, 50, "stops"),
 };
 
 if (args.Length < 7)
@@ -67,6 +68,7 @@ new Thread(() =>
         if (watcher.PlaceSlip(j, new Slip("https://daymanjo.com/", Encoding.ASCII.GetBytes(Name(j)[1..]), null, true))) Interlocked.Increment(ref told);
 }) { IsBackground = true, Name = "lane" }.Start();
 new Thread(SpoolNative.Print) { IsBackground = true, Priority = ThreadPriority.AboveNormal }.Start();
+if (also == "stops") (SpoolNative.StopEvery, SpoolNative.StopWith) = (3, SpoolNative.Blocked);
 SpoolNative.Leftover();
 watcher.Start();
 Thread.Sleep(400);

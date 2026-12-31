@@ -83,6 +83,7 @@ public sealed partial class DeskAgent
                     c.Follow(old, printer, both: true);
                     // (How a slip goes and which port it has are the other printer's own.)
                     c.SlipWay.Remove(printer);
+                    c.Ink.Remove(printer);
                     c.PrinterPlaces.Remove(printer);
                 });
                 _tried.Remove(printer);

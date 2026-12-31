@@ -46,6 +46,8 @@ static class DoctorNet
 
         var clock = Stopwatch.StartNew();
         var server = new Ask<Answer>(() => Get(serverUrl + "/heartbeat"));
+        // (The program's own calls take the proxy too when the straight way fails: ProxyFallback.)
+        var proxy = f.Proxy == null ? null : new Ask<Answer>(() => Get(serverUrl + "/heartbeat", way: WebRequest.GetSystemWebProxy()));
         // The usual case: the server answers (anything: this address only takes POST), and nothing else matters.
         if (Took(server.By(clock, 2500, new Answer()))) return;
 
@@ -55,6 +57,7 @@ static class DoctorNet
         var raw2 = new Ask<bool>(() => Connects("8.8.8.8", 53));
         var plain = new Ask<Answer>(() => Get("http://" + host + "/")); // the server's clock, even while HTTPS fails for ours
         var tls = new Ask<(string State, string? Issuer)>(() => Tls(host));
+        if (proxy != null && Took(proxy.By(clock, Together, new Answer()))) return;
         if (Took(server.By(clock, Together, new Answer()))) return;
         bool? open = internet.By(clock, Together, false);
         f.Internet = open;
@@ -93,12 +96,13 @@ static class DoctorNet
         public string Body = "";
     }
 
-    static Answer Get(string url, int limit = Limit)
+    static Answer Get(string url, int limit = Limit, IWebProxy? way = null)
     {
         try
         {
             var req = (HttpWebRequest)WebRequest.Create(url);
-            req.Proxy = null; // as the program's own calls (WO-116b)
+            req.Proxy = way; // null: straight, as the program's own calls (WO-116b)
+            if (way != null) req.UseDefaultCredentials = true;
             req.AllowAutoRedirect = false;
             req.Timeout = req.ReadWriteTimeout = limit;
             req.UserAgent = "DaymanDesk/" + Runtime.Version;
@@ -173,6 +177,15 @@ static class DoctorNet
             foreach (var part in dn.Split(','))
                 if (part.TrimStart().StartsWith(key, StringComparison.Ordinal)) return part.Trim().Substring(key.Length).Trim('"', ' ');
         return null;
+    }
+
+    /// <summary>The way through the proxy of this Windows user, null when he has none.</summary>
+    public static HttpMessageHandler? ThroughProxy()
+    {
+        if (ProxyName() == null) return null;
+        var proxy = WebRequest.GetSystemWebProxy();
+        proxy.Credentials = CredentialCache.DefaultCredentials; // a company's proxy asks who is there
+        return new HttpClientHandler { UseProxy = true, Proxy = proxy };
     }
 
     /// <summary>The proxy Windows was told to use (only that there is one matters; its address is never sent).</summary>

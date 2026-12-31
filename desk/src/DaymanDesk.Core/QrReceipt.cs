@@ -27,14 +27,21 @@ public static class QrReceipt
     /// <summary>A thin line in ASCII (the same bytes in every code page), 32 columns: fits 58 mm and 80 mm paper.</summary>
     public const string Separator = "--------------------------------";
 
+    /// <summary>Bytes a QR code holds at error correction M, versions 1 to 20.</summary>
+    static readonly int[] Holds = { 14, 26, 42, 62, 84, 106, 122, 152, 180, 213, 251, 287, 331, 362, 412, 450, 504, 560, 624, 666 };
+    /// <summary>How many modules wide the printer makes the QR of this many bytes.</summary>
+    static int Modules(int bytes) { int v = Array.FindIndex(Holds, h => h >= bytes); return 21 + 4 * (v < 0 ? Holds.Length : v); }
+
+    /// <param name="head">The dots of the printer's head when known (a wider QR than the paper is not printed at all by many printers).</param>
     /// <param name="codePage">The shop's decoding (864, 720, 1256, 65001); null prints no Arabic caption.</param>
     /// <param name="codeTable">The ESC t value seen in the shop's own receipts, re-sent so the caption uses the same table.</param>
-    public static byte[] Build(string url, int? codePage, int? codeTable, int size = 6, string caption = FixedCaption)
+    public static byte[] Build(string url, int? codePage, int? codeTable, string caption = FixedCaption, int head = 0)
     {
         var data = Encoding.ASCII.GetBytes(url);
         if (data.Length == 0 || data.Length > 700) throw new ArgumentException("url length", nameof(url));
         if (url.Any(c => c > 0x7E || c < 0x21)) throw new ArgumentException("url must be printable ASCII", nameof(url));
 
+        int size = SlipWays.Dots(Modules(data.Length), head);
         var o = new List<byte>(data.Length + 128);
         // WO-101 layout, centred: a thin line, the caption in bold, the QR, a small «دايما» (WO-107).
         // No ESC @: it would reset the code table the POS selected. Text modes go back to normal (ESC ! 0) at the end.

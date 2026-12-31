@@ -75,7 +75,7 @@ static class DoctorPrinters
             {
                 Name = name, Driver = S(x.DriverName), Port = S(x.PortName), OtherPc = server.Length > 0 ? server : QueueFilter.SharedFrom(name, S(x.PortName)),
                 Default = name == def, Used = used(name), Direct = (x.Attributes & Direct) != 0, Paused = (x.Status & StPaused) != 0,
-                Offline = (x.Attributes & WorkOffline) != 0 || (x.Status & (StOffline | StNotAvailable)) != 0,
+                SetOffline = (x.Attributes & WorkOffline) != 0, Offline = (x.Attributes & WorkOffline) != 0 || (x.Status & (StOffline | StNotAvailable)) != 0,
                 PaperOut = (x.Status & (StPaperOut | StPaperProblem)) != 0,
                 Error = (x.Status & (StError | StJam | StBinFull | StUser | StDoorOpen)) != 0,
                 Waiting = (int)x.Jobs,
@@ -153,6 +153,14 @@ static class DoctorPrinters
     {
         var d = new PRINTER_DEFAULTS { Access = access };
         return OpenPrinter(name, out var h, ref d) ? h : throw new Win32Exception(Marshal.GetLastWin32Error(), "OpenPrinter");
+    }
+
+    /// <summary>«Use Printer Offline» off. A printer that is really away stays offline: Windows says so by its status.</summary>
+    public static void BackOnline(string name)
+    {
+        var h = SpoolNative.Open(name);
+        try { SpoolNative.SetAttributes(h, SpoolNative.Attributes(h) & ~WorkOffline); }
+        finally { SpoolNative.Close(h); }
     }
 
     const uint Administer = 0xF000C; // PRINTER_ALL_ACCESS
