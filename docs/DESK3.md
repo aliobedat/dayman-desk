@@ -91,7 +91,9 @@ total word in any of the lexicon's languages. Against: words for subtotal, tax, 
   ports first). Off by default: a shop on ports keeps the old path, unchanged.
 - Only receipt printers (`DeskConfig.ReceiptPrinters`): the owner says in the setup, or later with «إضافة طابعة فواتير أخرى», that
   two papers of a printer are his receipts. Until then they are only shown to him: no slip, no registration, no sample, no
-  report, and what the reader learns stays in memory. Afterwards no other printer is read and its settings go back.
+  report, and what the reader learns stays in memory. Afterwards no other printer is read and its settings go back. The exception (31 Dec 2026): a printer that
+  is new on this PC, or any when the confirmed ones are gone, is looked at in memory only; two different sales known as the shop's own, which no
+  confirmed printer had, make it a receipt printer too (`DeskAgent.FollowTheTill`). Every case of a till: `docs/COMPATIBILITY.md`.
 - On a receipt printer a right sum is not enough: a paper that shares less than half of the rows known from the owner's sales
   (`SmartReader.Alike`) is another document (a pay slip, a supplier's invoice). It is never certain, teaches nothing, and we
   hear only that it happened. Cost in the lab (300 invented shops, owner looks at 2): 1.1% fewer receipts read.
