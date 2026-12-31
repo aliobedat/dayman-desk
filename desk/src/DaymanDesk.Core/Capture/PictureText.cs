@@ -84,11 +84,19 @@ public static class PictureText
     /// <summary>«الرقم التسلسلي٤٤٠»: the label's own dot («التسلسلي. ٤٤») or a zero, nobody knows.</summary>
     static readonly Regex GluedRx = new(@"[ء-ي][٠-٩]+٠$", RegexOptions.Compiled);
     static readonly Regex IndicDotRx = new(@"(?<![٠-٩.])[٠-٩]{1,3}\.[٠-٩]{2,3}(?![٠-٩.])", RegexOptions.Compiled);
+    static readonly Regex PointRx = new(@"[٠-٩]٫[٠-٩]", RegexOptions.Compiled);
+    static readonly Regex CommaRx = new(@"(?<=(?<![٠-٩٫٬,.])[٠-٩]{1,3}),(?=[٠-٩.]{2,3}(?![٠-٩٫٬,.]))", RegexOptions.Compiled);
+    static readonly Regex BothRx = new(@"[٠-٩][,٬][٠-٩]{3}[,٫.]|٬", RegexOptions.Compiled);
     static readonly Regex IndicMoneyRx = new(@"[٠-٩][٫,][٠-٩]{2,3}(?![٠-٩])", RegexOptions.Compiled);
 
     /// <summary>What only the whole page tells: which dots are zeros, and which letters are the lines of a table.</summary>
-    static List<TextRun> Mended(List<TextRun> runs)
+    public static List<TextRun> Mended(List<TextRun> runs)
     {
+        // «٣,٣٢٥» beside «٧٧٫٦٦٤»: one mark, read in two ways. Told apart, one of them would part thousands and make 77.664 a 77664.
+        // (Not where one number holds both, «١,٢٣٤٫٥٠٠»: there they are two marks.)
+        int points = runs.Count(r => PointRx.IsMatch(r.Text)), commas = runs.Count(r => CommaRx.IsMatch(r.Text));
+        if (commas > 0 && points >= 3 && points * 5 >= commas && !runs.Any(r => BothRx.IsMatch(r.Text)))
+            runs = runs.Select(r => CommaRx.IsMatch(r.Text) ? new TextRun(CommaRx.Replace(r.Text, "٫"), r.X, r.Y, r.Width, r.Height, r.Bold) { Sure = r.Sure, Torn = r.Torn } : r).ToList();
         // «٣٣٧٢.٤٩» on a paper whose amounts are «٩٫٣٧٥»: its marks are «٫», so a dot among such digits is a «٠».
         // (Another till prints «٩.٣٧٥»: there the dot is the mark itself.)
         if (runs.Count(r => IndicMoneyRx.IsMatch(r.Text)) is >= 4 and var marks && marks >= 4 * runs.Count(r => IndicDotRx.IsMatch(r.Text)))

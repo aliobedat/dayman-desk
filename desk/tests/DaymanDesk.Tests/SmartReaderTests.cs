@@ -921,8 +921,9 @@ public static class SmartReaderTests
     {
         var now = new DateTime(2026, 8, 11, 20, 30, 0);
         PaperKind Kind(string head, string item) => SmartReader.Read(ReceiptPage.FromLines(new[] { "صيدلية الحي", head, "رقم الفاتورة  9705346", "التاريخ  11/08/2026", "الساعة  20:29", item, "13.750  2.750  x  5", "خبز", "1.000  1.000  x  1", "المجموع  14.750", "المدفوع  14.750" }, "ocr", exact: false), new ReaderMemory { Decimals = 3 }, now).Kind;
-        foreach (var item in new[] { "كمامة طبية", "كنافة ملكية", "Craft", "جبنة قلبية" }) Assert.Equal(PaperKind.Sale, Kind("إيصال دفع", item), item);
+        foreach (var item in new[] { "كمامة طبية", "كنافة ملكية", "Craft", "جبنة قلبية", "ماء معدئي", "علبية حليب" }) Assert.Equal(PaperKind.Sale, Kind("إيصال دفع", item), item);
         foreach (var head in new[] { "مرتجع", "مرتفع", "مرتجع مبيعات" }) Assert.Equal(PaperKind.Refund, Kind(head, "خبز"), head);
+        foreach (var head in new[] { "فاتورة مبدئية", "فاتورة مبدنية", "طلبية" }) Assert.Equal(PaperKind.PreBill, Kind(head, "خبز"), head);
     }
 
     /// <summary>What a picture makes of a label's marks: a colon read as «٠» before the number is no number, and the small l of «Sl-» is an I.</summary>
@@ -936,6 +937,15 @@ public static class SmartReaderTests
         }
         Assert.Equal("047573", Of("047573  ٠  رقم الفاتورة").InvoiceNo, "colon read as zero");
         Assert.Equal("SI-91131", Of("Invoice No  Sl-91131").InvoiceNo, "small l among capitals");
+    }
+
+    /// <summary>One printed mark read as «,» here and «٫» there: 77.664 was taken for 77664, for certain. Two marks in one number stay two.</summary>
+    public static void TestOneMarkReadInTwoWaysIsOne()
+    {
+        string Of(params string[] texts) => string.Join(" ", PictureText.Mended(texts.Select((t, i) => new TextRun(t, 0, i * 20, 60, 12)).ToList()).Select(r => r.Text));
+        Assert.Equal("٣٫٣٢٥ ٣٫٣٢٥ ٤٫٣٠٠ ٧٧٫٦٦٤", Of("٣,٣٢٥", "٣٫٣٢٥", "٤٫٣٠٠", "٧٧٫٦٦٤"), "one mark");
+        Assert.Equal("١,٢٣٤٫٥٠٠ ٣٫٣٢٥ ٤٫٣٠٠ ٢,٥٠٠", Of("١,٢٣٤٫٥٠٠", "٣٫٣٢٥", "٤٫٣٠٠", "٢,٥٠٠"), "two marks");
+        Assert.Equal("١,٢٥٠ ٣,٥٠٠", Of("١,٢٥٠", "٣,٥٠٠"), "thousands of dinars");
     }
 
     /// <summary>The discount's word was misread and the net amount too: what was paid less the change says that the total is not the end.</summary>

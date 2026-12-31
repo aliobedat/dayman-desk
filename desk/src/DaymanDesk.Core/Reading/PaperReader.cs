@@ -94,9 +94,12 @@ internal static class PaperReader
             if ((hits.Any(h => h.Role == Role.Origin) || s.Rows[r].Tokens.Any(t => Original.Contains(t.Canon))) && s.Rows[r].Tokens.Any(t => t.Kind is TokenKind.Number or TokenKind.Code)
                 && Enumerable.Range(0, s.Rows.Count).Any(i => i != r && s.Hits[i].Any(h => h.Role is Role.InvoiceNo or Role.ReceiptNo or Role.InvoiceWord or Role.No) && s.Rows[i].Tokens.Any(t => t.Kind is TokenKind.Number or TokenKind.Code))) refund = true;
             bool his = known.Any(k => Places.Same(s, k, s.Rows[r].Static));
+            bool named = !s.Exact && total.SheetRow > r && dated >= 0 && r > dated && (s.Numbers[r].Count >= 2 || r + 1 < total.SheetRow && s.Numbers[r + 1].Count >= 2);
             foreach (var h in hits)
             {
                 if (his && Doubtful(h.Role)) continue;
+                // «ماء معدئي 500» (معدني) is one letter from «مبدئي»: an item's name on a picture says so only when it is spelled out.
+                if (named && (Doubtful(h.Role) || h.Role == Role.Refund) && s.Rows[r].Tokens.Skip(h.From).Take(h.To - h.From + 1).Any(t => !Lexicon.Spelled(t))) continue;
                 int covers = h.To - h.From + 1;
                 // («THIS IS NOT A RECEIPT», «BILL NOT PAID»: a whole phrase of its own.)
                 bool title = !amounts && (!policy || h.Role == Role.PreBill && covers >= 2) && words <= 7 && covers * 3 >= words;

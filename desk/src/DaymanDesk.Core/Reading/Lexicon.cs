@@ -211,6 +211,9 @@ internal static class Lexicon
     static string Undigit(string code) =>
         PageText.Canon(code.Replace('0', 'o').Replace('1', 'l').Replace('5', 's').Replace('8', 'b'));
 
+    /// <summary>The word is the lexicon's own, letter by letter.</summary>
+    public static bool Spelled(Token t) => t.Kind != TokenKind.Word || AllWords.Contains(t.Canon);
+
     static readonly HashSet<string> Innocent = new(LexiconData.Innocent.Split('|').SelectMany(SplitWords), StringComparer.Ordinal);
 
     /// <summary>OCR: the lexicon word one letter away from this one, or the word itself.</summary>
