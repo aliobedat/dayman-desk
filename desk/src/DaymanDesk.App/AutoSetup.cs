@@ -283,7 +283,7 @@ sealed class AutoSetup : IDisposable
             if (!waited) return;
             _quietExam = now;
             _hints.NoPaper = true;
-            _rt.Queues.All = true; // maybe the POS prints on another printer of this PC now: looked for until a receipt comes (DeskAgent.FollowTheTill)
+            if (DeskConfig.FollowNewPrinters) _rt.Queues.All = true; // maybe the POS prints on another printer of this PC now: looked for until a receipt comes (DeskAgent.FollowTheTill)
             _ = ExamineAsync();
         }
     }

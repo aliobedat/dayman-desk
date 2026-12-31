@@ -81,7 +81,7 @@ public sealed partial class DeskAgent
     void FollowTheTill(PaperRead read, string printer, long own)
     {
         var cfg = _cfg.Current;
-        if (AddingPrinter || read.Page == null || !cfg.Listen || !cfg.Paired || Trusted(printer)) return;
+        if (!DeskConfig.FollowNewPrinters || AddingPrinter || read.Page == null || !cfg.Listen || !cfg.Paired || Trusted(printer)) return;
         var known = _cfg.Read(c => c.ReceiptPrinters.Where(c.Memories.ContainsKey).ToList());
         if (known.Count == 0) return;
         _elsewhere.TryGetValue(printer, out var before);

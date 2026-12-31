@@ -65,7 +65,7 @@ First run: no setting is asked for. Until the owner confirms his receipts, every
 | «Keep printed documents» | L | yes | The shop's jobs stay (`KeptJobs`) | **none** |
 | Printer renamed | L | yes | Followed by port and driver | `TestAPrinterKeepsItsPlaceUnderAnotherName`, sim, e2e |
 | Other USB port, «(Copy 1)» | H | yes | Both are ours | `TestAPrinterKeepsItsPlaceUnderAnotherName` |
-| Printer **replaced** by another model, or a new driver with a new name | M | yes | **New**: a printer that is new here (or all, when the old one is gone) is looked at. After two different sales known as the shop's it is followed. The first has no slip | `TestAReplacedPrinterIsFollowed` |
+| Printer **replaced** by another model, or a new driver with a new name | M | off | **New, switched off until Ali approves (DeskConfig.FollowNewPrinters)**: a printer that is new here (or all, when the old one is gone) is looked at. After two different sales known as the shop's it is followed. The first has no slip | `TestAReplacedPrinterIsFollowed` |
 | POS set to another printer that was here already | M | partly | **New**: found after 26 quiet hours, or at once with «إضافة طابعة فواتير أخرى» | as above; the wait: **none** |
 | Windows changes the default printer | M | partly | The two rows above | as above |
 | Printer pooling (one queue, several ports) | L | no | **New**: no slip (it may come out elsewhere); the doctor says to end it | `TestTheDoctorSaysWhatCannotBeDone` |

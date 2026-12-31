@@ -130,12 +130,34 @@ public static class CompatTests
         c.ReceiptPrinters.Add("XP-80");
         Assert.True(c.Reads("xp-80", now) && !c.Reads("HP", now), "then only the confirmed one");
         c.KnownPrinters = now.ToList();
+        Assert.True(!c.Reads("POS-58", now.Append("POS-58").ToArray()) && !c.Reads("HP", new[] { "HP" }), "the rule is off: only what the owner confirmed");
+        DeskConfig.FollowNewPrinters = true;
+        try
+        {
         Assert.True(!c.Reads("HP", now) && c.Reads("POS-58", now.Append("POS-58").ToArray()), "and one that is new on this PC");
         Assert.True(c.Reads("HP", new[] { "HP" }), "the confirmed one is gone: whichever took its place");
+        }
+        finally { DeskConfig.FollowNewPrinters = false; }
+    }
+
+    /// <summary>With the new-printer rule on. It is off until Ali says yes: then nothing is followed.</summary>
+    static async Task Following(Func<Task> test)
+    {
+        DeskConfig.FollowNewPrinters = true;
+        try { await test(); } finally { DeskConfig.FollowNewPrinters = false; }
+    }
+
+    public static async Task TestNoPrinterIsAddedWithoutTheOwner()
+    {
+        var rig = await Till();
+        for (int i = 0; i < 4; i++) Assert.True(!(await rig.Job("n", PaperTests.Page(Sale(1003 + i)), "POS-58")).QrPrinted, "not his yet");
+        Assert.Equal("XP-80", string.Join(",", rig.Cfg.Current.ReceiptPrinters));
     }
 
     /// <summary>The till's printer broke and another one prints its receipts: after two sales it is known, and the second has its slip.</summary>
-    public static async Task TestAReplacedPrinterIsFollowed()
+    public static Task TestAReplacedPrinterIsFollowed() => Following(AReplacedPrinterIsFollowed);
+
+    static async Task AReplacedPrinterIsFollowed()
     {
         var rig = await Till();
         await rig.Job("a", PaperTests.Page(Sale(1003)));
@@ -150,7 +172,9 @@ public static class CompatTests
     }
 
     /// <summary>The kitchen's new printer repeats every receipt; an office printer prints other documents; the owner adds one himself.</summary>
-    public static async Task TestWhatIsNotFollowed()
+    public static Task TestWhatIsNotFollowed() => Following(WhatIsNotFollowed);
+
+    static async Task WhatIsNotFollowed()
     {
         var rig = await Till();
         for (int i = 0; i < 4; i++)

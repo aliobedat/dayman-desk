@@ -110,13 +110,18 @@ public sealed class DeskConfig
     public List<string>? KnownPrinters { get; set; }
 
     /// <summary>
+    /// A new printer that prints the shop's receipts becomes a receipt printer without the owner's yes. Off: only he adds a printer (Ali has not decided).
+    /// </summary>
+    public static bool FollowNewPrinters = false;
+
+    /// <summary>
     /// Whether a printer's papers are read: the confirmed ones; every one while none is confirmed, or when none of them is in Windows any
     /// more; and one that is new on this PC. An office printer that was there stays as it was before Desk.
     /// </summary>
     public bool Reads(string printer, IReadOnlyList<string> now)
     {
         bool Has(IEnumerable<string> list, string n) => list.Contains(n, StringComparer.OrdinalIgnoreCase);
-        return ReceiptPrinters.Count == 0 || Has(ReceiptPrinters, printer) || !ReceiptPrinters.Any(r => Has(now, r)) || KnownPrinters is { } known && !Has(known, printer);
+        return ReceiptPrinters.Count == 0 || Has(ReceiptPrinters, printer) || FollowNewPrinters && (!ReceiptPrinters.Any(r => Has(now, r)) || KnownPrinters is { } known && !Has(known, printer));
     }
     /// <summary>"port|driver" of each printer we read or changed: Windows may give it another name.</summary>
     public Dictionary<string, string> PrinterPlaces { get; set; } = new();
