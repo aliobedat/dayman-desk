@@ -962,6 +962,9 @@ public static class SmartReaderTests
     {
         string Of(params string[] texts) => string.Join(" ", PictureText.Mended(texts.Select((t, i) => new TextRun(t, 0, i * 20, 60, 12)).ToList()).Select(r => r.Text));
         Assert.Equal("٣٫٣٢٥ ٣٫٣٢٥ ٤٫٣٠٠ ٧٧٫٦٦٤", Of("٣,٣٢٥", "٣٫٣٢٥", "٤٫٣٠٠", "٧٧٫٦٦٤"), "one mark");
+        Assert.Equal("٣٫٣٢٥ ٢٫٣٢٥ ٤٫٣٠٠ ١٥١٫٧٧٢", Of("٣٫٣٢٥", "٢٫٣٢٥", "٤٫٣٠٠", "١٥١٬٧٧٢"), "the third look of one mark");
+        var lost = SmartReader.Read(ReceiptPage.FromLines(new[] { "محل الحي", "رقم الفاتورة  9705346", "التاريخ  11/08/2026", "شاي  13.750  2.750  x  5", "خبز  1.000  1.000  x  1", "المجموع  14,750", "المدفوع  20,000", "الباقي  5,250" }, "ocr", exact: false), new ReaderMemory(), new DateTime(2026, 8, 11, 20, 30, 0));
+        Assert.True(!(lost.TotalCertain && lost.Total > 1000), $"a thousand times its worth: {lost.Total} {lost.TotalWhy}");
         Assert.Equal("١,٢٣٤٫٥٠٠ ٣٫٣٢٥ ٤٫٣٠٠ ٢,٥٠٠", Of("١,٢٣٤٫٥٠٠", "٣٫٣٢٥", "٤٫٣٠٠", "٢,٥٠٠"), "two marks");
         Assert.Equal("١,٢٥٠ ٣,٥٠٠", Of("١,٢٥٠", "٣,٥٠٠"), "thousands of dinars");
     }

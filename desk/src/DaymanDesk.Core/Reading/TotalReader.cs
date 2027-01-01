@@ -63,6 +63,8 @@ internal static class TotalReader
         if (best.At.Any(a => a.Token.Text.Length >= 2 && a.Token.Text[0] == '0' && Bare(a))) return "a number lost its point";
         bool bare = best.At.Any(a => a.Row == found.SheetRow) && best.At.Where(a => a.Row == found.SheetRow).All(Bare);
         if (bare && pointed) return "this shop prints its totals with a point";
+        // «١٥١٬٧٧٢» for «١٥١٫٧٧٢», its payment read the same way: the other amounts of the paper have decimals, and this one a thousand times its worth.
+        if (best.At.All(a => a.Decimals == 0) && s.Amounts.Count(a => a.Money && a.Units > 0 && a.Decimals > 0) >= 3) return "no decimals, on a paper that prints them";
         if (best.Solid > 0) return null;
         if (bare && s.Habit.Mark != '\0' && s.Amounts.Any(a => a.Money && a.Units > 0 && !Bare(a))) return "no point, on a paper that prints them";
         if (best.Proofs.Count == 0 && best.At.Select(a => a.Row).Distinct().Count() < 2 && s.Amounts.Any(a => a.Money && a.Units > 0 && a.Row < found.SheetRow && a.Row <= found.Math.ItemsEnd)) return "nothing on the paper agrees with it";

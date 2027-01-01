@@ -91,8 +91,8 @@ public static class PictureText
     static readonly Regex GluedRx = new(@"[ء-ي][٠-٩]+٠$", RegexOptions.Compiled);
     static readonly Regex IndicDotRx = new(@"(?<![٠-٩.])[٠-٩]{1,3}\.[٠-٩]{2,3}(?![٠-٩.])", RegexOptions.Compiled);
     static readonly Regex PointRx = new(@"[٠-٩]٫[٠-٩]", RegexOptions.Compiled);
-    static readonly Regex CommaRx = new(@"(?<=(?<![٠-٩٫٬,.])[٠-٩]{1,3}),(?=[٠-٩.]{2,3}(?![٠-٩٫٬,.]))", RegexOptions.Compiled);
-    static readonly Regex BothRx = new(@"[٠-٩][,٬][٠-٩]{3}[,٫.]|٬", RegexOptions.Compiled);
+    static readonly Regex CommaRx = new(@"(?<=(?<![٠-٩٫٬,.])[٠-٩]{1,3})[,٬](?=[٠-٩.]{2,3}(?![٠-٩٫٬,.]))", RegexOptions.Compiled);
+    static readonly Regex BothRx = new(@"[٠-٩][,٬][٠-٩]{3}[,٬٫.]", RegexOptions.Compiled);
     static readonly Regex IndicMoneyRx = new(@"[٠-٩][٫,][٠-٩]{2,3}(?![٠-٩])", RegexOptions.Compiled);
 
     /// <summary>What only the whole page tells: which dots are zeros, and which letters are the lines of a table.</summary>
