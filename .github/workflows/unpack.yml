@@ -1,0 +1,20 @@
+name: unpack
+on:
+  push:
+    branches: ['desk3-drivers']
+    paths: ['.github/workflows/unpack.yml']
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - run: |
+          sudo apt-get update -q >/dev/null; sudo apt-get install -y -q innoextract p7zip-full cabextract unar >/dev/null 2>&1
+          UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64)'; B=https://omo-oss-file110.thefastfile.com/portal-saas/pg2026063016491884746/cms/file
+          mkdir w; cd w
+          for f in windows%20driver.zip window~1.zip; do echo "== $f"; curl -sS -m 200 -A "$UA" -D - -o "x-$f" "$B/$f" | head -12; ls -l "x-$f"; file "x-$f"; done
+          curl -sS -A "$UA" -o epson.exe https://ftp.epson.com/drivers/APD_612_T20III_WM.exe; curl -sS -A "$UA" -o citizen.exe https://www.citizen-systems.com/resource/support/POS/Drivers/cts310ii_lm_v3000.exe
+          for x in epson citizen; do file $x.exe; mkdir $x; (cd $x; innoextract -q ../$x.exe || 7z x -y '-t#' ../$x.exe >/dev/null; find . -type f | head -60 | xargs -d '\n' ls -l | awk '{print "F",$5,$9,$10,$11}'); done
+          for f in x-*; do mkdir "$f.d"; (cd "$f.d"; 7z x -y "../$f" >/dev/null; find . -type f | head -40 | xargs -d '\n' ls -l); done
