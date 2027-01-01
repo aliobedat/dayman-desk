@@ -22,6 +22,12 @@ public sealed record RasterPiece(RasterFormat Format, int Offset, int Length, in
     public int Feed { get; set; }
 }
 
+/// <summary>
+/// Letters the printer prints with its own font, where they stand on the paper, in dots. Many tills and drivers send the Arabic as
+/// pictures and the numbers beside it like this. At: where they stand in the job. Align: as of a RasterPiece.
+/// </summary>
+public sealed record PrintedText(string Text, int At, int X, int Y, int Width, int Height, int Align);
+
 /// <summary>Where the head stands on the paper, as the job moves it. In dots.</summary>
 internal sealed class PaperHead
 {
@@ -36,6 +42,35 @@ internal sealed class PaperHead
     public int Just;
     /// <summary>Nothing was printed since the paper's start or a cut: a feed is its margin.</summary>
     public bool Fresh = true;
+    /// <summary>The printer's own letters: how many dots each takes (a small font, GS ! and ESC !, ESC SP).</summary>
+    public int Wide = 1, Tall = 1, Gap;
+    public bool Small;
+    readonly System.Text.StringBuilder _said = new();
+    int _at, _from;
+
+    /// <summary>One more letter of the printer's own font at the head.</summary>
+    public void Letter(byte b, int at)
+    {
+        if (_said.Length == 0) (_at, _from) = (at, X);
+        _said.Append((char)b);
+        X += ((Small ? 9 : 12) + Gap) * Wide;
+        Fresh = false;
+        Just = 0;
+    }
+
+    /// <summary>The letters since the last command are one piece (of each, where two spaces part them).</summary>
+    public void Said(ParsedJob job)
+    {
+        if (_said.Length == 0) return;
+        string s = _said.ToString();
+        _said.Clear();
+        if (s.Any(c => c >= 0x80)) job.PrintedOther = true;
+        int cell = ((Small ? 9 : 12) + Gap) * Wide, tall = (Small ? 17 : 24) * Tall;
+        foreach (System.Text.RegularExpressions.Match m in Apart.Matches(s))
+            job.Printed.Add(new PrintedText(m.Value, _at + m.Index, Left + _from + m.Index * cell, Y, m.Length * cell, tall, Left == 0 && _from == 0 && m.Length == s.Trim().Length ? Align : 0));
+        Bottom = Math.Max(Bottom, Y + tall);
+    }
+    static readonly System.Text.RegularExpressions.Regex Apart = new(@"\S+(?: \S+)*", System.Text.RegularExpressions.RegexOptions.Compiled);
 
     public RasterPiece Place(ParsedJob job, RasterPiece p, int at, bool inLine)
     {
@@ -75,7 +110,7 @@ internal sealed class PaperHead
     /// <summary>A cut, or the printer set back to its start: what was fed since the last picture is margin.</summary>
     public void Start() { Print(); Y = Bottom; Fresh = true; Just = 0; }
 
-    public void Reset() { Start(); (Left, Align, Spacing, Bands) = (0, 0, 30, false); }
+    public void Reset() { Start(); (Left, Align, Spacing, Bands, Wide, Tall, Gap, Small) = (0, 0, 30, false, 1, 1, 0, false); }
 }
 
 /// <summary>The raw result of walking an ESC/POS byte stream: text bytes per line, with every command removed.</summary>
@@ -133,6 +168,10 @@ public sealed class ParsedJob
     internal Dictionary<string, RasterPiece> Stored { get; } = new(StringComparer.Ordinal);
     /// <summary>The complete image commands, in print order.</summary>
     public List<RasterPiece> RasterPieces { get; } = new();
+    /// <summary>What the printer's own font prints, in print order.</summary>
+    public List<PrintedText> Printed { get; } = new();
+    /// <summary>Some of it is not plain Latin: its letters are not known here.</summary>
+    public bool PrintedOther { get; set; }
 
     /// <returns>True when the declared payload is complete in the job.</returns>
     internal bool Raster(long declared, long available)
@@ -186,10 +225,11 @@ public static class EscPosParser
                 line.Add(b);
                 job.TextBytes++;
                 job.LastTextOffset = i;
+                job.Head.Letter(b, i);
                 i++;
-                job.Head.Just = 0;
                 continue;
             }
+            job.Head.Said(job);
             switch (b)
             {
                 case 0x0A: // LF
@@ -205,6 +245,7 @@ public static class EscPosParser
                     break;
                 case 0x09: // HT
                     line.Add(0x20);
+                    job.Head.X = (job.Head.X / 96 + 1) * 96;
                     i++;
                     break;
                 case ESC:
@@ -236,6 +277,7 @@ public static class EscPosParser
                     break;
             }
         }
+        job.Head.Said(job);
         if (line.Count > 0) EndLine();
         return job;
     }
@@ -309,6 +351,9 @@ public static class EscPosParser
             case '@':
                 head.Reset();
                 return p;
+            case '!' when !job.Star: (head.Small, head.Tall, head.Wide) = ((one & 1) != 0, (one & 16) != 0 ? 2 : 1, (one & 32) != 0 ? 2 : 1); return Skip(d, p, 1);
+            case 'M' when !job.Star: head.Small = one is 1 or 49; return Skip(d, p, 1);
+            case ' ' when !job.Star: head.Gap = one; return Skip(d, p, 1);
             case '2': head.Spacing = 30; return p;
             case '3': head.Spacing = one; return Skip(d, p, 1);
             case '0': head.Spacing = 24; return p; // (1/8 inch, 3 mm on a Star; it has no parameter)
@@ -516,6 +561,9 @@ public static class EscPosParser
                 return Skip(d, p, 2);
             case 'L': case 'W': case 'P': case '$': case '\\':
                 return Skip(d, p, 2);
+            case '!' when p < d.Length:
+                (job.Head.Wide, job.Head.Tall) = ((d[p] >> 4 & 7) + 1, (d[p] & 7) + 1);
+                return Skip(d, p, 1);
             default:
                 // '!', 'B', 'H', 'f', 'h', 'w', 'a', 'b', 'r', 'I', 'T', '/', ... : one parameter
                 return Skip(d, p, 1);

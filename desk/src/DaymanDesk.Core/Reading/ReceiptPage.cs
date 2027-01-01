@@ -40,6 +40,41 @@ public sealed class ReceiptPage
         Lines = Rows.Select(Join).ToList();
     }
 
+    /// <summary>
+    /// This page with the letters the printer itself prints beside its pictures. Some drivers cannot print both in one row and put the
+    /// letters a line higher or lower than their words, always the same way: then they are moved back beside them.
+    /// </summary>
+    public ReceiptPage With(IReadOnlyList<TextRun> printed)
+    {
+        if (printed.Count == 0) return this;
+        double by = Runs.Count == 0 ? 0 : Beside(printed);
+        var moved = by == 0 ? printed : printed.Select(r => new TextRun(r.Text, r.X, r.Y + by, r.Width, r.Height) { Sure = r.Sure });
+        return new ReceiptPage(Runs.Concat(moved), Source, Exact, Width, Codes) { Digits = Digits, Done = Done };
+    }
+
+    /// <summary>How far the letters are from the words they belong to; 0 when they stand beside them, or when it is not plain which are theirs.</summary>
+    double Beside(IReadOnlyList<TextRun> printed)
+    {
+        var rows = Rows.Select(r => r.Average(x => x.Middle)).ToList();
+        int there = 0;
+        var up = new List<double>();
+        var down = new List<double>();
+        foreach (var r in printed)
+        {
+            double above = rows.Where(y => y <= r.Middle).Select(y => r.Middle - y).DefaultIfEmpty(1e6).Min(), below = rows.Where(y => y > r.Middle).Select(y => y - r.Middle).DefaultIfEmpty(1e6).Min();
+            if (Math.Min(above, below) <= 0.5 * r.Height) there++;
+            up.Add(above);
+            down.Add(below);
+        }
+        if (printed.Count < 3 || there > 0.3 * printed.Count) return 0;
+        double tall = Math.Max(printed.Max(r => r.Height), Runs.OrderBy(r => r.Height).ElementAt(Runs.Count / 2).Height);
+        // Every one of them the same way off (to a fifth of a letter), and the words on its other side farther.
+        bool All(List<double> near, List<double> far, double d) => d <= 1.6 * tall && near.Count(x => Math.Abs(x - d) <= 0.2 * tall) >= 0.9 * near.Count && Middle(far) >= 1.25 * d && near.Zip(far, (n, f) => f >= 1.05 * n).Count(x => x) >= 0.9 * near.Count;
+        double Middle(List<double> l) => l.OrderBy(x => x).ElementAt(l.Count / 2);
+        double u = Middle(up), w = Middle(down);
+        return All(down, up, w) ? w : All(up, down, u) ? -u : 0;
+    }
+
     public IReadOnlyList<TextRun> Runs { get; }
     /// <summary>"emf", "xps", "escpos", "ocr" or "lines".</summary>
     public string Source { get; }

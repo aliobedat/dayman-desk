@@ -21,8 +21,10 @@ public static class OcrPages
     /// both once more as one block at another size.
     /// </summary>
     /// <param name="agreed">Takes one reading; true when that is enough.</param>
-    public static async Task ReadAsync(IOcr? ocr, MonoBitmap bmp, Func<ReceiptPage?, bool> agreed, PrintLetters? letters = null, DigitMemory? known = null)
+    /// <param name="printed">What the job holds as letters beside the picture: it belongs to every reading.</param>
+    public static async Task ReadAsync(IOcr? ocr, MonoBitmap bmp, Func<ReceiptPage?, bool> agreed, PrintLetters? letters = null, DigitMemory? known = null, IReadOnlyList<TextRun>? printed = null)
     {
+        if (printed is { Count: > 0 }) { var all = agreed; agreed = page => all(page?.With(printed)); }
         letters ??= PrintLetters.Shipped;
         var found = CodeReader.InPicture(bmp);
         var codes = found.Where(f => f.Text != null).Select(f => f.Text!).ToList();
@@ -30,7 +32,7 @@ public static class OcrPages
         if (letters != null)
         {
             var seen = PictureText.Look(bmp, letters, known);
-            if (seen != null && seen.Clear < Upright)
+            if (seen != null && seen.Clear < Upright && printed is not { Count: > 0 })
             {
                 // Some printers are set to print the paper from its foot to its head.
                 var turned = bmp.Turned();

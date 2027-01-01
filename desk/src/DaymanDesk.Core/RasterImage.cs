@@ -364,16 +364,32 @@ public static class RasterDecoder
 
     public static MonoBitmap? Decode(byte[] job) => Decode(job, EscPosParser.Parse(job));
 
-    public static MonoBitmap? Decode(byte[] job, ParsedJob parsed)
+    public static MonoBitmap? Decode(byte[] job, ParsedJob parsed) => Decode(job, parsed, out _);
+
+    /// <param name="printed">What the printer's own font prints beside the pictures, in the picture's dots. Empty when some of its letters are not known.</param>
+    public static MonoBitmap? Decode(byte[] job, ParsedJob parsed, out List<TextRun> printed)
     {
+        var texts = new List<TextRun>();
+        printed = texts;
         var pieces = parsed.RasterPieces;
         // A till whose driver sends its bands and feeds each one's own height behind it, as if the printer had not moved by itself:
         // then it does not (Xprinter's driver says so with GS U B; its copies may not).
         bool twice = pieces.Count(p => p.Feed > 0 && p.Feed == p.Height * p.ScaleY) is var own && own >= 3 && own >= 0.8 * (pieces.Count - 1);
         int page = WidthOf(parsed), height = 0, less = 0;
         var parts = new List<(MonoBitmap B, int X, int Y)>();
+        int said = parsed.PrintedOther ? parsed.Printed.Count : 0;
+        void Said(int until)
+        {
+            for (; said < parsed.Printed.Count && parsed.Printed[said].At < until; said++)
+            {
+                var t = parsed.Printed[said];
+                int x = t.Align switch { 1 => Math.Max(0, (page - t.Width) / 2), 2 => Math.Max(0, page - t.Width), _ => t.X };
+                texts.Add(new TextRun(t.Text, x, Math.Max(0, t.Y - less), t.Width, t.Height) { Sure = true });
+            }
+        }
         foreach (var piece in pieces)
         {
+            Said(piece.At);
             var b = Piece(job, piece);
             if (b != null)
             {
@@ -387,6 +403,7 @@ public static class RasterDecoder
             }
             if (twice && piece.Feed == piece.Height * piece.ScaleY) less += piece.Feed;
         }
+        Said(int.MaxValue);
         if (parts.Count == 0 || page <= 0 || height == 0) return null;
         int width = Math.Min(MaxWidth, page);
         var o = new MonoBitmap(width, height);
@@ -394,6 +411,20 @@ public static class RasterDecoder
             for (int y = 0; y < b.Height; y++)
                 for (int i = 0; i < b.Width; i++) if (b.Pixels[y * b.Width + i] != 0 && x + i >= 0 && x + i < width) o.Pixels[(y0 + y) * width + x + i] = 1;
         return o;
+    }
+
+    /// <summary>The letters stand beside the pictures, in the same rows or each close to one (not a logo with a receipt of letters under it): only both together say anything.</summary>
+    public static bool Beside(MonoBitmap picture, IReadOnlyList<TextRun> printed)
+    {
+        bool Ink(double top, double bottom)
+        {
+            int ink = 0;
+            for (int y = Math.Max(0, (int)top); y < Math.Min(picture.Height, bottom); y++)
+                for (int x = 0; x < picture.Width; x++) ink += picture.Pixels[y * picture.Width + x];
+            return ink >= 40;
+        }
+        int same = printed.Count(t => Ink(t.Y, t.Y + t.Height)), close = printed.Count(t => Ink(t.Y - t.Height, t.Y + 2 * t.Height));
+        return same >= 2 && same >= 0.3 * printed.Count || close >= 3 && close >= 0.7 * printed.Count;
     }
 
     /// <summary>WO-127: the width Decode gives the job's picture (0: no image).</summary>

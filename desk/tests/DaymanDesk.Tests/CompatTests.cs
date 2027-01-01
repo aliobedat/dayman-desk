@@ -119,6 +119,39 @@ public static class CompatTests
         }
     }
 
+    /// <summary>
+    /// The words as pictures and the numbers in the printer's own font, as tills of their own and Citizen's driver (with the font «15 cpi») send them:
+    /// the numbers go beside their words, also where the driver puts them a line higher.
+    /// </summary>
+    public static void TestPrinterLettersBesidePictures()
+    {
+        byte[] P(params object[] parts) => parts.SelectMany(p => p switch { byte[] b => b, string t => Encoding.GetEncoding("ISO-8859-1").GetBytes(t), int n => new[] { (byte)n }, short n => new[] { (byte)n, (byte)(n >> 8) }, _ => throw new ArgumentException() }).ToArray();
+        byte[] Word(int n) => Enumerable.Range(0, 200 * 3).Select(i => (byte)((i * 31 + n * 17) % 7 < 3 ? 0x3C : 0)).ToArray();
+        string[] words = { "رقم الفاتورة", "شاورما دجاج", "بطاطا مقلية", "المجموع", "الخصم", "الإجمالي", "شكرا لزيارتكم" }, numbers = { "5022", "2.250", "1.500", "3.750", "0.500", "3.250" };
+        foreach (bool higher in new[] { false, true })
+        {
+            var job = P("\u001b@", Enumerable.Range(0, 6).SelectMany(i => higher
+                ? P("\u001b$", (short)4, numbers[i], "\0\u001bJ", 24, "\u001b$", (short)360, "\u001b*!", (short)200, Word(i), "\u001bJ", 24, "\u001bJ", 17)
+                : P("\u001b$", (short)360, "\u001b*!", (short)200, Word(i), "\u001b$", (short)4, numbers[i], "\u001bJ", 34)).ToArray(), "\u001b$", (short)200, "\u001b*!", (short)200, Word(6), "\u001bJ", 24, "\u001dV\0");
+            var bmp = RasterDecoder.Decode(job, EscPosParser.Parse(job), out var printed)!;
+            Assert.Equal(string.Join(" ", numbers), string.Join(" ", printed.Select(t => t.Text)));
+            Assert.True(printed.All(t => t.X == 4 && t.Sure) && printed[0].Width == 48, "where they stand");
+            Assert.True(RasterDecoder.Beside(bmp, printed), "the words belong to them");
+            // What the reader of pictures makes of the words.
+            int row = higher ? 65 : 34;
+            var page = new ReceiptPage(words.Select((w, i) => new TextRun(w, i == 6 ? 200 : 360, i * row + (higher && i < 6 ? 24 : 0), 200, 24) { Sure = true }), "ocr", exact: false, 576).With(printed);
+            Assert.Equal(7, page.Rows.Count, "each number beside its word");
+            var r = SmartReader.Read(page, new ReaderMemory { Decimals = 3 }, new DateTime(2027, 1, 1, 18, 10, 0));
+            Assert.True(r.Certain && r.Total == 3.25m && r.InvoiceNo == "5022", $"{higher}: {r.Total} {r.TotalWhy} #{r.InvoiceNo} {r.InvoiceWhy}");
+        }
+        // Not plain which word a number belongs to: as far from the one above as from the one below. Then nothing is moved.
+        var even = new ReceiptPage(words.Select((w, i) => new TextRun(w, 360, i * 60, 200, 24)), "ocr", exact: false, 576).With(numbers.Select((n, i) => new TextRun(n, 4, i * 60 + 30, 60, 24)).ToList());
+        Assert.Equal(13, even.Rows.Count);
+        // A logo over a receipt of letters stays a receipt of letters.
+        var logo = P("\u001b@\u001ba\u0001\u001dv0\0", (short)20, (short)48, Enumerable.Repeat((byte)0x7E, 960).ToArray(), "\u001ba\0INVOICE 77\nCOFFEE      2.000\nTOTAL       2.000\n\u001dV\0");
+        Assert.True(!RasterDecoder.Beside(RasterDecoder.Decode(logo, EscPosParser.Parse(logo), out var under)!, under) && under.Count >= 4, "a logo");
+    }
+
     /// <summary>A ticket for the cook that never says «kitchen»: an order number, things, counts, and no price.</summary>
     public static void TestAnOrderWithoutPricesIsTheCooks()
     {

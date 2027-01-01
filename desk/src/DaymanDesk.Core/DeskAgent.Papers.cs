@@ -311,20 +311,24 @@ public sealed partial class DeskAgent
                 var a = ReceiptAnalyzer.Analyze(job);
                 r.Why = $"{a.Format} {a.Reason}";
                 r.Kind = a.Kind;
-                if (a.Kind == ReceiptKind.Text)
+                var letters = new List<TextRun>();
+                var drawing = a.HasRaster && a.Kind != ReceiptKind.Unknown ? RasterDecoder.Decode(job, EscPosParser.Parse(job), out letters) : null;
+                // The words as pictures and the numbers beside them as letters: the letters alone are a list of numbers, the pictures alone a list of words.
+                if (a.Kind == ReceiptKind.Text && !Blind && drawing != null && RasterDecoder.Beside(drawing, letters)) r.Kind = ReceiptKind.Image;
+                if (r.Kind == ReceiptKind.Text)
                 {
                     (r.CodePage, r.CodeTable) = (a.CodePage, a.CodeTable);
                     // A QR among the text is a command, or a small picture.
                     var codes = a.Codes.ToList();
-                    if (a.HasRaster && RasterDecoder.Decode(job) is { } pictures) codes.AddRange(CodeReader.InPicture(pictures).Where(f => f.Text != null).Select(f => f.Text!));
+                    if (drawing != null) codes.AddRange(CodeReader.InPicture(drawing).Where(f => f.Text != null).Select(f => f.Text!));
                     r.Readings.Add(EscPosText.ToPage(a.Lines, codes));
                 }
-                else if (a.Kind == ReceiptKind.Image)
+                else if (r.Kind == ReceiptKind.Image)
                 {
                     drawn = true;
                     r.Head = a.ImageWidth;
                     p.Form?.Invoke(PaperForm.RawDrawn);
-                    await ReadPictureAsync(r, Blind ? null : RasterDecoder.Decode(job), printer).ConfigureAwait(false);
+                    await ReadPictureAsync(r, Blind ? null : drawing, printer, letters).ConfigureAwait(false);
                 }
                 else if (IsPrinterCommand(a) && job.Length < 512) r.Nothing = true; // (a longer one is a picture in a form not known here: it is told of, and Windows is asked for the drawing)
                 else r.UnknownFormat = a.Format;
@@ -410,7 +414,7 @@ public sealed partial class DeskAgent
     bool Blind => _ocr == null && PrintLetters.Shipped == null;
 
     /// <summary>Readings of a picture until two agree on a certain sale (OcrPages.ReadAsync).</summary>
-    async Task ReadPictureAsync(PaperRead r, MonoBitmap? bmp, string printer)
+    async Task ReadPictureAsync(PaperRead r, MonoBitmap? bmp, string printer, IReadOnlyList<TextRun>? printed = null)
     {
         if (Blind) { r.Status = "فاتورة صورة: بلا QR"; return; }
         if (bmp == null) { r.Status = "صيغة صورة غير معروفة: بلا QR"; r.UnknownFormat = "picture-undecodable"; return; }
@@ -428,7 +432,7 @@ public sealed partial class DeskAgent
         {
             DigitMemory? digits;
             lock (_reader) digits = MemoryOf(printer) is { } m ? new DigitMemory { Shapes = m.Digits.Shapes.ToList() } : null;
-            await OcrPages.ReadAsync(second, bmp, Agreed, known: digits).ConfigureAwait(false);
+            await OcrPages.ReadAsync(second, bmp, Agreed, known: digits, printed: printed).ConfigureAwait(false);
         }
         catch (Exception ex) { _log.Error("ocr failed: " + ex.GetType().Name + ": " + ex.Message); }
         // (Passed over is not «every reader has had its say»: the paper stays in doubt.)
