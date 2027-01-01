@@ -22,6 +22,9 @@ New-Item -ItemType Directory -Force C:\out | Out-Null
 $n = 0
 foreach ($d in ($names | Where-Object { $_ -match $Match } | Select-Object -First 3)) {
   Add-PrinterDriver -Name $d; if (!$?) { "NODRIVER $d"; continue }
+  # A language monitor asks the printer how it is and waits for ever without one: this machine has none.
+  $r = Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Environments\Windows x64\Drivers' -Recurse | Where-Object PSChildName -eq $d
+  if ($r -and $r.GetValue('Monitor')) { "MONITOR $($r.GetValue('Monitor'))"; Set-ItemProperty $r.PSPath Monitor ''; Restart-Service Spooler -Force; Start-Sleep 3 }
   foreach ($k in 1..4) {
     $n++; $file = "C:\out\$Tag-$n.prn"; Add-PrinterPort -Name $file; Add-Printer -Name "P$n" -DriverName $d -PortName $file
     $no = 4800 + 37 * $n; $q = 2.25, 1.5, 3.75, 0.85; $sum = ($q[0..($k - 1)] | Measure-Object -Sum).Sum; $off = if ($k -ge 3) { 0.5 } else { 0 }; $pay = $sum - $off
@@ -48,7 +51,7 @@ foreach ($d in ($names | Where-Object { $_ -match $Match } | Select-Object -Firs
     try { $doc.Print() } catch { "FAIL $($_.Exception.Message)" }
     foreach ($t in 1..20) { Start-Sleep 1; if (!(Get-PrintJob -PrinterName "P$n") -and (Test-Path $file) -and (Get-Item $file).Length) { break } }
     Get-PrintJob -PrinterName "P$n" | ForEach-Object { "STUCK $($_.JobStatus) $($_.Size)" }
-    if ((Test-Path $file) -and (Get-Item $file).Length) { $bytes = [IO.File]::ReadAllBytes($file); $m = New-Object IO.MemoryStream; $z = New-Object IO.Compression.GZipStream $m, ([IO.Compression.CompressionLevel]::Optimal); $z.Write($bytes, 0, $bytes.Length); $z.Close()
+    if ((Test-Path $file) -and (Get-Item $file).Length) { $fs = [IO.File]::Open($file, 'Open', 'Read', 'ReadWrite'); $bytes = New-Object byte[] $fs.Length; [void]$fs.Read($bytes, 0, $bytes.Length); $fs.Close(); $m = New-Object IO.MemoryStream; $z = New-Object IO.Compression.GZipStream $m, ([IO.Compression.CompressionLevel]::Optimal); $z.Write($bytes, 0, $bytes.Length); $z.Close()
       "BYTES $Tag-$n | $d | $no | $($pay.ToString('0.000')) | $($bytes.Length)"; $s = [Convert]::ToBase64String($m.ToArray()); for ($j = 0; $j -lt $s.Length; $j += 4000) { "B64 $Tag-$n $($s.Substring($j, [Math]::Min(4000, $s.Length - $j)))" } } else { "NOFILE $file" }
   }
 }

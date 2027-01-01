@@ -12,7 +12,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: hprt, zip: 1, url: 'https://www.hprt.com/hprt/download/product_down_file/file/1180/classify/42.html', match: '80' }
           - { name: citizen, run: 1, url: 'https://www.citizen-systems.com/resource/support/POS/Drivers/cts310ii_lm_v3000.exe', match: 'CITIZEN|CT-' }
     runs-on: windows-2022
     timeout-minutes: 20
@@ -30,7 +29,6 @@ jobs:
           if ('${{ matrix.run }}') { # an installer that brings its own silent answers
             $b = Get-PrinterDriver | ForEach-Object Name; $p = Start-Process .\x.exe -ArgumentList '/s' -PassThru; if (!$p.WaitForExit(180000)) { 'STILL RUNNING'; Get-Process | Where-Object MainWindowTitle | ForEach-Object { "WIN $($_.MainWindowTitle)" } }; "EXIT $($p.ExitCode)"; Start-Sleep 10
             Get-PrinterDriver | Where-Object { $b -notcontains $_.Name } | ForEach-Object { "NEW $($_.Name) $($_.InfPath)" }
-            Get-ChildItem C:\ -Recurse -Filter *.inf -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -gt (Get-Date).AddMinutes(-10) -or $_.CreationTime -gt (Get-Date).AddMinutes(-10) } | ForEach-Object { "INFNEW $($_.FullName)" }
             powershell -ExecutionPolicy Bypass -File "$env:GITHUB_WORKSPACE\desk\lab\print.ps1" -Dir 'C:\Program Files\CITIZEN' -Match '${{ matrix.match }}' -Tag '${{ matrix.name }}'
             exit 0 }
           choco install innoextract -y --no-progress | Select-Object -Last 3
