@@ -91,6 +91,7 @@ static partial class Program
         Check("paired once", _server.Of("/pair").Count == 1);
         Check("the tasks are there", HasTask("Tray") && HasTask("Watchdog"));
         Check("and it asks nothing", Button("نعم") == IntPtr.Zero);
+        Check("it is in the Start menu under its Arabic name", Directory.GetFiles(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), "دايماً*.lnk").Length == 1);
 
         // The setup file of another shop on this PC: a question first, and never one shop's receipt for the other's customer.
         const string other = "B7Q2M9XP2T";

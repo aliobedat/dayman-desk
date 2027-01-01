@@ -116,9 +116,14 @@ static class Installer
     /// <summary>Best effort: a missing shortcut never fails the install.</summary>
     static void AddShortcut(IShell sh, RollingLog log)
     {
-        var r = sh.Run($"$s = (New-Object -ComObject WScript.Shell).CreateShortcut({PrinterSetup.Q(ShortcutPath)}); " +
+        // WScript.Shell cannot save under an Arabic name where Windows' language for old programs is not Arabic: it gets its name after.
+        string plain = Path.Combine(InstallDir, "start.lnk");
+        var r = sh.Run($"$s = (New-Object -ComObject WScript.Shell).CreateShortcut({PrinterSetup.Q(plain)}); " +
             $"$s.TargetPath = {PrinterSetup.Q(InstalledExe)}; $s.WorkingDirectory = {PrinterSetup.Q(InstallDir)}; $s.Save()");
-        if (!r.Ok) log.Warn("start menu shortcut not created: " + r.Stderr);
+        string? why = r.Ok ? null : r.Stderr;
+        if (r.Ok)
+            try { File.Copy(plain, ShortcutPath, overwrite: true); File.Delete(plain); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { why = ex.Message; }
+        if (why != null) log.Warn("start menu shortcut not created: " + why);
     }
 
     /// <summary>
