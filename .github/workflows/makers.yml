@@ -12,8 +12,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: epson20, url: 'https://ftp.epson.com/drivers/APD_612_T20III_WM.exe', inner: 'APD_612_T20III.exe', match: 'EPSON' }
-          - { name: epson88, url: 'https://ftp.epson.com/drivers/APD_612_T88VI_WM.exe', inner: 'APD_612_T88VI.exe', match: 'EPSON' }
+          - { name: epson20, url: 'https://ftp.epson.com/drivers/APD_612_T20III_WM.exe', inner: 'APD_612_T20III.exe', match: 'TM-T|EPSON.+T' }
+          - { name: epson88, url: 'https://ftp.epson.com/drivers/APD_612_T88VI_WM.exe', inner: 'APD_612_T88VI.exe', match: 'TM-T|EPSON.+T' }
     runs-on: windows-2022
     timeout-minutes: 20
     steps:

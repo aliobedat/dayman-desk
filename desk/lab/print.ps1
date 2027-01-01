@@ -8,7 +8,8 @@ foreach ($i in Get-ChildItem $Dir -Recurse -Filter *.inf) {
   $t = Get-Content $i.FullName -Raw; if ($t -notmatch '(?im)^\s*Class\s*=\s*"?Printer') { continue }
   if ($i.FullName -match '(?i)arm64|win32|x86|i386') { continue }
   "INF $($i.FullName.Replace($Dir,''))"; pnputil /add-driver $i.FullName /install | Select-Object -Last 4
-  $names += [regex]::Matches($t, '(?m)^\s*"([^"]+)"\s*=\s*[^,\r\n]+,') | ForEach-Object { $_.Groups[1].Value }
+  $str = @{}; [regex]::Matches($t, '(?m)^\s*([\w.\-]+)\s*=\s*"([^"]*)"') | ForEach-Object { $str[$_.Groups[1].Value] = $_.Groups[2].Value }
+  [regex]::Matches($t, '(?m)^\s*(?:"([^"]+)"|%([^%]+)%)\s*=\s*[^,\r\n]+,') | ForEach-Object { if ($_.Groups[1].Success) { $names += $_.Groups[1].Value } else { $names += $str[$_.Groups[2].Value] } }
 }
 $names = $names | Sort-Object -Unique; "NAMES $($names -join ' ; ')"
 Add-Type -AssemblyName System.Drawing
