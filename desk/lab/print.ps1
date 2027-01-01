@@ -40,7 +40,7 @@ foreach ($d in ($names | Where-Object { $_ -match $Match } | Select-Object -Firs
         if ($off) { & $row $sub $sum.ToString('0.000') $f; $script:y += 20; & $row $disc $off.ToString('0.000') $f; $script:y += 20 }
         & $row $total $pay.ToString('0.000') $b; $script:y += 32; $g.DrawString($thanks, $f, $black, (New-Object Drawing.RectangleF 0, $script:y, $w, 30), $mid) }
       if ($k -eq 2) { # a till that sends its receipt as one picture
-        $bmp = New-Object Drawing.Bitmap ([int]($w * 2.03)), 800; $bmp.SetResolution(203, 203); $h = [Drawing.Graphics]::FromImage($bmp); $h.Clear([Drawing.Color]::White); $h.PageUnit = 'Display'; $h.ScaleTransform(2.03, 2.03); $h.PageUnit = 'Pixel'
+        $bmp = New-Object Drawing.Bitmap ([int]($w * 2.03)), 800; $bmp.SetResolution(100, 100); $h = [Drawing.Graphics]::FromImage($bmp); $h.Clear([Drawing.Color]::White); $h.ScaleTransform(2.03, 2.03)
         & $draw $h $w; $g.DrawImage($bmp, 0, 0, [int]$w, 394) } else { & $draw $g $w }
       $e.HasMorePages = $false })
     "PAPER $d | $($doc.DefaultPageSettings.PaperSize) | $($doc.DefaultPageSettings.PrintableArea) | $($doc.DefaultPageSettings.PrinterResolution)"

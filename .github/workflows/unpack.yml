@@ -1,0 +1,24 @@
+name: unpack
+on:
+  push:
+    branches: ['desk3-drivers']
+    paths: ['.github/workflows/unpack.yml']
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - run: |
+          set +e
+          sudo apt-get update -q >/dev/null; sudo apt-get install -y -q innoextract p7zip-full cabextract unshield >/dev/null 2>&1
+          UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
+          mkdir w; cd w; echo "=== start"
+          curl -sS -A "$UA" -o citizen.exe https://www.citizen-systems.com/resource/support/POS/Drivers/cts310ii_lm_v3000.exe
+          7z x -y '-t#' citizen.exe -oc >/dev/null; for f in c/1 c/5 c/3; do echo "-- $f"; 7z l $f | tail -12; 7z l '-t#' $f | tail -12; strings -n 6 $f | head -5; done
+          echo "=== star"; for u in tsp100-futureprnt-software-full tsp100-futureprnt-software-full-v7-6-0; do curl -sSL -A "$UA" https://starmicronics.com/support/download/$u/ | grep -oiE "(https?:[^\"' ]*(wpdmdl|\.zip|\.exe)[^\"' ]*|data-downloadurl=\"[^\"]*\")" | sort -u | head -12; done
+          curl -sSL -A "$UA" https://starmicronics.com/support/products/tsp650ii-support-page/ | grep -oiE 'https?:[^"]*/support/download/[^"]*(windows|driver)[^"]*' | sort -u | head -30
+          echo "=== rongta"; curl -sSL -A "$UA" https://www.rongtatech.com/driver-download/thermal-receipt-printer-driver-windows/ > r.html; wc -c r.html; grep -oiE '[^" ]*(\.zip|\.rar|\.exe|downloadfile|/download[^" ]*)' r.html | sort -u | head -30; grep -oiE '(src|action|data-[a-z]+)="[^"]{6,160}"' r.html | grep -iE 'down|file|form' | sort -u | head -20
+          for u in https://www.rongtatech.com/download/ https://www.rongtatech.com/driver-download/; do curl -sSL -A "$UA" $u | grep -oiE 'href="[^"]*(driver|windows|\.zip|\.rar|\.exe)[^"]*"' | sort -u | head -30; done
+          echo "=== hprt"; for u in https://www.hprt.com/Download.html https://www.hprt.com/Downloads/ https://www.hprt.com/Service/Download.html; do echo "$u"; curl -sSL -A "$UA" "$u" | grep -oiE 'href="[^"]*(driver|down|\.zip|\.exe)[^"]*"' | sort -u | head -20; done
