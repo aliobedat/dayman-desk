@@ -12,6 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { name: epson20, url: 'https://ftp.epson.com/drivers/APD_612_T20III_WM.exe', match: '203dpi. Rec|180dpi. Rec' }
           - { name: citizen, run: 1, url: 'https://www.citizen-systems.com/resource/support/POS/Drivers/cts310ii_lm_v3000.exe', match: 'CITIZEN|CT-' }
     runs-on: windows-2022
     timeout-minutes: 20
