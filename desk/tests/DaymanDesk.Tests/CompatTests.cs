@@ -28,6 +28,46 @@ public static class CompatTests
     /// <summary>One job with everything in it, as bytes with cuts between and as one drawn document.</summary>
     static IEnumerable<SpoolContent> OneJob(params string[][] papers) => new[] { Bytes(papers.Select(T).ToArray()), PaperTests.Page(papers.SelectMany(p => p).ToArray()) };
 
+    /// <summary>Bixolon's Windows driver (seen on a real SRP-350plusV job, 1 Jan 2027): its greeting, then the picture packed in bands.</summary>
+    public static void TestBixolonPackedPicture()
+    {
+        const int wide = 71, high = 246;
+        var rows = new byte[wide * high * 2];
+        for (int i = 0; i < rows.Length; i++) rows[i] = (i / 7 % 5) switch { 0 => 0xFF, 1 => (byte)(i * 31 % 254 + 1), _ => 0 };
+        var job = new List<byte> { 0x1B, 0x1D, 0x5D, 0x1C, 0x7A, 0x12 };
+        job.AddRange(Encoding.ASCII.GetBytes("BIXOL\u001dVBONPRINTER\u001b@\u001b=\u0001\0\0\0\0"));
+        for (int band = 0; band < 2; band++)
+        {
+            job.AddRange(new byte[] { 8, (byte)'C', (byte)'R', 0, 0, 0, 0, 0, wide * 8 & 255, wide * 8 >> 8, high, 0 });
+            for (int i = band * wide * high, end = i + wide * high; i < end;)
+            {
+                byte b = rows[i];
+                int n = 1;
+                if (b is 0 or 0xFF) while (i + n < end && n < 255 && rows[i + n] == b) n++;
+                job.Add(b);
+                if (b is 0 or 0xFF) job.Add((byte)n);
+                i += n;
+            }
+            job.AddRange(new byte[] { 8, (byte)'C', (byte)'R', 0xFF, 0, 0, 0, 0 });
+        }
+        var whole = job.ToArray();
+        var parsed = EscPosParser.Parse(whole);
+        Assert.True(!parsed.Star && !parsed.HasCut && parsed.TextBytes == 0, "the greeting is no command and no text");
+        var picture = RasterDecoder.Decode(whole, parsed)!;
+        Assert.Equal(wide * 8, picture.Width);
+        Assert.Equal(high * 2, picture.Height);
+        for (int i = 0; i < rows.Length * 8; i++) if (picture.Pixels[i] != (rows[i / 8] >> 7 - i % 8 & 1)) throw new Exception("dot " + i);
+        Assert.True(RasterDecoder.Decode(whole.Take(1000).ToArray()) == null, "a cut off picture is none");
+    }
+
+    /// <summary>A ticket for the cook that never says «kitchen»: an order number, things, counts, and no price.</summary>
+    public static void TestAnOrderWithoutPricesIsTheCooks()
+    {
+        ReadResult Read(params string[] lines) => SmartReader.Read(ReceiptPage.FromLines(lines, "emf"), new ReaderMemory(), new DateTime(2026, 12, 25, 17, 31, 0));
+        Assert.Equal(PaperKind.Kitchen, Read("مطعم الساحة", "طلب #24", "تاريخ الطباعة 2026-12-25 17:30", "الصنف   العدد", "وجبة شاورما   1", "بطاطا مقلية   1", "عدد الأصناف   2", "شكرا لزيارتكم").Kind);
+        Assert.True(Read("مطعم الساحة", "طلب #24", "2026-12-25 17:30", "الصنف   العدد   السعر", "وجبة شاورما   1   3.500", "بطاطا مقلية   1   1.000", "الإجمالي   4.500", "نقدي   4.500").Kind == PaperKind.Sale, "with prices it is a sale");
+    }
+
     public static async Task TestTwoCopiesInOneJobAreOneSale()
     {
         foreach (var job in OneJob(Sale(1003), Sale(1003)).Concat(OneJob(Sale(1003).Append("CUSTOMER COPY").ToArray(), Sale(1003).Append("MERCHANT COPY").ToArray())))

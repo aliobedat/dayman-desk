@@ -143,7 +143,9 @@ internal static class TotalReader
         if (code is { } said && Math.Abs(said * 1000 - best.Value) > s.Grid) proven = false;
         // The items add up to what was paid less the change: whatever a place says.
         bool both = best.Proofs.TryGetValue(ProofKind.Items, out var sold) && best.Proofs.TryGetValue(ProofKind.Pay, out var paid) && (sold.Plain || sold.Strength >= Enough) && paid.Strength >= Enough && paid.Why.Contains("change");
-        found.Certain = proven && (place == null || best.Learned || both || best.Proofs.ContainsKey(ProofKind.Code));
+        // A place that was right as often as wrong has no say against a total with its word and two sums.
+        bool weak = place is { } some && Places.Trust(some.place) == 0 && best.Word >= 2.4 && best.Solid >= 2;
+        found.Certain = proven && (place == null || weak || best.Learned || both || best.Proofs.ContainsKey(ProofKind.Code));
         // OCR: the total has one digit wrong, and two equations agree on the value that differs from it by just that digit.
         if (!s.Exact && !proven && best.Word >= 2.4 && best.Solid == 0 && !s.Habit.Unsure)
         {
@@ -235,7 +237,9 @@ internal static class TotalReader
         best.At.Any(a => Word(a) >= 2.4 && s.Numbers[a.Row].Any(b => b != a && !b.Money && !b.Token.Unit && b.Role != Role.Qty && (b.Token.Text.IndexOfAny(PageText.Seps) > 0 || !s.Clean && Math.Abs(b.At - a.At) == 1)))
         // A picture's item row taken for the total: rows of larger amounts without a word still follow it.
         || !s.Exact && best.At.Max(a => a.Row) is var last && s.Amounts.Where(a => a.Money && a.Row > last && a.Role == Role.None && a.Units > best.Value).Select(a => a.Row).Distinct().Count() >= 3
-        || s.Amounts.Any(a => a.Money && a.Role == Role.Sub && !a.Borrowed && !a.Negative && a.Row > math.ItemsEnd && a.Units > best.Value && !Leads(math, a.Units, best.Value));
+        || s.Amounts.Any(a => a.Money && a.Role == Role.Sub && !a.Borrowed && !a.Negative && a.Row > math.ItemsEnd && a.Units > best.Value && !Leads(math, a.Units, best.Value))
+            // (A discount that was not read well stands between them, and the money given less the change is the total to the last digit.)
+            && !(best.Proofs.TryGetValue(ProofKind.Pay, out var pay) && pay.Plain && pay.Why.Contains("less change") && s.Amounts.Any(a => a.Role == Role.Discount && a.Row > math.ItemsEnd));
 
     /// <summary>
     /// A picture whose words under the total were lost («الخسم 13585, .. 122300, الباقي 35» under 135850): one amount below, taken off, gives

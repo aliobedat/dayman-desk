@@ -307,6 +307,8 @@ public static class SmartReader
     static void Point(ReaderMemory memory, IEnumerable<Amount> total)
     {
         if (total.FirstOrDefault() is not { } a) return;
+        // («33,167» dinars of Iraq: its mark parts thousands, and «787» will have none.)
+        if (a.Decimals == 0 && a.Token.Text.IndexOfAny(PageText.Seps) >= 0) return;
         int mark = a.Token.Text.LastIndexOfAny(PageText.Seps);
         memory.Pointed = mark >= 0 && a.Token.Text.Length - mark - 1 >= 2 ? Math.Min(memory.Pointed + 1, 50) : 0;
     }

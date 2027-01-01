@@ -172,10 +172,9 @@ public static class PoolTests
             ? FakeHandler.Json(422, "{\"error\":\"OUT_OF_RANGE\",\"message\":\"x\"}") : new HttpResponseMessage(System.Net.HttpStatusCode.NoContent);
         var small = Receipts.Arabic.Select(l => l.StartsWith("المجموع") ? "المجموع: 0.650" : l.StartsWith("الإجمالي") ? "الإجمالي: 0.750" : l).ToArray();
         var rec = await rig.Agent.ProcessJobAsync(Receipts.Cp864(small), 5, 1);
-        var body = rig.Bodies("/receipt").Single();
-        Assert.True(body.Contains("\"amount\":\"0.750\""), "the small total was read: " + body);
-        Assert.Equal<string?>(null, CodeSent(body), "no pool code offered");
-        Assert.Equal(0, rig.Printed.Count, "no QR on 422");
+        Assert.True(rec.Total == 0.750m, "the small total was read: " + rec.Total);
+        Assert.Equal(0, rig.Bodies("/receipt").Count(), "below the shop's own limit: nothing is sent");
+        Assert.Equal(0, rig.Printed.Count, "no QR");
         Assert.Equal(1, rig.Cfg.Current.CodePool.Count, "pool kept");
         Assert.True(!rec.QrPrinted, rec.Status);
     }

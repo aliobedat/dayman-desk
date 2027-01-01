@@ -155,6 +155,11 @@ public sealed class DeskConfig
     public string? DeviceName { get; set; }
     public string? ShopName { get; set; }
     public bool QrEnabled { get; set; } = true;
+    /// <summary>
+    /// The owner's choice on this PC (Ali, 1 Jan 2027): a receipt below this amount prints no QR and is not registered. Never below
+    /// DeskAgent.MinAmount, under which the server takes none.
+    /// </summary>
+    public decimal QrFrom { get; set; } = DeskAgent.MinAmount;
     public int CodeValidityDays { get; set; } = 2;
 
     // WO-90 pool (contract v1.2): codes the server reserved for this device (POST /codes), printed at once on the

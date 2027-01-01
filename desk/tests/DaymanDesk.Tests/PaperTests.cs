@@ -99,6 +99,23 @@ public static class PaperTests
     }
 
     /// <summary>A POS that prints two copies of each receipt: one sale, one slip, whatever the printer's speed.</summary>
+    /// <summary>A receipt below the shop's own limit: no slip, no call, and no problem; at the limit it is as any other.</summary>
+    public static async Task TestASmallReceiptGetsNoSlip()
+    {
+        var rig = new Rig();
+        var rec = await rig.Paper("SALE one", "INVOICE 501", "TOTAL 0.750");
+        Assert.True(!rec.QrPrinted && !rec.Registered && rec.Missed == null, rec.Status);
+        rig.Cfg.Update(c => c.QrFrom = 2m);
+        rec = await rig.Paper("SALE two", "INVOICE 502", "TOTAL 1.990");
+        Assert.True(!rec.QrPrinted && rec.Missed == null, rec.Status);
+        Assert.Equal(0, rig.Slips.Count, "no slip");
+        Assert.Equal(0, rig.Bodies("/receipt").Count, "nothing sent");
+        Assert.Equal(0, rig.Cfg.Current.TodayNotRegistered, "no receipt is missing");
+        Assert.True(rig.Cfg.Current.LastProblem == null, rig.Cfg.Current.LastProblem ?? "");
+        rec = await rig.Paper("SALE three", "INVOICE 503", "TOTAL 2.000");
+        Assert.True(rec.QrPrinted && rec.Registered, rec.Status);
+    }
+
     public static async Task TestTwoCopiesAreOneReceipt()
     {
         var rig = new Rig();

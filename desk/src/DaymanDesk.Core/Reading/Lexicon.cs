@@ -43,6 +43,8 @@ internal static class Lexicon
     /// <summary>The four-letter words of the lexicon: read right as they are.</summary>
     static readonly HashSet<string> Short = new(StringComparer.Ordinal);
     static readonly HashSet<string> Every = new(StringComparer.Ordinal);
+    /// <summary>The words that stand beside amounts.</summary>
+    static readonly HashSet<string> Sums = new(StringComparer.Ordinal);
     const int MaxWords = 7;
 
     // Currencies by how many decimals they print (0: 12.500 is twelve thousand; 3: 12.500 is twelve and a half).
@@ -79,7 +81,7 @@ internal static class Lexicon
                 if (list.FirstOrDefault(p => p.Lang == head[0]) is { } same) { same.Words = Math.Max(same.Words, words.Count); continue; }
                 list.Add(new Phrase { Role = role, Lang = head[0], Words = words.Count, Shy = shy.Contains(head[0] + key) });
                 if (role is Role.Refund or Role.Copy or Role.Report or Role.PreBill) foreach (var w in words) if (w.Length == 5) Alarms.Add(w);
-                foreach (var w in words) { Every.Add(w); if (w.Length == 4) Short.Add(w); }
+                foreach (var w in words) { Every.Add(w); if (w.Length == 4) Short.Add(w); if (role is >= Role.Grand and <= Role.Balance) Sums.Add(w); }
                 foreach (var w in words)
                     if (w.Length >= 5 && AllWords.Add(w)) { if (!Words.TryGetValue(w.Length, out var l)) Words[w.Length] = l = new(); l.Add(w); }
             }
@@ -231,6 +233,15 @@ internal static class Lexicon
         // «الخصمم»: one letter seen twice.
         if (w.Length is >= 4 and <= 20 && w[0] >= 0x80 && !Every.Contains(w))
             for (int i = 1; i < w.Length; i++) if (w[i] == w[i - 1] && w.Remove(i, 1) is var once && Every.Contains(once)) return once;
+        if (w.Length >= 4 && w[0] is >= 'ء' and <= 'ي' && !Every.Contains(w))
+        {
+            // «للدفوع», «للجموع»: the «م» after the article, as some letters draw it, looks like a second «ل».
+            if (w.StartsWith("لل", StringComparison.Ordinal) && "م" + w.Substring(2) is var m && Sums.Contains(m)) return m;
+            // «لخصم», «لضريبة»: the first letter of the article was cut off at the edge.
+            if (w[0] == 'ل' && Sums.Contains(w.Substring(1))) return w.Substring(1);
+            // «الباقئي»: one letter too many inside a short word.
+            if (w.Length == 5) for (int i = 1; i < 4; i++) if (w.Remove(i, 1) is var less && Sums.Contains(less)) return less;
+        }
         if (w.Length == 4 && w[0] >= 0x80 && !Short.Contains(w)) foreach (var x in Alarms) if (OneOff(w, x)) return x;
         if (w.Length < 5 || w.Length > 20 || AllWords.Contains(w)) return w;
         if (w[0] >= 0x80 && Bones.TryGetValue(Bone(w), out var same)) return same;

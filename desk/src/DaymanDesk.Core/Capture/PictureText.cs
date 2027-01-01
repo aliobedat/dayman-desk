@@ -36,7 +36,60 @@ public static class PictureText
     /// <summary>clear: how clearly its letters were seen, from 0 to 1. A page that stands on its head is hardly ever above Upright.</summary>
     public static ReceiptPage? Read(MonoBitmap image, PrintLetters? letters, IEnumerable<string>? codes, DigitMemory? known, out double clear)
     {
-        clear = 0;
+        var seen = Look(image, letters, known);
+        clear = seen?.Clear ?? 0;
+        return seen?.Page(codes);
+    }
+
+    /// <summary>One piece as one reader saw it. Looks: its digits and signs in both looks; Whole: nothing in its ink speaks against them.</summary>
+    internal sealed record Saw(Piece P, string Text, bool Number, bool Sure, bool Torn, bool Whole, float Least, string First, string Second);
+
+    /// <summary>A picture as one reader saw it, piece by piece.</summary>
+    public sealed class Seen
+    {
+        internal List<Saw> All = new();
+        internal List<IReadOnlyList<DigitShapes.Glyph>> Numbers = new();
+        internal double Width;
+        public double Clear { get; internal set; }
+
+        public ReceiptPage Page(IEnumerable<string>? codes) => Of(All, Numbers, Width, codes);
+
+        /// <summary>
+        /// What two readers say together, number by number: both looks of both give the same digits and signs, then they stand, however
+        /// faint one of them was to one reader. Where they differ the clearer one is written, and nobody is sure.
+        /// </summary>
+        public static ReceiptPage? Together(Seen? one, Seen? two, IEnumerable<string>? codes)
+        {
+            if (one == null || two == null || one.All.Count != two.All.Count) return null;
+            var all = one.All.Zip(two.All, (a, b) =>
+            {
+                if (!a.Number && !b.Number) return a.Least >= b.Least ? a : b;
+                string digits = Digits(a.Text);
+                bool same = a.Number && b.Number && digits == Digits(b.Text);
+                bool four = same && a.First == a.Second && b.First == b.Second && a.First == b.First && digits == a.First && !a.Torn && !b.Torn && a.Whole && b.Whole && Math.Max(a.Least, b.Least) >= Least && Math.Min(a.Least, b.Least) >= Faint;
+                return (a.Least >= b.Least ? a : b) with { Sure = same ? a.Sure || b.Sure || four : false, Torn = a.Torn || b.Torn };
+            }).ToList();
+            return Of(all, one.Numbers, one.Width, codes);
+        }
+
+        static ReceiptPage Of(List<Saw> all, List<IReadOnlyList<DigitShapes.Glyph>> numbers, double width, IEnumerable<string>? codes)
+        {
+            var runs = new List<TextRun>();
+            foreach (var x in all)
+            {
+                string text = Logical(x.Text);
+                if (text.Length > 0) runs.Add(new TextRun(text, x.P.Left, x.P.RowTop, x.P.Width, Math.Max(1, x.P.RowBottom - x.P.RowTop + 1)) { Sure = x.Sure && !GluedRx.IsMatch(text), Torn = x.Torn });
+            }
+            return new ReceiptPage(Mended(runs), "ocr", exact: false, width, codes) { Digits = numbers };
+        }
+    }
+
+    /// <summary>A digit fainter than this to one reader is not helped by the other.</summary>
+    const float Faint = 0.4f;
+
+    /// <summary>The picture as these letters see it; null without them.</summary>
+    public static Seen? Look(MonoBitmap image, PrintLetters? letters, DigitMemory? known)
+    {
         letters ??= PrintLetters.Shipped;
         if (letters == null) return null;
         var all = new List<(Piece P, PrintLetters.Said A, PrintLetters.Said? B, DigitShapes.Glyph?[] Shapes)>();
@@ -49,44 +102,43 @@ public static class PictureText
             if (Weakest(b) > Weakest(a) && Digits(a.Text) != Digits(b.Text)) (a, b) = (b, a);
             all.Add((p, a, b, Shapes(p, a)));
         }
+        var result = new Seen { Width = image.Width };
         var each = all.SelectMany(x => x.A.Sure).ToList();
-        if (each.Count > 0) clear = each.Average();
+        if (each.Count > 0) result.Clear = each.Average();
         DigitShapes.Check(all.SelectMany(x => x.Shapes).Where(g => g != null).Select(g => g!).Concat(known?.Known() ?? Enumerable.Empty<DigitShapes.Glyph>()).ToList());
-        var runs = new List<TextRun>();
-        var numbers = new List<IReadOnlyList<DigitShapes.Glyph>>();
         foreach (var (p, a, b, shapes) in all)
         {
-            bool sure = false, torn = false;
-            string seen = a.Text;
-            if (b is { } second)
+            if (b is not { } second)
             {
-                var chars = a.Text.ToCharArray();
-                var weak = (float[])a.Sure.Clone();
-                bool backed = true;
-                for (int i = 0; i < chars.Length; i++)
-                {
-                    if (shapes[i] is { } g) (chars[i], weak[i]) = (g.Char, g.Sure);
-                    if (char.IsDigit(chars[i])) backed &= shapes[i] is { Backed: true };
-                }
-                seen = new string(chars);
-                // Its numbers, for the shop's memory: digits with only marks between them, each on a shape of its own.
-                for (int i = 0; i < chars.Length;)
-                {
-                    if (!char.IsDigit(chars[i])) { i++; continue; }
-                    var number = new List<DigitShapes.Glyph?>();
-                    for (; i < chars.Length && (char.IsDigit(chars[i]) || chars[i] is '.' or ',' or '٫' or '٬'); i++) if (char.IsDigit(chars[i])) number.Add(shapes[i]);
-                    if (number.All(g => g != null)) numbers.Add(number.Select(g => g!).ToList());
-                }
-                torn = p.Torn || Twofold(seen);
-                sure = !torn && Whole(p, a) && Weakest(new PrintLetters.Said(seen, weak, a.At)) >= Least && (Digits(seen) == Digits(second.Text) ? backed || Clear(second) : false);
+                result.All.Add(new Saw(p, a.Text, false, false, false, true, a.Sure.Length == 0 ? 0 : a.Sure.Average(), "", ""));
+                continue;
             }
-            string text = Logical(seen);
-            if (text.Length > 0) runs.Add(new TextRun(text, p.Left, p.RowTop, p.Width, Math.Max(1, p.RowBottom - p.RowTop + 1)) { Sure = sure && !GluedRx.IsMatch(text), Torn = torn });
+            var chars = a.Text.ToCharArray();
+            var weak = (float[])a.Sure.Clone();
+            bool backed = true;
+            for (int i = 0; i < chars.Length; i++)
+            {
+                if (shapes[i] is { } g) (chars[i], weak[i]) = (g.Char, g.Sure);
+                if (char.IsDigit(chars[i])) backed &= shapes[i] is { Backed: true };
+            }
+            string seen = new(chars);
+            // Its numbers, for the shop's memory: digits with only marks between them, each on a shape of its own.
+            for (int i = 0; i < chars.Length;)
+            {
+                if (!char.IsDigit(chars[i])) { i++; continue; }
+                var number = new List<DigitShapes.Glyph?>();
+                for (; i < chars.Length && (char.IsDigit(chars[i]) || chars[i] is '.' or ',' or '٫' or '٬'); i++) if (char.IsDigit(chars[i])) number.Add(shapes[i]);
+                if (number.All(g => g != null)) result.Numbers.Add(number.Select(g => g!).ToList());
+            }
+            bool torn = p.Torn || Twofold(seen), whole = Whole(p, a);
+            float least = Weakest(new PrintLetters.Said(seen, weak, a.At));
+            bool sure = !torn && whole && least >= Least && (Digits(seen) == Digits(second.Text) ? backed || Clear(second) : false);
+            result.All.Add(new Saw(p, seen, true, sure, torn, whole, least, Digits(a.Text), Digits(second.Text)));
         }
-        return new ReceiptPage(Mended(runs), "ocr", exact: false, image.Width, codes) { Digits = numbers };
+        return result;
     }
 
-    static readonly Regex DotZeroRx = new(@"(?<=[٠-٩٫٬,])\.(?=[٠-٩٫٬.]|$)|(?<![٠-٩A-Za-zء-ي.])\.(?=[٠-٩٫])", RegexOptions.Compiled);
+    static readonly Regex DotZeroRx = new(@"(?<=[٠-٩٫٬,]\.*)\.(?=[٠-٩٫٬.]|$)|(?<![٠-٩A-Za-zء-ي.])\.(?=[٠-٩٫])", RegexOptions.Compiled);
     /// <summary>«الرقم التسلسلي٤٤٠»: the label's own dot («التسلسلي. ٤٤») or a zero, nobody knows.</summary>
     static readonly Regex GluedRx = new(@"[ء-ي][٠-٩]+٠$", RegexOptions.Compiled);
     static readonly Regex IndicDotRx = new(@"(?<![٠-٩.])[٠-٩]{1,3}\.[٠-٩]{2,3}(?![٠-٩.])", RegexOptions.Compiled);

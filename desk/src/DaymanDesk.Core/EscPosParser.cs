@@ -8,7 +8,11 @@ public enum RasterFormat { GsV0, EscStar, Graphics }
 /// GS 8 L function 112): Width x Height dots, rows of (Width + 7) / 8 bytes. Mode: GS v 0 m, ESC * m, or the
 /// GS ( L tone byte a.
 /// </summary>
-public sealed record RasterPiece(RasterFormat Format, int Offset, int Length, int Width, int Height, int Mode, int ScaleX, int ScaleY);
+public sealed record RasterPiece(RasterFormat Format, int Offset, int Length, int Width, int Height, int Mode, int ScaleX, int ScaleY)
+{
+    /// <summary>The rows, when the job holds them packed (then Offset is where they start in here); null: they are the job's own bytes.</summary>
+    public byte[]? Unpacked { get; init; }
+}
 
 /// <summary>The raw result of walking an ESC/POS byte stream: text bytes per line, with every command removed.</summary>
 public sealed class ParsedJob
@@ -88,7 +92,7 @@ public static class EscPosParser
         var job = new ParsedJob { TotalBytes = d.Length };
         job.ForeignFormat = IsForeign(d);
         var line = new List<byte>(64);
-        int i = 0;
+        int i = Greeting(d);
 
         void EndLine()
         {
@@ -143,6 +147,9 @@ public static class EscPosParser
                 case DLE:
                     i = Dle(d, i);
                     break;
+                case 0x08 when i + 3 < d.Length && d[i + 1] == (byte)'C' && d[i + 2] == (byte)'R':
+                    i = Packed(d, i, job);
+                    break;
                 case 0x00:
                     i++; // NUL padding is common and harmless
                     break;
@@ -154,6 +161,44 @@ public static class EscPosParser
         }
         if (line.Count > 0) EndLine();
         return job;
+    }
+
+    /// <summary>
+    /// Bixolon's Windows driver greets the printer with «BIXOLONPRINTER», other bytes strewn among its letters from job to job
+    /// (1B 1D x 1C 7A n ..., up to the ESC @ after it). They look like a cut and like a Star printer's commands, and are neither.
+    /// </summary>
+    static int Greeting(ReadOnlySpan<byte> d)
+    {
+        if (d.Length < 32 || d[0] != ESC || d[1] != GS || d[3] != FS || d[4] != (byte)'z') return 0;
+        for (int i = 6; i < 48 && i + 1 < d.Length; i++) if (d[i] == ESC && d[i + 1] == (byte)'@') return i;
+        return 0;
+    }
+
+    /// <summary>
+    /// Bixolon's packed picture: 08 'C' 'R' 0, x and y (16 bits each), width in dots, height in rows, then the rows with every run
+    /// of blank or black bytes as the byte and how often it stands. 08 'C' 'R' FF and four bytes end a band.
+    /// </summary>
+    static int Packed(ReadOnlySpan<byte> d, int i, ParsedJob job)
+    {
+        if (d[i + 3] != 0) return Skip(d, i, 8);
+        if (i + 12 > d.Length) return d.Length;
+        int x = d[i + 4] | d[i + 5] << 8, w = d[i + 8] | d[i + 9] << 8, h = d[i + 10] | d[i + 11] << 8, wide = (w + 7) / 8, p = i + 12;
+        if (x != 0 || w is 0 or > RasterDecoder.MaxWidth || h is 0 or > RasterDecoder.MaxHeight) return Skip(d, i, 12);
+        var rows = new byte[wide * h];
+        int at = 0;
+        while (at < rows.Length && p < d.Length)
+        {
+            byte b = d[p++];
+            if (b is not (0x00 or 0xFF)) { rows[at++] = b; continue; }
+            if (p >= d.Length) break;
+            int n = Math.Min(d[p++], rows.Length - at);
+            if (b != 0) rows.AsSpan(at, n).Fill(b);
+            at += n;
+        }
+        if (at < rows.Length) { job.TruncatedRaster++; return p; }
+        job.Raster(rows.Length, rows.Length);
+        job.RasterPieces.Add(new RasterPiece(RasterFormat.GsV0, 0, rows.Length, wide, h, 0, 1, 1) { Unpacked = rows });
+        return p;
     }
 
     static bool IsForeign(ReadOnlySpan<byte> d)

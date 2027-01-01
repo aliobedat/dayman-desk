@@ -559,7 +559,7 @@ public sealed partial class DeskAgent
         {
             c.TodayReceipts++;
             if (rec.Registered) c.TodayRegistered++;
-            else if (paired && rec.Status != StatusCashier && rec.Status != StatusVoided) c.TodayNotRegistered++;
+            else if (paired && rec.Status != StatusCashier && rec.Status != StatusVoided && rec.Status != StatusSmall) c.TodayNotRegistered++;
             if (rec.QrPrinted) c.TodayQr++;
         });
         ReceiptProcessed?.Invoke(rec);
@@ -571,6 +571,7 @@ public sealed partial class DeskAgent
     const string StatusCommand = "ليست فاتورة (أمر قصير للطابعة): بلا QR", StatusRefund = "ليست فاتورة بيع (مرتجع): بلا QR",
         StatusReport = "ليست فاتورة بيع (تقرير إغلاق أو وردية): بلا QR", StatusPreBill = "ليست فاتورة بيع (فاتورة مبدئية قبل الدفع): بلا QR",
         StatusKitchen = "ليست فاتورة (طلب مطبخ أو تحضير): بلا QR";
+    const string StatusSmall = "أقل من الحد الذي اختاره المحل: بلا QR";
     const string StatusCashier = "سجّلها الكاشير يدوياً: بلا QR";
     const string StatusFirstPage = "الصفحة الأولى من فاتورة طويلة: قُرئت مع الصفحة التالية";
 
@@ -980,6 +981,8 @@ public sealed partial class DeskAgent
         var cfg = _cfg.Current;
         if (cfg.DeviceToken is not { Length: > 0 } shop) { rec.Status = "الجهاز غير مربوط بالمحل"; return; }
         sale.Token = shop;
+        // (Not when its slip is out already: then its code is bound, or the server voids it.)
+        if (instant == null && sale.Total < Math.Max(cfg.QrFrom, MinAmount)) { rec.Status = StatusSmall; return; }
         // WO-90: with a pool code the slip prints now and the receipt is bound afterwards (also offline). A reprint
         // of the same invoice the same day prints the same code. No pool code: wait for /receipt as before.
         // WO-118: the amount (fils) is part of the key: another receipt with a reused or misread number never gets this one's code.

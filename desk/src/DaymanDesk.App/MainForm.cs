@@ -74,6 +74,8 @@ sealed class MainForm : Form
     readonly LatinTextBox _netPort = new() { Width = 70, MaxLength = 5, RightToLeft = RightToLeft.No, Font = Ui.Mono, Margin = new Padding(4, 8, 4, 4) };
     readonly Button _netSave = Ui.Secondary("حفظ وضع الشبكة");
     readonly Label _netIp = Ui.Text("", Ui.Strong, Ui.Ink, CardWidth - 60);
+    readonly LatinTextBox _qrFrom = new() { Width = 90, MaxLength = 8, RightToLeft = RightToLeft.No, Font = Ui.Mono, Margin = new Padding(4, 8, 4, 4) };
+    readonly Button _qrFromSave = Ui.Secondary("حفظ الحد");
     readonly Button _refresh = Ui.Secondary("تحديث القائمة");
     readonly Button _start = Ui.Primary("تشغيل دايماً ديسك");
     readonly Button _stop = Ui.Secondary("إيقاف وإرجاع الطابعة");
@@ -197,7 +199,7 @@ sealed class MainForm : Form
             Location = new Point(wa.Left + (wa.Width - Width) / 2, wa.Top + (wa.Height - Height) / 2);
         };
         _noJobTimer.Tick += (_, _) => { _noJobTimer.Stop(); RefreshState(); };
-        Shown += (_, _) => { if (startHidden) Hide(); LoadPrinters(); LoadNetwork(); RefreshState(); };
+        Shown += (_, _) => { if (startHidden) Hide(); LoadPrinters(); LoadNetwork(); LoadQrFrom(); RefreshState(); };
         RefreshState();
         Ui.LatinDigits(this);
     }
@@ -380,6 +382,11 @@ sealed class MainForm : Form
             _printerRows,
             Ui.Text("ضع علامة على كل طابعة يطبع عليها برنامج الكاشير الفواتير (طابعة USB أو COM أو طابعة شبكة). طابعة المطبخ لا تحتاج علامة.", Ui.Body, Ui.Muted, CardWidth - 60),
             _printersLoading, Ui.Row(new FieldBox(_printers), _refresh), Ui.Row(_start, _stop)));
+
+        _qrFromSave.Click += (_, _) => SaveQrFrom();
+        stack.Controls.Add(new Card("الفواتير الصغيرة", CardWidth, Glyph.Receipt).Add(
+            Ui.Text(Ui.Latin("الفاتورة التي مجموعها أقل من هذا المبلغ لا يُطبع خلفها QR. أقل حد ممكن هو 1."), Ui.Body, Ui.Muted, CardWidth - 60),
+            Ui.Row(Ui.Text("اطبع QR من مبلغ"), new FieldBox(_qrFrom), _qrFromSave)));
 
         _netSave.Click += (_, _) => SaveNetwork();
         stack.Controls.Add(new Card("وضع الشبكة (أجهزة كاشير بلا Windows)", CardWidth, Glyph.Wifi).Add(
@@ -647,6 +654,18 @@ sealed class MainForm : Form
         _netOn.Checked = n.Enabled;
         _netPrinter.Text = n.PrinterHost ?? "";
         _netPort.Text = n.ListenPort.ToString(CultureInfo.InvariantCulture);
+    }
+
+    void LoadQrFrom() => _qrFrom.Text = _rt.Cfg.Current.QrFrom.ToString("0.###", CultureInfo.InvariantCulture);
+
+    void SaveQrFrom()
+    {
+        if (!decimal.TryParse(_qrFrom.Text.Trim(), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal from) || from < DeskAgent.MinAmount || from > DeskAgent.MaxAmount)
+        {
+            Msg("اكتب مبلغاً من 1 فما فوق، مثل 1 أو 2.5.", MessageBoxIcon.Warning);
+            return;
+        }
+        RunBusy(() => _rt.Cfg.Update(c => c.QrFrom = from), "بقي الحد كما كان.", $"تم الحفظ. الفاتورة التي مجموعها أقل من {from:0.###} تُطبع بلا QR.", after: LoadQrFrom);
     }
 
     void SaveNetwork()

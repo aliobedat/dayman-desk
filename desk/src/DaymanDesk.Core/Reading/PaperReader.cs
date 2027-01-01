@@ -125,6 +125,11 @@ internal static class PaperReader
         bool proven = total.Best is { } b && b.Solid >= 1;
         if (refund) return PaperKind.Refund;
         if (report >= 2 && !(report == 2 && total.Certain && s.Lines > 0) || Reports(s, known) >= 3) return PaperKind.Report;
+        // «طلب #24», the things and how many of each, and no price anywhere: the cook's ticket, whatever it calls itself.
+        kitchen |= !proven && s.Hits.Any(h => h.Any(x => x.Role == Role.Order)) && s.Hits.Any(h => h.Any(x => x.Role is Role.Qty or Role.Item))
+            && !s.Hits.Any(h => h.Any(x => x.Role is Role.Grand or Role.Total or Role.Net or Role.Sub or Role.Tax or Role.Paid or Role.Cash or Role.Card or Role.Change))
+            && !s.Rows.Any(r => r.Tokens.Any(t => t.Currency || t.Kind == TokenKind.Word && Lexicon.IsCurrency(t.Canon) && !Lexicon.IsWordToo(t.Canon)))
+            && s.Amounts.All(x => x.Decimals == 0 && x.Units < 100_000);
         if (!money) return kitchen ? PaperKind.Kitchen : PaperKind.Other;
         if (prebill || check && !paid) return PaperKind.PreBill;
         // («Pine Hill Kitchen» is a shop's name: a ticket for the cook tells no payment.)
@@ -174,6 +179,8 @@ internal static class PaperReader
                 }
             void Add(List<DateTime> days, int at)
             {
+                // «2626-06-24» on a picture: a misread year is no day at all.
+                if (!s.Exact) days = days.Where(d => Math.Abs(d.Year - now.Year) <= 20).ToList();
                 if (days.Count == 0) return;
                 bool other = hits.Any(h => h.Role is Role.Policy or Role.Points or Role.Discount) || s.Rows[r].Tokens.Any(t => t.Canon is "until" or "valid" or "exp" or "expiry" or "حتي" or "ينتهي" or "صالح" or "since" or "منذ");
                 // A date alone on its row has its label on the row above.

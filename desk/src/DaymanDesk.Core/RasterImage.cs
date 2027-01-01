@@ -395,6 +395,7 @@ public static class RasterDecoder
     static MonoBitmap? Piece(byte[] d, RasterPiece p)
     {
         int w, h;
+        d = p.Unpacked ?? d;
         switch (p.Format)
         {
             case RasterFormat.GsV0: w = p.Width * 8; h = p.Height; break;

@@ -29,16 +29,20 @@ public static class OcrPages
         bmp = CodeReader.Without(bmp, found);
         if (letters != null)
         {
-            var page = PictureText.Read(bmp, letters, codes, known, out double clear);
-            if (clear < Upright)
+            var seen = PictureText.Look(bmp, letters, known);
+            if (seen != null && seen.Clear < Upright)
             {
                 // Some printers are set to print the paper from its foot to its head.
                 var turned = bmp.Turned();
-                var other = PictureText.Read(turned, letters, codes, known, out double better);
-                if (better > clear + 0.08) (bmp, page) = (turned, other);
+                var other = PictureText.Look(turned, letters, known);
+                if (other != null && other.Clear > seen.Clear + 0.08) (bmp, seen) = (turned, other);
             }
-            if (agreed(page)) return;
-            if (letters == PrintLetters.Shipped && PrintLetters.Second is { } second && agreed(PictureText.Read(bmp, second, codes, known))) return;
+            if (agreed(seen?.Page(codes))) return;
+            if (letters == PrintLetters.Shipped && PrintLetters.Second is { } second)
+            {
+                var again = PictureText.Look(bmp, second, known);
+                if (agreed(again?.Page(codes)) || agreed(PictureText.Seen.Together(seen, again, codes))) return;
+            }
         }
         if (ocr == null) return;
         var clean = bmp.Despeckled();

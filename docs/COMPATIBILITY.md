@@ -48,6 +48,8 @@ First run: no setting is asked for. Until the owner confirms his receipts, every
 | Generic / Text Only driver | M | yes | The slip goes as bytes | `TestPrinterLanguage`, sim |
 | Drawn (EMF), v3 driver | H | yes | The text itself | `TestSpoolSamePaperFromEveryProgram`, e2e |
 | A real thermal driver (HP Receipt, signed, ESC/POS) | H | yes | Found out as ESC/POS by itself; Arabic, English and picture receipts | e2e `drivers.yml`, 56 of 56 on Server 2022 and 2025 |
+| Bixolon's own driver (SRP-350plusV: a greeting strewn with bytes, pictures packed in bands `08 43 52`) | H | yes | **New** (1 Jan 2027): unpacked and read; its greeting is no longer taken for a cut or a Star printer. 42 jobs captured from PosMasr 6.2.1, 80 and 58 mm: every sale's total and number right, no other paper got a slip | `TestBixolonPackedPicture` |
+| A cook's ticket that never says «kitchen» («طلب #24», counts, no price) | H | yes | **New**: known as the cook's | `TestAnOrderWithoutPricesIsTheCooks` |
 | XPS, v4 driver | M | yes | The text itself | `TestSpoolXpsPages`, e2e |
 | «Advanced printing features» off | M | yes | Switched on once, back when it does not help | e2e |
 | Chrome or Edge, also `--kiosk-printing` | M | yes | Letters read from their outlines | `OutlineTests`, e2e |

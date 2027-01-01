@@ -598,10 +598,10 @@ public sealed partial class DeskAgent
         {
             c.TodayReceipts++;
             if (rec.Registered) c.TodayRegistered++;
-            else if (paired && !r.Old && rec.Status != StatusCashier && rec.Status != StatusVoided) c.TodayNotRegistered++;
+            else if (paired && !r.Old && rec.Status != StatusCashier && rec.Status != StatusVoided && rec.Status != StatusSmall) c.TodayNotRegistered++;
             if (rec.QrPrinted) c.TodayQr++;
             // Asked for a QR and got none: a receipt of this day that the shop's customer stands with.
-            else if (paired && c.QrEnabled && !r.Old && rec.Status != StatusCashier && rec.Status != StatusVoided)
+            else if (paired && c.QrEnabled && !r.Old && rec.Status != StatusCashier && rec.Status != StatusVoided && rec.Status != StatusSmall)
                 Add(c, rec.Missed ??= !r.Certain ? Missed.Error : rec.Status.StartsWith("رفضها", StringComparison.Ordinal) ? Missed.Refused
                     : r.Total is < MinAmount or > MaxAmount ? Missed.OutOfRange : Missed.Late);
             else return;
