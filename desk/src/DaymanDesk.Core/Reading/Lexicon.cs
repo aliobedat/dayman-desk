@@ -228,6 +228,9 @@ internal static class Lexicon
     static string Nearest(string w)
     {
         if (Innocent.Contains(w)) return w;
+        // «الخصمم»: one letter seen twice.
+        if (w.Length is >= 4 and <= 20 && w[0] >= 0x80 && !Every.Contains(w))
+            for (int i = 1; i < w.Length; i++) if (w[i] == w[i - 1] && w.Remove(i, 1) is var once && Every.Contains(once)) return once;
         if (w.Length == 4 && w[0] >= 0x80 && !Short.Contains(w)) foreach (var x in Alarms) if (OneOff(w, x)) return x;
         if (w.Length < 5 || w.Length > 20 || AllWords.Contains(w)) return w;
         if (w[0] >= 0x80 && Bones.TryGetValue(Bone(w), out var same)) return same;

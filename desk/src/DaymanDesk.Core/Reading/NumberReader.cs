@@ -21,6 +21,8 @@ internal sealed class NumberCandidate
     /// <summary>«Cashier      NO 53430»: a number of its own in the next column, or the cashier's. Only what it does from paper to paper tells.</summary>
     public bool Open;
     public LearnedNumber? Learned;
+    /// <summary>Too short for an invoice's under that label, on a picture.</summary>
+    public bool Slight;
 
     /// <summary>
     /// The one form of a printed number, whatever found it: no blanks, no label glued to it by a mark or in another script
@@ -82,6 +84,9 @@ internal static class NumberReader
 {
     /// <summary>The largest step between two sales of one till that still counts as growing.</summary>
     const long MaxStep = 50;
+
+    /// <summary>Why a number under its label is not certain when only its digits are in doubt: a second reader that sees the same ones settles it.</summary>
+    internal const string Once = "label, read by OCR once";
 
     /// <summary>
     /// A sale whose number is printed and not read for sure may go by the program's own mark of it (Ali, 30 Dec 2026). The lab
@@ -182,8 +187,8 @@ internal static class NumberReader
             if (c.Rank < 2 && !(c.Learned is { Same: 0, Changed: >= 1 })) continue;
             bool rival = labelled.Any(x => x != c && x.Rank == c.Rank && x.Text != c.Text && !(c.Learned?.Changed > 0 && !(x.Learned?.Changed > 0)));
             bool stuck = c.Learned is { Changed: 0 } l && NumberCandidate.Normal(l.Last) == c.Text;
-            bool read = s.Exact || (c.Token.Sure || c.Twice || Expected(c, memory)) && !Back(c, memory, day);
-            return Found(c, !rival && !stuck && read, rival ? "two numbers with the same label" : stuck ? "the number of the last sale" : read ? "label" : "label, read by OCR once");
+            bool read = s.Exact || !Leaps(c, memory) && !(c.Slight && !Expected(c, memory)) && !VagueRx.IsMatch(c.Text) && !Half(s, c) && (c.Token.Sure || c.Twice || Expected(c, memory)) && !Back(c, memory, day);
+            return Found(c, !rival && !stuck && read, rival ? "two numbers with the same label" : stuck ? "the number of the last sale" : read ? "label" : Leaps(c, memory) || c.Slight || VagueRx.IsMatch(c.Text) || Half(s, c) || Back(c, memory, day) ? "label, out of its series" : Once);
         }
 
         // No label: the number that grew by small steps over the last papers, at one place.
@@ -191,7 +196,7 @@ internal static class NumberReader
         var grown = all.Where(c => c.Rank > -1 && c.Text.Count(char.IsDigit) >= 3 && c.Learned is { Same: 0, Grew: >= 1 } l
                 && (l.Grew >= 3 ? c.Text != l.Last || memory.Seen.Any(p => p.No == c.Text) : NumberCandidate.Growth(l.Last, c.Text) is { } g && g > 0 && (g <= 3 && l.Step <= 3 || g <= MaxStep && l.Grew >= 2) || memory.Seen.Any(p => p.No == c.Text && !p.Made)))
             .OrderByDescending(c => c.Twice).ThenByDescending(c => c.Text.Count(char.IsDigit)).ThenByDescending(c => c.Learned!.Grew).ToList();
-        if (grown.Count > 0) return Found(grown[0], s.Exact || (grown[0].Token.Sure || Expected(grown[0], memory) || grown[0].Twice) && !Back(grown[0], memory, day), "grows from paper to paper");
+        if (grown.Count > 0) return Found(grown[0], s.Exact || !VagueRx.IsMatch(grown[0].Text) && (grown[0].Token.Sure || Expected(grown[0], memory) || grown[0].Twice) && !Back(grown[0], memory, day), "grows from paper to paper");
 
         // A barcode or a tax code that is also printed.
         if (!all.Any(c => c.Order) && all.Where(c => c.Rank > -1 && c.Coded).OrderByDescending(c => c.Rank).FirstOrDefault() is { } coded) return Found(coded, true, "printed and in a code");
@@ -210,6 +215,19 @@ internal static class NumberReader
         No = "M" + content, Made = true, Missing = missing, Unread = unread, Why = why + (missing ? ", though this shop's papers have one" : ""),
         Certain = !missing && !unread && (s.Exact || total.Certain && day.HasTime),
     };
+
+    /// <summary>«888958» after «88957»: a colon or a line beside a picture's number was read as one more digit.</summary>
+    static bool Leaps(NumberCandidate c, ReaderMemory memory)
+    {
+        var before = memory.Seen.Where(p => !p.Made).Select(p => p.No).ToList();
+        if (before.Count < 2 || before.Skip(before.Count - 2).Any(n => n.Length != before[before.Count - 1].Length)) return false;
+        string last = before[before.Count - 1];
+        return last.Length != c.Text.Length && NumberCandidate.Growth(last, c.Text) is { } g && Math.Abs(g) > 1000;
+    }
+
+    /// <summary>«رقم ٢٩٤ # Invoice ٠٨٠٧٦» is ٠٨٠٧٦٢٩٤ torn apart by a narrow blank: a piece of a number, whatever grew.</summary>
+    static bool Half(Sheet s, NumberCandidate c) =>
+        c.Token.Torn && s.Rows[c.Token.Row].Tokens.Any(t => t != c.Token && t.Kind == TokenKind.Number && t.Torn && t.Text.Length >= 2 && t.Text.All(char.IsDigit));
 
     /// <summary>A number from before the last one, on a paper whose day was not read: an older sale printed again.</summary>
     static bool Back(NumberCandidate c, ReaderMemory memory, DayFound day) =>
@@ -264,6 +282,8 @@ internal static class NumberReader
                     for (; k + 1 < row.Tokens.Count && Continues(row.Tokens, k + 1); k++) c.Token = Joined(c.Token, row.Tokens[k + 1]);
                 // «No 7» among the items is a remark. «Gift voucher 95250» under a total of 95250 is an amount.
                 if (c.Rank is > 1 and < 2.5 && c.Text.Length < 3 || c.Rank is > 0 and < 3 && s.Amounts.Any(a => a.Money && a.Token != t && a.Units >= 1000 && a.Token.Text == t.Text)) c.Rank = Math.Min(c.Rank, 1);
+                // «صندوق رقم: 04» on a picture, its first word lost: one or two digits under a bare «No» are the till's or the table's.
+                c.Slight = !s.Exact && c.Rank is >= 2.5 and < 4 && c.Text.Count(char.IsDigit) < 3;
                 c.Order = s.Hits[i].LastOrDefault(h => h.To < first).Role == Role.Order;
                 if (codes.Seller != null && Plain(c.Text) == codes.Seller || c.Rank == 3 && fromAbove && c.Text.Length >= 13 && c.Text.All(char.IsDigit)) c.Rank = -1;
                 string at = fromAbove ? "^" + s.Rows[i - 1].Static + "|" + ColumnOf(s, i, first) : own.Count(char.IsLetter) >= 2 ? own + "|" + nth : own + "^" + above + "|" + nth;
@@ -294,6 +314,8 @@ internal static class NumberReader
     /// <summary>«7R0NP0AN»: digits and letters in one word, where an O and a 0 (an I and a 1) are told apart by nobody on a picture.</summary>
     static readonly Regex MixedRx = new(@"(?=[A-Za-z0-9]*[01OIl])(?:[A-Za-z]+\d+[A-Za-z]|\d+[A-Za-z]+\d|\d+[A-Za-z]*[OIl]|[A-Za-z]*[OIl]\d)", RegexOptions.Compiled);
     static readonly Regex SmallRx = new(@"^(?=[A-Zl]*[A-Z])(?=[A-Zl]*l)[A-Zl]+[-/_.#]?\d", RegexOptions.Compiled);
+    /// <summary>«S1-0091» is «SI-0091» on most papers, and «07MC» a piece of a code: on a picture the program's own mark is the better name.</summary>
+    static readonly Regex VagueRx = new(@"^[A-Z]{1,3}1[-/]|^\d{1,4}[A-Za-z]{1,3}$", RegexOptions.Compiled);
     static readonly Regex TillRx = new(@"^(?:TILL|POS|TERMINAL|COUNTER|REG|STATION|DESK)[-_ ]?\d{1,3}$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     static readonly Regex WayRx = new(@"^(\d+)[-/](?:TAKE(?:-?AWAY|-?OUT)?|DINE(?:-?IN)?|EAT(?:-?IN)?|DELIVERY|PICK-?UP|WALK(?:-?IN)?|TABLE|CASH|CREDIT|COPY)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 

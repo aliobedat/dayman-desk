@@ -939,6 +939,24 @@ public static class SmartReaderTests
         Assert.Equal("SI-91131", Of("Invoice No  Sl-91131").InvoiceNo, "small l among capitals");
     }
 
+    /// <summary>Two readers that prove the same total and see the same number, neither sure of its digits, are certain together. Not of a code of letters and digits, and not when one saw a refund.</summary>
+    public static void TestTwoReadersSettleTheNumber()
+    {
+        var now = new DateTime(2026, 8, 11, 20, 30, 0);
+        ReadResult Both(string a, string b, string head = "إيصال دفع")
+        {
+            ReceiptPage Page(string no, string title) => ReceiptPage.FromLines(new[] { "محل الحي", title, no + "  رقم الفاتورة", "التاريخ  11/08/2026", "المجموع  14.750", "المدفوع  20.000", "الباقي  5.250" }, "ocr", exact: false);
+            var pages = new List<ReceiptPage> { Page(a, "إيصال دفع"), Page(b, head) };
+            ReadResult Says(ReceiptPage p) => SmartReader.Read(p, new ReaderMemory { Decimals = 3 }, now);
+            return OcrPages.Judge(pages, Says(pages[0]), Says);
+        }
+        var r = Both("9705346", "9705346");
+        Assert.True(r.Certain && r.InvoiceNo == "9705346" && r.Total == 14.75m, $"the same number: {r.InvoiceWhy}, {r.TotalWhy}");
+        Assert.True(!Both("9705346", "9705348").Certain, "two numbers");
+        Assert.True(!Both("KA6B9LKX", "KA6B9LKX").Certain, "letters among digits");
+        Assert.True(!Both("9705346", "9705346", "فاتورة مرتجع").Certain, "one saw a refund");
+    }
+
     /// <summary>One printed mark read as «,» here and «٫» there: 77.664 was taken for 77664, for certain. Two marks in one number stay two.</summary>
     public static void TestOneMarkReadInTwoWaysIsOne()
     {

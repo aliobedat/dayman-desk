@@ -18,11 +18,15 @@ public sealed class PrintLetters
     /// <summary>One convolution with its shift. Deep: each channel by itself.</summary>
     sealed class Conv { public int In, Out, KH, KW, SH, SW; public bool Deep; public float[] W = null!, B = null!; }
 
-    static readonly Lazy<PrintLetters?> Own = new(() =>
+    static PrintLetters? Load(string name)
     {
-        using var s = typeof(PrintLetters).Assembly.GetManifestResourceStream("letters.bin");
+        using var s = typeof(PrintLetters).Assembly.GetManifestResourceStream(name);
         return s == null ? null : new PrintLetters(s);
-    });
+    }
+
+    static readonly Lazy<PrintLetters?> Own = new(() => Load("letters.bin")), Other = new(() => Load("letters2.bin"));
+    /// <summary>A second network that learned from other papers and other printers: asked when the first one leaves a receipt in doubt.</summary>
+    public static PrintLetters? Second => Other.Value;
     /// <summary>The network of this version of the program.</summary>
     public static PrintLetters? Shipped => Own.Value;
 

@@ -85,7 +85,7 @@ internal static class TotalReader
         {
             only.Proofs[ProofKind.Items] = new Proof(ProofKind.Items, only.Value, 2.5, "a x b = c", true);
             var at = only.At.OrderByDescending(a => a.Row).First();
-            (found.Value, found.Best, found.Row, found.SheetRow, found.Certain, found.Why) = (only.Value, only, at.Token.PageRow, at.Row, !s.Habit.Unsure, "a x b = c, the paper's only amounts");
+            (found.Value, found.Best, found.Row, found.SheetRow, found.Certain, found.Why) = (only.Value, only, at.Token.PageRow, at.Row, !s.Habit.Unsure && !Nothing(s, only) && !(!s.Exact && s.Amounts.Any(a => a.Role == Role.Discount && a.Units != 0)), "a x b = c, the paper's only amounts");
             return found;
         }
         var heights = s.Amounts.Where(a => a.Money).Select(a => a.Token.Height).OrderBy(h => h).ToList();
@@ -252,6 +252,14 @@ internal static class TotalReader
         return false;
     }
 
+    /// <summary>A worded total above it and the next amount below it add up to it: it is the customer's money, and they are the price and the change.</summary>
+    static bool Given(Sheet s, Candidate best)
+    {
+        int row = best.At.Max(a => a.Row);
+        var change = s.Amounts.Where(a => a.Money && a.Units > 0 && a.Row > row).OrderBy(a => a.Row).FirstOrDefault();
+        return change != null && change.Role is not (Role.Tax or Role.Net) && s.Amounts.Any(a => a.Money && a.Row < row && Word(a) >= 1.4 && a.Units != change.Units && a.Units + change.Units == best.Value);
+    }
+
     /// <summary>Another amount with an equation of its own. (The net and the tax beside it in a table's last row are none.)</summary>
     static bool Rival(List<Candidate> order, Candidate best) =>
         order.Any(c => c != best && !c.Step && !c.At.All(a => best.At.Any(b => b.Row == a.Row)) && c.Proofs.Values.Any(p => p.Kind is ProofKind.Items or ProofKind.Foot or ProofKind.Pay && (p.Plain || p.Strength >= Enough)));
@@ -277,6 +285,10 @@ internal static class TotalReader
         if (!word && best.Word < 1.4 && !paid && s.Amounts.Any(a => a.Money && a.Units > 0 && !a.Negative && a.Role is Role.Paid or Role.Cash or Role.Card)) return false;
         if (!paid && math.TakenFrom(best.Value)) return false;
         if (!paid && !s.Exact && Lowered(s, best)) return false;
+        // A picture's discount under it, and its words below were lost: what is payable was not read.
+        if (!paid && !s.Exact && s.Amounts.Any(a => a.Money && a.Role == Role.Discount && a.Units != 0 && a.Row > best.At.Max(x => x.Row))) return false;
+        // «المبلغ النهائي 12.189 | للدفوع 13.000 | الباقي 0.811»: the word of what was paid was misread.
+        if (!s.Exact && Given(s, best)) return false;
         // «٨٥١٠٠٠٠» beside «٩٧٠١٫٤٠»: a picture's mark was lost, the zeros after it were not.
         if (!s.Exact && (s.Habit.Decimals is 2 or 3) && best.At.All(a => a.Decimals == 0 && a.Token.Text.Length >= s.Habit.Decimals + 3 && a.Token.Text.EndsWith(new string('0', s.Habit.Decimals), StringComparison.Ordinal))) return false;
         // «OFFER 100% -4.000, BALANCE DUE 0.000»: nothing is payable.

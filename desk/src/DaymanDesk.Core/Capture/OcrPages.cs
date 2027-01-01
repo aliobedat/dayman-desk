@@ -10,6 +10,9 @@ public static class OcrPages
     const string NumberChars = "0123456789.,:/-%";
     const string CodeChars = "0123456789.,-/_#ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
+    /// <summary>«9660273», «INV-0283». Where letters stand among the digits («KA6B9LKX») two readers take the same A for an 8.</summary>
+    static readonly System.Text.RegularExpressions.Regex PlainRx = new(@"^(?:[A-Za-z]{1,5}[-/_.]?)?[0-9]+$", System.Text.RegularExpressions.RegexOptions.Compiled);
+
     /// <summary>Letters of a page on its head are seen less clearly than this (0.70 to 0.87 in the lab); an upright one's mostly above 0.95.</summary>
     const double Upright = 0.9;
 
@@ -35,6 +38,7 @@ public static class OcrPages
                 if (better > clear + 0.08) (bmp, page) = (turned, other);
             }
             if (agreed(page)) return;
+            if (letters == PrintLetters.Shipped && PrintLetters.Second is { } second && agreed(PictureText.Read(bmp, second, codes, known))) return;
         }
         if (ocr == null) return;
         var clean = bmp.Despeckled();
@@ -60,13 +64,31 @@ public static class OcrPages
         // (One with the printed number goes before one that had to make a mark.)
         int at = all.FindIndex(x => x.Says.Certain && !x.Says.InvoiceMade);
         if (at < 0) at = all.FindIndex(x => x.Says.Certain);
-        if (at < 0) return first;
+        if (at < 0)
+        {
+            // Nobody is certain alone, but the sums prove the total for two readers, and both see the same number under the same label.
+            foreach (var x in all.Where(x => Agreed(x.Says)))
+                if (all.Any(y => y.Page != x.Page && Agreed(y.Says) && y.Says.Total == x.Says.Total && y.Says.InvoiceNo == x.Says.InvoiceNo)
+                    && !all.Any(y => y.Says.Kind is PaperKind.Refund or PaperKind.PreBill || y.Says.Old || y.Says.TotalCertain && y.Says.Total != x.Says.Total))
+                {
+                    readings.Remove(x.Page);
+                    readings.Insert(0, x.Page);
+                    return new ReadResult
+                    {
+                        Kind = x.Says.Kind, Total = x.Says.Total, TotalCertain = true, TotalWhy = x.Says.TotalWhy, TotalRow = x.Says.TotalRow, InvoiceNo = x.Says.InvoiceNo, InvoiceCertain = true,
+                        InvoiceWhy = "label, two readers see the same", InvoiceRow = x.Says.InvoiceRow, PrintedTime = x.Says.PrintedTime, Solid = x.Says.Solid, Clear = x.Says.Clear,
+                    };
+                }
+            return first;
+        }
+        static bool Agreed(ReadResult r) => r.Kind == PaperKind.Sale && r.TotalCertain && !r.Old && !r.InvoiceMade && !r.InvoiceCertain && r.InvoiceNo is { } no && no.Count(char.IsDigit) >= 4 && PlainRx.IsMatch(no) && r.InvoiceWhy == NumberReader.Once;
         var best = all[at];
         readings.Remove(best.Page);
         readings.Insert(0, best.Page);
         var others = all.Where((_, i) => i != at).Select(x => x.Says).ToList();
         bool made = best.Says.InvoiceMade;
-        bool Against(ReadResult r) => r.TotalCertain && r.Total != best.Says.Total
+        // (One reader saw «مرتجع» where the best one saw nothing: no sale.)
+        bool Against(ReadResult r) => r.Kind is PaperKind.Refund or PaperKind.PreBill || r.TotalCertain && r.Total != best.Says.Total
             || r.InvoiceCertain && r.InvoiceNo != best.Says.InvoiceNo && !(NumberReader.OwnNames && (r.InvoiceMade || made));
         // Two sums of the paper give the total: then another reading that sees the same amount and one that sees the same number are enough,
         // they need not prove it by themselves. One sum («1 x 9000 = 9000», a zero lost twice) is not: two readings lose the same digit.
