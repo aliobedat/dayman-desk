@@ -1,5 +1,5 @@
 # Installs one unpacked maker's driver on this throw-away machine and prints invented receipts to a file through it. ASCII only: Arabic is built from code points.
-param([string]$Dir, [string]$Match, [string]$Tag)
+param([string]$Dir, [string]$Match, [string]$Tag, [switch]$Ready)
 $ErrorActionPreference = 'Continue'
 Get-ChildItem $Dir -Recurse -Include *.cat | ForEach-Object { $s = Get-AuthenticodeSignature $_.FullName; "SIG $($s.Status) | $($_.FullName.Replace($Dir,'')) | $($s.SignerCertificate.Subject)"
   if ($s.Status -eq 'Valid') { $st = New-Object Security.Cryptography.X509Certificates.X509Store 'TrustedPublisher','LocalMachine'; $st.Open('ReadWrite'); $st.Add($s.SignerCertificate); $st.Close() } }
@@ -11,6 +11,7 @@ foreach ($i in Get-ChildItem $Dir -Recurse -Filter *.inf) {
   $str = @{}; [regex]::Matches($t, '(?m)^\s*([\w.\-]+)\s*=\s*"([^"]*)"') | ForEach-Object { $str[$_.Groups[1].Value] = $_.Groups[2].Value }
   [regex]::Matches($t, '(?m)^\s*(?:"([^"]+)"|%([^%]+)%)\s*=\s*[^,\r\n]+,') | ForEach-Object { if ($_.Groups[1].Success) { $names += $_.Groups[1].Value } else { $names += $str[$_.Groups[2].Value] } }
 }
+if ($Ready) { $names = Get-PrinterDriver | ForEach-Object Name }
 $names = $names | Sort-Object -Unique; "NAMES $($names -join ' ; ')"
 Add-Type -AssemblyName System.Drawing
 function U($h) { -join ($h -split ' ' | ForEach-Object { if ($_ -eq '_') { ' ' } else { [char][Convert]::ToInt32($_, 16) } }) }
