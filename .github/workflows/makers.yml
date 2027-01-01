@@ -7,24 +7,23 @@ on:
 permissions:
   contents: read
 jobs:
-  look:
+  print:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: xprinter, url: 'https://omo-oss-file110.thefastfile.com/portal-saas/pg2026063016491884746/cms/file/windows%20driver.zip', file: x.zip }
-          - { name: xprinter2, url: 'https://omo-oss-file110.thefastfile.com/portal-saas/pg2026063016491884746/cms/file/window~1.zip', file: x.zip }
-          - { name: epson, url: 'https://ftp.epson.com/drivers/APD_612_T20III_WM.exe', file: x.exe }
-          - { name: citizen, url: 'https://www.citizen-systems.com/resource/support/POS/Drivers/cts310ii_lm_v3000.exe', file: x.exe }
+          - { name: epson20, url: 'https://ftp.epson.com/drivers/APD_612_T20III_WM.exe', inner: 'APD_612_T20III.exe', match: 'EPSON' }
+          - { name: epson88, url: 'https://ftp.epson.com/drivers/APD_612_T88VI_WM.exe', inner: 'APD_612_T88VI.exe', match: 'EPSON' }
     runs-on: windows-2022
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      - shell: pwsh
+      - uses: actions/checkout@v4
+      - shell: powershell
         run: |
-          Invoke-WebRequest '${{ matrix.url }}' -OutFile '${{ matrix.file }}' -UserAgent 'Mozilla/5.0' -MaximumRetryCount 4 -RetryIntervalSec 5
-          Get-FileHash '${{ matrix.file }}' | Format-List Hash; (Get-Item '${{ matrix.file }}').Length
-          7z x '${{ matrix.file }}' -oout -y | Select-Object -Last 4
-          foreach ($n in 1..3) { Get-ChildItem out -Recurse -Include *.zip,*.exe,*.msi,*.7z,*.rar,*.cab | Where-Object { $_.Length -gt 200kb -and !(Test-Path "$($_.FullName).d") } | ForEach-Object { 7z x $_.FullName "-o$($_.FullName).d" -y | Out-Null } }
-          Get-ChildItem . -Recurse -Include *.exe,*.cat,*.msi | Select-Object -First 30 | ForEach-Object { $s = Get-AuthenticodeSignature $_.FullName; "SIG $($s.Status) | $($_.Length) | $($_.FullName.Replace($pwd.Path,'')) | $($s.SignerCertificate.Subject)" }
-          Get-ChildItem out -Recurse -Filter *.inf | ForEach-Object { "INF $($_.FullName.Replace($pwd.Path,''))"; Get-Content $_.FullName | Select-String -Pattern '^\s*"[^"]+"\s*=' | Select-Object -First 12 | ForEach-Object { "   $_" } }
-          "FILES"; Get-ChildItem out -Recurse -File | Select-Object -First 90 | ForEach-Object { "F $($_.Length) $($_.FullName.Replace($pwd.Path,''))" }
+          $ProgressPreference = 'SilentlyContinue'; $w = 'C:\w'; mkdir $w | Out-Null; cd $w
+          curl.exe -sSL -A 'Mozilla/5.0' -o x.exe '${{ matrix.url }}'; $s = Get-AuthenticodeSignature x.exe; "SIG $($s.Status) $($s.SignerCertificate.Subject)"; if ($s.Status -ne 'Valid') { exit 1 }
+          choco install innoextract -y --no-progress | Select-Object -Last 3
+          innoextract -q -d o x.exe | Out-Null
+          $in = Get-ChildItem o -Recurse -Filter '*.exe' | Sort-Object Length -Descending | Select-Object -First 1; "INNER $($in.Name)"
+          7z x $in.FullName -oC:\d -y | Select-Object -Last 3
+          powershell -ExecutionPolicy Bypass -File "$env:GITHUB_WORKSPACE\desk\lab\print.ps1" -Dir C:\d -Match '${{ matrix.match }}' -Tag '${{ matrix.name }}'
