@@ -60,6 +60,65 @@ public static class CompatTests
         Assert.True(RasterDecoder.Decode(whole.Take(1000).ToArray()) == null, "a cut off picture is none");
     }
 
+    /// <summary>
+    /// One receipt as the drivers of thermal printers send it, by the makers' own command books: in bands, in columns, in halves side by
+    /// side, without its blank rows, without its blank left side. Each must give the very same picture.
+    /// </summary>
+    public static void TestEveryWayADriverSendsAPicture()
+    {
+        const int W = 576, B = W / 8, H = 24 * 30;
+        var px = new byte[W * H];
+        for (int line = 0; line < 18; line++)
+            for (int i = 0; i < 24; i++)
+                for (int y = 0; y < 17; y++) for (int x = 0; x < 9; x++)
+                    if ((i * 7 + line * 5 + x / 3 * 3 + y / 4) % 5 < 2 && (i + line) % 6 != 0) px[(line * 40 + 4 + y) * W + 40 + i * 20 + x] = 1;
+        byte[] Rows(int y, int h, int from = 0, int to = B) => Enumerable.Range(y, h).SelectMany(r => Enumerable.Range(from, to - from).Select(c => (byte)Enumerable.Range(0, 8).Sum(k => px[r * W + c * 8 + k] << 7 - k))).ToArray();
+        byte[] Cols(int y, int h, int from = 0, int to = W) => Enumerable.Range(from, to - from).SelectMany(x => Enumerable.Range(0, h / 8).Select(c => (byte)Enumerable.Range(0, 8).Sum(k => px[(y + c * 8 + k) * W + x] << 7 - k))).ToArray();
+        bool Blank(int y, int h) => Rows(y, h).All(b => b == 0);
+        byte[] P(params object[] parts) => parts.SelectMany(p => p switch { byte[] b => b, string t => Encoding.GetEncoding("ISO-8859-1").GetBytes(t), int n => new[] { (byte)n }, short n => new[] { (byte)n, (byte)(n >> 8) }, _ => throw new ArgumentException() }).ToArray();
+        byte[] Bands(Func<int, byte[]> one, string head = "\u001b@", string foot = "\u001dV\u0042\0") => P(head, Enumerable.Range(0, H / 24).SelectMany(i => one(i * 24)).ToArray(), foot);
+        byte[] Gs(int y, int h = 24) => P("\u001dv0\0", (short)B, (short)h, Rows(y, h));
+        byte[] L(int fn, byte[] body) => P("\u001d8L", BitConverter.GetBytes(body.Length + 2), 48, fn, body);
+        int first = Enumerable.Range(0, H).First(y => !Blank(y, 1)), last = Enumerable.Range(0, H).Last(y => !Blank(y, 1));
+        var ways = new Dictionary<string, byte[]>
+        {
+            ["one picture"] = P("\u001b@", Gs(0, H), "\u001dV\u0042\0"),
+            ["Xprinter: GS U B, each band with its own feed"] = Bands(y => P(Gs(y), "\u001bJ", 24), "\u001b@\u001dUB\u0001\u0018"),
+            ["a copy of it without GS U B"] = Bands(y => P(Gs(y), "\u001bJ", 24)),
+            ["Xprinter, blank bands as feeds"] = Bands(y => Blank(y, 24) ? P("\u001bJ", 24) : P(Gs(y), "\u001bJ", 24), "\u001b@\u001dUB\u0001\u0018"),
+            ["rows, blank ones as feeds"] = P("\u001b@", Enumerable.Range(0, H).SelectMany(y => Blank(y, 1) ? P("\u001bJ", 1) : Gs(y, 1)).ToArray()),
+            ["ESC * 33 and LF, spacing 24"] = Bands(y => P("\u001b*!", (short)W, Cols(y, 24), "\n"), "\u001b@\u001b3\u0018"),
+            ["ESC * 33 and LF, the spacing forgotten"] = Bands(y => P("\u001b*!", (short)W, Cols(y, 24), "\n")),
+            ["ESC * 33 and ESC J 24"] = Bands(y => P("\u001b*!", (short)W, Cols(y, 24), "\u001bJ", 24)),
+            ["ESC * 33 in two halves"] = Bands(y => P("\u001b*!", (short)300, Cols(y, 24, 0, 300), "\u001b*!", (short)276, Cols(y, 24, 300, W), "\r\n"), "\u001b@\u001b3\u0018"),
+            ["ESC $ over the blank left side"] = Bands(y => P("\u001b$", (short)40, "\u001b*!", (short)(W - 40), Cols(y, 24, 40), "\n"), "\u001b@\u001b3\u0018"),
+            ["GS L margin"] = P("\u001b@\u001dL", (short)40, "\u001dv0\0", (short)(B - 5), (short)H, Rows(0, H, 5)),
+            ["GS 8 L rows"] = Bands(y => P(L(112, P("0\u0001\u00011", (short)W, (short)24, Rows(y, 24))), "\u001d(L\u0002\u000002")),
+            ["GS 8 L columns"] = Bands(y => P(L(113, P("0\u0001\u00011", (short)W, (short)24, Cols(y, 24))), "\u001d(L\u0002\u000002")),
+            ["GS 8 L in two halves"] = Bands(y => P(L(112, P("0\u0001\u00011", (short)320, (short)24, Rows(y, 24, 0, 40))), "\u001b$", (short)320, L(112, P("0\u0001\u00011", (short)256, (short)24, Rows(y, 24, 40))), "\u001d(L\u0002\u000002")),
+            ["stored under a key, then printed"] = P("\u001b@", L(83, P("0AB\u0001", (short)W, (short)H, "1", Rows(0, H))), "\u001d(L\u0006\00UAB\u0001\u0001"),
+            ["GS * and GS /"] = Bands(y => P("\u001d*", 72, 3, Cols(y, 24), "\u001d/\0")),
+            ["GS Q 0"] = Bands(y => P("\u001dQ0\0", (short)W, (short)3, Cols(y, 24))),
+            ["FS q and FS p"] = P("\u001b@\u001cq\u0001", (short)72, (short)(H / 8), Cols(0, H), "\u001cp\u0001\0"),
+            ["Star raster"] = P("\u001b@\u001b*rR\u001b*rA", Enumerable.Range(0, H).SelectMany(y => Blank(y, 1) ? P("\u001b*rY1\0") : P("b", (short)B, Rows(y, 1))).ToArray(), "\u001b*rB"),
+            ["StarPRNT"] = Bands(y => P("\u001b\u001dS\u0001", (short)B, (short)24, 0, Rows(y, 24)), "\u001b@", "\u001bd\u0002"),
+            ["Star line mode, columns"] = Bands(y => P("\u001bX", (short)W, Cols(y, 24), "\n"), "\u001b@\u001b0", "\u001bd\u0002"),
+            ["Star line mode, rows"] = Bands(y => P("\u001bk", B, 0, Rows(y, 24), "\n"), "\u001b@\u001b0", "\u001bd\u0002"),
+        };
+        foreach (var (name, job) in ways)
+        {
+            var parsed = EscPosParser.Parse(job);
+            var bmp = RasterDecoder.Decode(job, parsed) ?? throw new Exception(name + ": no picture");
+            Assert.True(parsed.TextBytes == 0, name + ": no picture byte is taken for text, " + parsed.TextBytes);
+            Assert.True(bmp.Width >= W - 8 && bmp.Width <= W + 8, name + ": width " + bmp.Width);
+            // (A feed before the first picture is the paper's margin, and so is what comes after the last.)
+            int top = Enumerable.Range(0, bmp.Height).First(y => !bmp.BlankRow(y)), wrong = 0;
+            for (int y = first; y <= last; y++) for (int x = 0; x < W; x++)
+                if (px[y * W + x] != (y - first + top < bmp.Height && x < bmp.Width ? bmp.Pixels[(y - first + top) * bmp.Width + x] : 0)) wrong++;
+            Assert.Equal(0, wrong, name + ": dots that differ");
+        }
+    }
+
     /// <summary>A ticket for the cook that never says «kitchen»: an order number, things, counts, and no price.</summary>
     public static void TestAnOrderWithoutPricesIsTheCooks()
     {

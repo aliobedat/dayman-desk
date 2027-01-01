@@ -326,7 +326,7 @@ public sealed partial class DeskAgent
                     p.Form?.Invoke(PaperForm.RawDrawn);
                     await ReadPictureAsync(r, Blind ? null : RasterDecoder.Decode(job), printer).ConfigureAwait(false);
                 }
-                else if (IsPrinterCommand(a)) r.Nothing = true;
+                else if (IsPrinterCommand(a) && job.Length < 512) r.Nothing = true; // (a longer one is a picture in a form not known here: it is told of, and Windows is asked for the drawing)
                 else r.UnknownFormat = a.Format;
                 break;
             case SpoolKind.Picture:

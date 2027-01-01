@@ -356,7 +356,7 @@ public interface IOcr
 
 /// <summary>
 /// Rebuilds the printed picture of an image receipt from its ESC/POS raster commands (GS v 0, ESC *, GS ( L and
-/// GS 8 L function 112), stacked top to bottom in print order and scaled to square dots.
+/// GS 8 L function 112 and others), each where the head stood on the paper (PaperHead), in square dots.
 /// </summary>
 public static class RasterDecoder
 {
@@ -366,31 +366,39 @@ public static class RasterDecoder
 
     public static MonoBitmap? Decode(byte[] job, ParsedJob parsed)
     {
-        var parts = new List<MonoBitmap>();
-        int width = 0, height = 0;
-        foreach (var piece in parsed.RasterPieces)
+        var pieces = parsed.RasterPieces;
+        // A till whose driver sends its bands and feeds each one's own height behind it, as if the printer had not moved by itself:
+        // then it does not (Xprinter's driver says so with GS U B; its copies may not).
+        bool twice = pieces.Count(p => p.Feed > 0 && p.Feed == p.Height * p.ScaleY) is var own && own >= 3 && own >= 0.8 * (pieces.Count - 1);
+        int page = WidthOf(parsed), height = 0, less = 0;
+        var parts = new List<(MonoBitmap B, int X, int Y)>();
+        foreach (var piece in pieces)
         {
             var b = Piece(job, piece);
-            if (b == null) continue;
-            if (b.Width > MaxWidth || height + b.Height > MaxHeight) return null;
-            parts.Add(b);
-            width = Math.Max(width, b.Width);
-            height += b.Height;
+            if (b != null)
+            {
+                if (b.Width > MaxWidth) return null;
+                int x = piece.Align switch { 1 => (page - b.Width) / 2, 2 => page - b.Width, _ => piece.X }, y = Math.Max(0, piece.Y - less);
+                if (y + b.Height > MaxHeight) return null;
+                parts.Add((b, x, y));
+                height = Math.Max(height, y + b.Height);
+                // (Piece cut a long blank end off it: what follows moves up.)
+                less += piece.Height * piece.ScaleY - b.Height;
+            }
+            if (twice && piece.Feed == piece.Height * piece.ScaleY) less += piece.Feed;
         }
-        if (parts.Count == 0 || width == 0 || height == 0) return null;
+        if (parts.Count == 0 || page <= 0 || height == 0) return null;
+        int width = Math.Min(MaxWidth, page);
         var o = new MonoBitmap(width, height);
-        int y0 = 0;
-        foreach (var b in parts)
-        {
-            for (int y = 0; y < b.Height; y++) Array.Copy(b.Pixels, y * b.Width, o.Pixels, (y0 + y) * width, b.Width);
-            y0 += b.Height;
-        }
+        foreach (var (b, x, y0) in parts)
+            for (int y = 0; y < b.Height; y++)
+                for (int i = 0; i < b.Width; i++) if (b.Pixels[y * b.Width + i] != 0 && x + i >= 0 && x + i < width) o.Pixels[(y0 + y) * width + x + i] = 1;
         return o;
     }
 
     /// <summary>WO-127: the width Decode gives the job's picture (0: no image).</summary>
     public static int WidthOf(ParsedJob parsed) =>
-        parsed.RasterPieces.Select(p => (p.Format == RasterFormat.GsV0 ? p.Width * 8 : p.Width) * p.ScaleX).DefaultIfEmpty(0).Max();
+        parsed.RasterPieces.Select(p => (p.Align == 0 ? p.X : 0) + (p.Format == RasterFormat.GsV0 ? p.Width * 8 : p.Width) * p.ScaleX).DefaultIfEmpty(0).Max();
 
     static MonoBitmap? Piece(byte[] d, RasterPiece p)
     {

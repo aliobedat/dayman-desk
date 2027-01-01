@@ -147,7 +147,7 @@ public static class ReceiptAnalyzer
             HasRaster = job.RasterCommands > 0,
             HasCut = job.HasCut, Codes = job.Codes,
             CutAtEnd = job.HasCut && job.LastCutOffset > job.LastTextOffset
-                && (job.RasterPieces.Count == 0 || job.LastCutOffset > job.RasterPieces[job.RasterPieces.Count - 1].Offset),
+                && (job.RasterPieces.Count == 0 || job.LastCutOffset > job.RasterPieces[job.RasterPieces.Count - 1].At),
             ImageWidth = RasterDecoder.WidthOf(job),
             CodePage = kind == ReceiptKind.Text && hasArabic ? best.CodePage : null,
             EncodingName = kind == ReceiptKind.Text ? (hasArabic ? Label(best.CodePage) : "Latin") : "",
