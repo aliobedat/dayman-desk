@@ -28,7 +28,7 @@ public static class Gdi {
   [DllImport("gdi32", CharSet = CharSet.Unicode)] static extern bool TextOut(IntPtr h, int x, int y, string s, int n); [DllImport("gdi32")] static extern int SetTextAlign(IntPtr h, int a);
   [DllImport("gdi32", CharSet = CharSet.Unicode)] static extern int StartDoc(IntPtr h, ref DI d); [DllImport("gdi32")] static extern int StartPage(IntPtr h); [DllImport("gdi32")] static extern int EndPage(IntPtr h); [DllImport("gdi32")] static extern int EndDoc(IntPtr h);
   static Dictionary<string, LF> Fonts(IntPtr dc) { var all = new Dictionary<string, LF>(); foreach (byte cs in new byte[] { 1, 0, 255 }) { var q = new LF { Cs = cs, Face = "" }; var names = new List<string>();
-      EnumFontFamiliesEx(dc, ref q, (ref LF lf, IntPtr tm, int type, IntPtr x) => { if ((type & 2) != 0 && !lf.Face.StartsWith("@")) { if (!all.ContainsKey(lf.Face)) all[lf.Face] = lf; } return 1; }, IntPtr.Zero, 0); } return all; }
+      EnumFontFamiliesEx(dc, ref q, (ref LF lf, IntPtr tm, int type, IntPtr x) => { if ((type & 2) != 0 && (type & 4) == 0 && !lf.Face.StartsWith("@")) { if (!all.ContainsKey(lf.Face)) all[lf.Face] = lf; } return 1; }, IntPtr.Zero, 0); } return all; }
   public static string Names(string printer) { var dc = CreateDC("WINSPOOL", printer, null, IntPtr.Zero); var s = ""; foreach (var k in Fonts(dc)) s += k.Key + "(" + k.Value.H + "," + k.Value.Cs + ") "; DeleteDC(dc); return s; }
   public static void Print(string printer, string doc, string[] rows, string face) {
     var dc = CreateDC("WINSPOOL", printer, null, IntPtr.Zero); int dpi = GetDeviceCaps(dc, 90), w = GetDeviceCaps(dc, 8); var fonts = Fonts(dc);
