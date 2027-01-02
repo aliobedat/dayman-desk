@@ -29,7 +29,12 @@ public sealed class PrintLetters
     /// <summary>The networks of an engine pack in the place of the program's own; null: the program's own again. Before anything is read.</summary>
     internal static void Use(byte[]? first, byte[]? second)
     {
-        static Lazy<PrintLetters?> Of(byte[]? b, string own) => b is { Length: > 0 } ? new(new PrintLetters(new MemoryStream(b, false))) : new(() => Load(own));
+        static Lazy<PrintLetters?> Of(byte[]? b, string own)
+        {
+            if (b is not { Length: > 0 }) return new(() => Load(own));
+            var made = new PrintLetters(new MemoryStream(b, false)); // (read now: a broken one is told of here)
+            return new(() => made);
+        }
         (Own, Other) = (Of(first, "letters.bin"), Of(second, "letters2.bin"));
     }
 
