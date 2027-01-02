@@ -60,11 +60,13 @@ public static class CaseFile
         {
             v = Version, cause, engine, driver, source = page.Source, exact = page.Exact, width = Math.Round(page.Width),
             kind = read.Kind.ToString(), name = read.Name.ToString(), currency = read.Currency,
-            read = new { total = read.Total, sure = read.TotalCertain, why = read.TotalWhy, row = read.TotalRow, number = Number(no), numberSure = read.InvoiceCertain, made = read.InvoiceMade, numberWhy = read.InvoiceWhy, numberRow = read.InvoiceRow },
+            read = new { total = read.Total, sure = read.TotalCertain, why = Cut(read.TotalWhy, 200), row = read.TotalRow, number = Number(no), numberSure = read.InvoiceCertain, made = read.InvoiceMade, numberWhy = Cut(read.InvoiceWhy, 200), numberRow = read.InvoiceRow },
             truth = truth is { } t ? new { total = t.Total, number = Number(t.Number) } : null,
-            rows = page.Rows.Select(r => r.Select(x => new object[] { Text(x.Text), Math.Round(x.X), Math.Round(x.Y), Math.Round(x.Width), Math.Round(x.Height), (x.Bold ? 1 : 0) | (x.Sure ? 2 : 0) | (x.Torn ? 4 : 0) })),
+            rows = page.Rows.Take(250).Select(r => r.Take(40).Select(x => new object[] { Cut(Text(x.Text), 160), Math.Round(x.X), Math.Round(x.Y), Math.Round(x.Width), Math.Round(x.Height), (x.Bold ? 1 : 0) | (x.Sure ? 2 : 0) | (x.Torn ? 4 : 0) })),
         }, Json);
     }
+
+    static string Cut(string? t, int most) => t == null ? "" : t.Length <= most ? t : t.Substring(0, most);
 
     /// <summary>The same kind of trouble on the same design: one case of it is enough, and how often it came is counted.</summary>
     public static string Signature(ReceiptPage page, string cause, string driver)
@@ -132,7 +134,7 @@ public sealed class CaseBook
             // (One whose truth the owner told says more than one without.)
             if (File.Exists(file) && truth == null) return false;
             File.WriteAllText(file, CaseFile.Make(page, read, cause, engine, driver, truth), new UTF8Encoding(false));
-            foreach (var old in Directory.GetFiles(_dir, "*.json").OrderByDescending(File.GetLastWriteTimeUtc).Skip(Most)) { File.Delete(old); File.Delete(Path.ChangeExtension(old, ".n")); }
+            foreach (var old in Directory.GetFiles(_dir, "*.json").OrderByDescending(File.GetLastWriteTimeUtc).Skip(Most)) { File.Delete(old); File.Delete(Path.ChangeExtension(old, ".n")); File.Delete(Path.ChangeExtension(old, ".s")); }
             return n == 0;
         }
     }
@@ -144,5 +146,121 @@ public sealed class CaseBook
             if (!Directory.Exists(_dir)) return Array.Empty<(string, int)>();
             return Directory.GetFiles(_dir, "*.json").OrderBy(f => f, StringComparer.Ordinal).Select(f => (File.ReadAllText(f), File.Exists(Path.ChangeExtension(f, ".n")) && int.TryParse(File.ReadAllText(Path.ChangeExtension(f, ".n")), out int n) ? n : 1)).ToList();
         }
+    }
+
+    /// <summary>The cases the server has not seen in this state (never, or come more often since), those with the owner's truth first.</summary>
+    public IReadOnlyList<(string Signature, string Json, int Times)> Unsent(int most, int bytes)
+    {
+        lock (_lock)
+        {
+            var o = new List<(string, string, int)>();
+            if (!Directory.Exists(_dir)) return o;
+            foreach (var x in Directory.GetFiles(_dir, "*.json").Select(f => (File: f, Json: File.ReadAllText(f), Times: Number(f, ".n")))
+                .Where(x => x.Times != Number(x.File, ".s")).OrderBy(x => x.Json.Contains("\"truth\":null") ? 1 : 0).ThenBy(x => x.File, StringComparer.Ordinal))
+            {
+                int size = Encoding.UTF8.GetByteCount(x.Json) + 80;
+                if (o.Count >= most) break;
+                if (size > bytes) continue;
+                bytes -= size;
+                o.Add((Path.GetFileNameWithoutExtension(x.File), x.Json, x.Times));
+            }
+            return o;
+        }
+    }
+
+    /// <summary>The server has them (or will never take them): a case is sent again only when it came again.</summary>
+    public void Sent(IEnumerable<(string Signature, string Json, int Times)> cases)
+    {
+        lock (_lock) foreach (var c in cases) File.WriteAllText(Path.Combine(_dir, c.Signature + ".s"), c.Times.ToString(CultureInfo.InvariantCulture));
+    }
+
+    static int Number(string file, string kind) => File.Exists(Path.ChangeExtension(file, kind)) && int.TryParse(File.ReadAllText(Path.ChangeExtension(file, kind)), out int n) ? n : kind == ".n" ? 1 : 0;
+}
+
+/// <summary>How the program read, in numbers: one line a day and version, 40 days. No paper, no amount.</summary>
+public sealed class DayBook
+{
+    public const int KeepDays = 40;
+    /// <summary>Upper ends of the times counted (ms): the share of papers under each tells the slowest 5%.</summary>
+    static readonly int[] Ends = { 10, 20, 35, 50, 75, 100, 150, 200, 300, 400, 600, 800, 1000, 1500, 2000, 3000, 5000, 10000, 60000 };
+
+    public sealed class Line
+    {
+        public string Day { get; set; } = "";
+        public string Engine { get; set; } = "";
+        public int Papers { get; set; }
+        public int Sales { get; set; }
+        public int Sure { get; set; }
+        public int Corrected { get; set; }
+        public int Wrong { get; set; }
+        public int[] Times { get; set; } = new int[Ends.Length];
+        public bool Sent { get; set; }
+
+        public int P95Ms
+        {
+            get
+            {
+                int all = Times.Sum(), seen = 0;
+                for (int i = 0; i < Times.Length; i++) if ((seen += Times[i]) * 20L >= all * 19L && all > 0) return Ends[i];
+                return 0;
+            }
+        }
+    }
+
+    readonly string _file;
+    readonly object _lock = new();
+    List<Line>? _lines;
+
+    public DayBook(string file) => _file = file;
+
+    public void Paper(DateTime at, string engine, bool sale, bool sure, long ms) => Change(at, engine, l =>
+    {
+        l.Papers++;
+        if (sale) { l.Sales++; if (sure) l.Sure++; }
+        int i = Array.FindIndex(Ends, e => ms <= e);
+        l.Times[i < 0 ? Ends.Length - 1 : i]++;
+    });
+
+    /// <summary>The owner gave the right numbers of a paper; wrong: the program had been sure of others.</summary>
+    public void Corrected(DateTime at, string engine, bool wrong) => Change(at, engine, l => { l.Corrected++; if (wrong) l.Wrong++; });
+
+    /// <summary>The days that are over and not sent yet.</summary>
+    public IReadOnlyList<Line> Unsent(DateTime today) { lock (_lock) return Lines().Where(l => !l.Sent && string.CompareOrdinal(l.Day, Key(today)) < 0).ToList(); }
+
+    public void Sent(IEnumerable<Line> lines) { lock (_lock) { foreach (var l in lines) l.Sent = true; Save(); } }
+
+    void Change(DateTime at, string engine, Action<Line> change)
+    {
+        lock (_lock)
+        {
+            var lines = Lines();
+            var l = lines.Find(x => x.Day == Key(at) && x.Engine == engine);
+            if (l == null)
+            {
+                lines.Add(l = new Line { Day = Key(at), Engine = engine });
+                lines.Sort((a, b) => string.CompareOrdinal(a.Day, b.Day));
+                if (lines.Count > KeepDays) lines.RemoveRange(0, lines.Count - KeepDays);
+            }
+            change(l);
+            l.Sent = false;
+            Save();
+        }
+    }
+
+    static string Key(DateTime d) => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    List<Line> Lines()
+    {
+        if (_lines != null) return _lines;
+        try { if (File.Exists(_file)) _lines = JsonSerializer.Deserialize<List<Line>>(File.ReadAllText(_file)); } catch (JsonException) { }
+        _lines ??= new();
+        _lines.RemoveAll(l => l.Times.Length != Ends.Length);
+        return _lines;
+    }
+
+    void Save()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
+        File.WriteAllText(_file, JsonSerializer.Serialize(_lines));
     }
 }

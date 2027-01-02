@@ -100,13 +100,17 @@ public sealed class DeskApiClient
     public Task<ApiResult<object>> ReportAsync(string token, ReportRequest req, CancellationToken ct = default) =>
         PostAsync<object>("/report", req, token, ct);
 
+    /// <param name="json">{ "cases": [...], "days": [...] }, built by the caller: Arabic as it is, not escaped (the limit is in bytes).</param>
+    public Task<ApiResult<object>> CasesAsync(string token, string json, CancellationToken ct = default) =>
+        PostAsync<object>("/cases", json, token, ct);
+
     async Task<ApiResult<T>> PostAsync<T>(string path, object body, string? token, CancellationToken ct)
     {
         try
         {
             using var msg = new HttpRequestMessage(HttpMethod.Post, _base + path)
             {
-                Content = new StringContent(JsonSerializer.Serialize(body, body.GetType(), Json), Encoding.UTF8, "application/json"),
+                Content = new StringContent(body as string ?? JsonSerializer.Serialize(body, body.GetType(), Json), Encoding.UTF8, "application/json"),
             };
             if (token != null) msg.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             using var res = await _http.SendAsync(msg, ct).ConfigureAwait(false);

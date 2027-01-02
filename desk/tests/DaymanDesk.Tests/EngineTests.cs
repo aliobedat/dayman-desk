@@ -164,6 +164,54 @@ public static class EngineTests
         Assert.True(one.Json.Contains("35.000") && one.Json.Contains("شكرا"), one.Json);
     }
 
+    public static async Task TestCasesGoOnlyWhenSharedAndOnce()
+    {
+        string dir = Tmp.Dir();
+        var rig = new PaperTests.Rig(cases: new CaseBook(Path.Combine(dir, "cases")), days: new DayBook(Path.Combine(dir, "days.json")));
+        rig.Agent.ReadPage = SmartReader.Read;
+        await rig.Job("a", PaperTests.Page("محل خياطة النور", "هاتف 0791234567", "للسيدة سعاد الخطيب", "سند 4471", "تفصيل ثوب", "35.000", "شكرا لكم"));
+        string[] Sent() { lock (rig.Http.Calls) return rig.Http.Calls.Where(x => x.req.RequestUri!.AbsolutePath.EndsWith("/cases")).Select(x => x.body).ToArray(); }
+        rig.Http.Respond = (q, _) => q.RequestUri!.AbsolutePath.EndsWith("/heartbeat") ? FakeHandler.Json(200, "{\"qrEnabled\":true,\"codeValidityDays\":2,\"serverTime\":null}") : FakeHandler.Json(200, "{\"kept\":1}");
+        await rig.Agent.HeartbeatAsync();
+        Assert.Equal(0, Sent().Length);
+        rig.Cfg.Update(c => c.ShareCases = true);
+        rig.Now = rig.Now.AddDays(1);
+        await rig.Agent.HeartbeatAsync();
+        string one = Sent().Single();
+        using (var doc = System.Text.Json.JsonDocument.Parse(one))
+        {
+            var c = doc.RootElement.GetProperty("cases")[0];
+            Assert.Equal(16, c.GetProperty("signature").GetString()!.Length);
+            Assert.Equal(1, c.GetProperty("times").GetInt32());
+            Assert.Equal(1, c.GetProperty("body").GetProperty("v").GetInt32());
+            var d = doc.RootElement.GetProperty("days")[0];
+            Assert.Equal(1, d.GetProperty("papers").GetInt32());
+            Assert.Equal(0, d.GetProperty("sure").GetInt32());
+        }
+        foreach (var name in new[] { "سعاد", "الخطيب", "النور", "079123", "\\u06" }) Assert.True(!one.Contains(name), name);
+        rig.Now = rig.Now.AddDays(1);
+        await rig.Agent.HeartbeatAsync();
+        Assert.Equal(1, Sent().Length);
+    }
+
+    public static void TestDaysAreCountedAndKept()
+    {
+        string file = Path.Combine(Tmp.Dir(), "days.json");
+        var at = new DateTime(2027, 1, 2, 12, 0, 0);
+        var book = new DayBook(file);
+        for (int i = 0; i < 95; i++) book.Paper(at, "4", true, true, 40);
+        for (int i = 0; i < 5; i++) book.Paper(at, "4", true, false, 900);
+        book.Paper(at, "4", false, true, 5);
+        book.Corrected(at, "4", true);
+        Assert.Equal(0, book.Unsent(at).Count);
+        var l = new DayBook(file).Unsent(at.AddDays(1)).Single();
+        Assert.Equal("101 100 95 1 1 50", $"{l.Papers} {l.Sales} {l.Sure} {l.Corrected} {l.Wrong} {l.P95Ms}");
+        File.WriteAllText(file, "{broken");
+        Assert.Equal(0, new DayBook(file).Unsent(at.AddDays(1)).Count);
+        for (int i = 0; i < 50; i++) book.Paper(at.AddDays(i), "4", true, true, 1);
+        Assert.Equal(DayBook.KeepDays, book.Unsent(at.AddDays(60)).Count);
+    }
+
     public static void TestACaseNamesNobody()
     {
         Assert.Equal("سسسسس سسسس المجموع 12.350", CaseFile.Text("مكتبة سعاد المجموع 12.350"));

@@ -1931,6 +1931,7 @@ public sealed partial class DeskAgent
             await FlushQueueAsync().ConfigureAwait(false);
             await EnsureKeyAsync().ConfigureAwait(false);
             await RefillPoolAsync().ConfigureAwait(false);
+            await SendCasesAsync(token).ConfigureAwait(false);
         }
         else if (res.Unauthorized) Refused(token, res.Error);
         else
@@ -1939,6 +1940,31 @@ public sealed partial class DeskAgent
             if (res.Status == 0) SetOffline();
         }
         return res;
+    }
+
+    DateTimeOffset _casesNext = DateTimeOffset.MinValue;
+    const int CasesBytes = 80_000;
+
+    /// <summary>What this PC learned from goes to Dayman at most once an hour while there is any, after everything a shop waits for.</summary>
+    async Task SendCasesAsync(string token)
+    {
+        if (!_cfg.Current.ShareCases || _clock() < _casesNext) return;
+        _casesNext = _clock().AddHours(1);
+        try
+        {
+            var days = Days?.Unsent(_now().DateTime) ?? Array.Empty<DayBook.Line>();
+            var cases = Cases?.Unsent(20, CasesBytes) ?? Array.Empty<(string, string, int)>();
+            if (days.Count == 0 && cases.Count == 0) return;
+            string json = "{\"cases\":[" + string.Join(",", cases.Select(c => $"{{\"signature\":\"{c.Signature}\",\"times\":{c.Times.ToString(CultureInfo.InvariantCulture)},\"body\":{c.Json}}}"))
+                + "],\"days\":" + JsonSerializer.Serialize(days.Select(d => new { day = d.Day, engine = d.Engine, papers = d.Papers, sales = d.Sales, sure = d.Sure, corrected = d.Corrected, wrong = d.Wrong, p95Ms = d.P95Ms })) + "}";
+            var res = await _api.CasesAsync(token, json).ConfigureAwait(false);
+            // (An older server knows no /cases, and a refusal will not change by asking again the same hour: tomorrow.)
+            if (!res.Ok) { _casesNext = _clock().AddDays(res.Transient ? 0.1 : 1); _log.Info($"cases not taken: {res.Status}"); }
+            if (!res.Ok && res.Error != "BAD_INPUT") return;
+            Cases?.Sent(cases);
+            Days?.Sent(days);
+        }
+        catch (Exception ex) { _log.Warn("cases not sent: " + ex.GetType().Name); }
     }
 
     /// <summary>

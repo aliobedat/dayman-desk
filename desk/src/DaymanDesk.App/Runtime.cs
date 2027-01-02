@@ -101,7 +101,7 @@ sealed partial class Runtime : IDisposable
         if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
             && !(url.StartsWith("http://127.0.0.1:", StringComparison.Ordinal) && Environment.GetEnvironmentVariable("CI") == "true")) url = DeskApiClient.DefaultBaseUrl;
         var a = new DeskAgent(Cfg, new DeskApiClient(_http, url), Queue, Log, PrintSlipIfCurrent, Version, ocr: Ocr) { RenderMetafile = MetafileRenderer.Render, DecodePicture = MetafileRenderer.Picture, Fonts = () => _fonts.Value, Repairs = Repairs,
-            Watch = new WatchLog(WatchDir), Cases = new CaseBook(Path.Combine(DataDir, "cases")), DriverOf = p => Cfg.Read(c => c.PrinterPlaces.TryGetValue(p, out var at) ? at.Substring(at.LastIndexOf('|') + 1) : "") };
+            Watch = new WatchLog(WatchDir), Cases = new CaseBook(Path.Combine(DataDir, "cases")), Days = new DayBook(Path.Combine(DataDir, "days.json")), DriverOf = p => Cfg.Read(c => c.PrinterPlaces.TryGetValue(p, out var at) ? at.Substring(at.LastIndexOf('|') + 1) : "") };
         a.ReceiptProcessed += r => { ReceiptProcessed?.Invoke(r); StateChanged?.Invoke(); };
         a.ConfirmationNeeded += p => ConfirmationNeeded?.Invoke(p);
         a.UpdateAvailable += (v, u) => UpdateAvailable?.Invoke(v, u);

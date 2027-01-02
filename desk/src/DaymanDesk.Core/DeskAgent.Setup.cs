@@ -53,7 +53,9 @@ public sealed partial class DeskAgent
     {
         ConfirmPrinter(k.Printer); // he showed the numbers of his receipt on its paper
         Forget(k.Printer);
-        if (was.Certain && (was.TotalRow != totalRow || was.InvoiceRow != invoiceRow))
+        bool wrong = was.Certain && (was.TotalRow != totalRow || was.InvoiceRow != invoiceRow);
+        try { Days?.Corrected(_now().DateTime, _version, wrong); } catch (Exception ex) { _log.Warn("day not counted: " + ex.GetType().Name); }
+        if (wrong)
         {
             // The one thing that must never happen: sure, and wrong. We want to know of each.
             _log.Error("the owner corrected a receipt that was read as certain");

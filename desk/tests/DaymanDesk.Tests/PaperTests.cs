@@ -43,7 +43,7 @@ public static class PaperTests
         public DateTimeOffset Now = DateTimeOffset.Parse("2026-12-25T18:00:00+03:00");
 
         /// <param name="confirmed">The owner has said that XP-80 prints his receipts.</param>
-        public Rig(IOcr? ocr = null, bool key = true, bool confirmed = true, string? folder = null, WatchLog? watch = null, CaseBook? cases = null)
+        public Rig(IOcr? ocr = null, bool key = true, bool confirmed = true, string? folder = null, WatchLog? watch = null, CaseBook? cases = null, DayBook? days = null)
         {
             // (An existing folder: the program started again.)
             var dir = Folder = folder ?? Tmp.Dir();
@@ -56,7 +56,7 @@ public static class PaperTests
             });
             Queue = new OfflineQueue(Path.Combine(dir, "queue.json"), () => Now);
             Agent = new DeskAgent(Cfg, new DeskApiClient(new HttpClient(Http), "https://t/api/desk"), Queue, new RollingLog(Path.Combine(dir, "logs")),
-                (_, _) => throw new InvalidOperationException("the port path is not used"), "3.0.0", () => Now, ocr) { ReadPage = Simple, Watch = watch, Cases = cases };
+                (_, _) => throw new InvalidOperationException("the port path is not used"), "3.0.0", () => Now, ocr) { ReadPage = Simple, Watch = watch, Cases = cases, Days = days };
             Http.Respond = (r, _) =>
             {
                 if (Offline) return FakeHandler.Offline();

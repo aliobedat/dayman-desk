@@ -596,6 +596,8 @@ public sealed partial class DeskAgent
         }
         finally { placed.TrySetResult(true); }
         _log.Info($"paper: {PaperSummary(read, r)}: {(rec.QrPrinted ? "qr" : rec.Watched ? "watched" : "no qr")}");
+        if (!read.Nothing)
+            try { Days?.Paper(rec.At.DateTime, _version, !rec.NonReceipt, r.Certain, rec.OcrMs ?? 0); } catch (Exception ex) { _log.Warn("day not counted: " + ex.GetType().Name); }
         if (rec.Watched && !read.Nothing)
             try { Watch?.Add(rec, _version); } catch (Exception ex) { _log.Warn("watch not written: " + ex.GetType().Name); }
         bool paired = _cfg.Current.Paired;
@@ -816,6 +818,7 @@ public sealed partial class DeskAgent
     /// <summary>What the watch and the cases are written to; null: nowhere (tests, a PC without the folder).</summary>
     public WatchLog? Watch { get; init; }
     public CaseBook? Cases { get; init; }
+    public DayBook? Days { get; init; }
     /// <summary>The name of a printer's driver («XP-80C»): the same trouble on two drivers is two cases.</summary>
     public Func<string, string>? DriverOf { get; init; }
 

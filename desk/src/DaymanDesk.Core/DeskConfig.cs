@@ -162,6 +162,9 @@ public sealed class DeskConfig
     public decimal QrFrom { get; set; } = DeskAgent.MinAmount;
     /// <summary>The watch: papers are read and written down on this PC; nothing is registered, and no QR is printed.</summary>
     public bool Watching { get; set; }
+    /// <summary>Once a day the cases and counts of this PC go to Dayman (POST /cases), nobody in them. Off until Ali says so; then the shop's own
+    /// «ساعد في تحسين دايماً ديسك» still decides what the server keeps.</summary>
+    public bool ShareCases { get; set; }
     public int CodeValidityDays { get; set; } = 2;
 
     // WO-90 pool (contract v1.2): codes the server reserved for this device (POST /codes), printed at once on the
