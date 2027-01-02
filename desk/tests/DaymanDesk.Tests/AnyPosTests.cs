@@ -903,6 +903,18 @@ public static class AnyPosTests
         return rig;
     }
 
+    public static async Task TestTheWatchGivesNothingOnANetworkTill()
+    {
+        var rig = PoolRig(400, "K7Q2M9XP0A");
+        rig.Cfg.Update(c => c.Watching = true);
+        var picture = await rig.Agent.ProcessJobAsync(Receipts.Raster(), 5, 1);
+        Assert.True(picture.Watched && !picture.QrPrinted && !picture.Registered && rig.Printed.Count == 0, picture.Status);
+        Assert.Equal(1, rig.Cfg.Current.CodePool.Count, "no code is spent");
+        Assert.True(!rig.Http.Calls.Any(c => c.req.RequestUri!.AbsolutePath.EndsWith("/receipt")), "nothing is registered");
+        rig.Cfg.Update(c => c.Watching = false);
+        Assert.True((await rig.Agent.ProcessJobAsync(Receipts.Raster(), 5, 2)).QrPrinted, "and after the watch it does");
+    }
+
     static bool HasUrl(byte[] b, string url) => Convert.ToHexString(b).Contains(Convert.ToHexString(Encoding.ASCII.GetBytes(url)));
 
     /// <summary>

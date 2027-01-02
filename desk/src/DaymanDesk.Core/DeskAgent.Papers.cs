@@ -295,7 +295,8 @@ public sealed partial class DeskAgent
 
     // ---------- reading ----------
 
-    async Task<PaperRead> ReadPaperAsync(Paper p, string printer)
+    /// <param name="trying">The owner just named digits of this very paper: they count for this reading alone.</param>
+    async Task<PaperRead> ReadPaperAsync(Paper p, string printer, bool trying = false)
     {
         var c = p.Content();
         var r = new PaperRead { Why = $"{c.Kind} {c.Why}".Trim() };
@@ -328,7 +329,7 @@ public sealed partial class DeskAgent
                     drawn = true;
                     r.Head = a.ImageWidth;
                     p.Form?.Invoke(PaperForm.RawDrawn);
-                    await ReadPictureAsync(r, Blind ? null : drawing, printer, letters).ConfigureAwait(false);
+                    await ReadPictureAsync(r, Blind ? null : drawing, printer, letters, trying).ConfigureAwait(false);
                 }
                 else if (IsPrinterCommand(a) && job.Length < 512) r.Nothing = true; // (a longer one is a picture in a form not known here: it is told of, and Windows is asked for the drawing)
                 else r.UnknownFormat = a.Format;
@@ -345,7 +346,7 @@ public sealed partial class DeskAgent
                 r.Kind = ReceiptKind.Image;
                 // Cut by the edge of the paper, where Windows drops the points of the numbers: the OCR would read the same wrong page and confirm it.
                 if (c.Cut) { r.Status = "الفاتورة أعرض من الورق: بلا QR"; break; }
-                await ReadPictureAsync(r, Blind ? null : Render(c), printer).ConfigureAwait(false);
+                await ReadPictureAsync(r, Blind ? null : Render(c), printer, trying: trying).ConfigureAwait(false);
                 break;
         }
         if (c.Kind != SpoolKind.Picture && !drawn)
@@ -414,7 +415,7 @@ public sealed partial class DeskAgent
     bool Blind => _ocr == null && PrintLetters.Shipped == null;
 
     /// <summary>Readings of a picture until two agree on a certain sale (OcrPages.ReadAsync).</summary>
-    async Task ReadPictureAsync(PaperRead r, MonoBitmap? bmp, string printer, IReadOnlyList<TextRun>? printed = null)
+    async Task ReadPictureAsync(PaperRead r, MonoBitmap? bmp, string printer, IReadOnlyList<TextRun>? printed = null, bool trying = false)
     {
         if (Blind) { r.Status = "فاتورة صورة: بلا QR"; return; }
         if (bmp == null) { r.Status = "صيغة صورة غير معروفة: بلا QR"; r.UnknownFormat = "picture-undecodable"; return; }
@@ -431,7 +432,7 @@ public sealed partial class DeskAgent
         try
         {
             DigitMemory? digits;
-            lock (_reader) digits = MemoryOf(printer) is { } m ? new DigitMemory { Shapes = m.Digits.Shapes.ToList() } : null;
+            lock (_reader) digits = MemoryOf(printer) is { } m ? new DigitMemory { Shapes = m.Digits.Shapes.ToList(), Trying = trying } : null;
             await OcrPages.ReadAsync(second, bmp, Agreed, known: digits, printed: printed).ConfigureAwait(false);
         }
         catch (Exception ex) { _log.Error("ocr failed: " + ex.GetType().Name + ": " + ex.Message); }
@@ -647,7 +648,7 @@ public sealed partial class DeskAgent
             rec.Watched = true;
             rec.Status = rec.NonReceipt ? KindStatus(r) : read.Page == null ? read.Status : r.Old ? "نسخة من فاتورة سابقة" : IsCopy(printer, r, (_, _) => false) ? Twin() : r.Certain ? $"قرئت: المجموع {r.Total:0.000}" : UnsureStatus(r);
             if (r.Certain && !rec.Copy) lock (_slips) _slips[printer] = new LastSlip { Sale = r, At = _now() };
-            if (read.Page != null && !rec.NonReceipt && !r.Certain && !r.Old) KeepCase(read.Page, r, r.TotalCertain ? Missed.UnsureNumber : Missed.UnsureTotal, printer);
+            if (read.Page != null && !rec.NonReceipt && !r.Certain && !r.Old && !r.Unlike) KeepCase(read.Page, r, r.TotalCertain ? Missed.UnsureNumber : Missed.UnsureTotal, printer);
             string Twin() { rec.Copy = true; return "نسخة ثانية من الفاتورة نفسها"; }
             return;
         }

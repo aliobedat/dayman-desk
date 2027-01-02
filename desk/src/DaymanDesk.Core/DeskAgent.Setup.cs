@@ -49,11 +49,12 @@ public sealed partial class DeskAgent
     }
 
     /// <summary>The owner showed or typed the numbers of his own receipt: its printer is confirmed, and a paper that was sure and wrong is told of.</summary>
-    void Corrected(KeptPaper k, ReadResult was, int invoiceRow, int totalRow)
+    /// <param name="other">He typed the numbers: whether they are others than the program read. Null: he showed rows.</param>
+    void Corrected(KeptPaper k, ReadResult was, int invoiceRow, int totalRow, bool? other = null)
     {
         ConfirmPrinter(k.Printer); // he showed the numbers of his receipt on its paper
         Forget(k.Printer);
-        bool wrong = was.Certain && (was.TotalRow != totalRow || was.InvoiceRow != invoiceRow);
+        bool wrong = was.Certain && (other ?? was.TotalRow != totalRow || was.InvoiceRow != invoiceRow);
         try { Days?.Corrected(_now().DateTime, _version, wrong); } catch (Exception ex) { _log.Warn("day not counted: " + ex.GetType().Name); }
         if (wrong)
         {
@@ -81,15 +82,16 @@ public sealed partial class DeskAgent
         if (told == Told.NotFound) return "لم يجد البرنامج هذا الرقم في السطر الذي اخترته. تأكد من السطر ومن الرقم.";
         Answered();
         var was = paper.Result ?? new ReadResult();
-        Corrected(k, was, was.Total == total ? was.InvoiceRow : invoiceRow, was.Total == total ? was.TotalRow : totalRow);
+        bool other = was.Total != total || number != null && !was.InvoiceMade && was.InvoiceNo != null && DeskSigner.NormalizeInvoice(number) != DeskSigner.NormalizeInvoice(was.InvoiceNo);
+        Corrected(k, was, invoiceRow, totalRow, other);
         _log.Info("the owner typed the numbers of a receipt");
-        KeepCase(page, was, was.Certain ? "certain-wrong" : "typed", k.Printer, (total, number));
+        KeepCase(page, was, was.Certain && other ? "certain-wrong" : "typed", k.Printer, (total, number));
         var again = new ReadResult();
         if (k.Read.Kind == ReceiptKind.Image)
         {
             try
             {
-                var read = await ReadPaperAsync(new Paper { Content = k.Paper.Content, At = k.Paper.At }, k.Printer).ConfigureAwait(false);
+                var read = await ReadPaperAsync(new Paper { Content = k.Paper.Content, At = k.Paper.At }, k.Printer, trying: true).ConfigureAwait(false);
                 if (read.Page != null) { again = Judge(read, k.Printer); if (again.Total == total) k.Read = read; }
             }
             catch (Exception ex) { _log.Warn("the corrected paper was not read again: " + ex.GetType().Name); } // its file is gone: the digits wait for the next receipt

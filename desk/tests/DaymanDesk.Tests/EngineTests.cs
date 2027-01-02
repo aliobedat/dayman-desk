@@ -212,8 +212,61 @@ public static class EngineTests
         Assert.Equal(DayBook.KeepDays, book.Unsent(at.AddDays(60)).Count);
     }
 
+    static ReceiptPage Picture(bool sure, params string[] rows) =>
+        new(rows.Select((t, i) => new TextRun(t, 10, i * 30, t.Length * 10, 24) { Sure = sure || !t.StartsWith("Invoice") }), "ocr", exact: false, 576);
+
+    public static void TestTheOwnersDigitsNeedASecondPaper()
+    {
+        var g = new DigitShapes.Glyph { Char = '3', Sure = 0.9f, W = 2, H = 4, Black = 5, Ink = new byte[] { 1, 1, 0, 1, 0, 1, 1, 0 } };
+        bool Proven(DigitMemory m) => m.Known().Single().Proven;
+        var m = new ReaderMemory();
+        m.Digits.Tell(new[] { (g, '4') }, "paper one");
+        Assert.True(!Proven(m.Digits), "papers of the till do not go by it");
+        Assert.True(Proven(new DigitMemory { Shapes = m.Digits.Shapes, Trying = true }), "only the second look at his own paper does");
+        SmartReader.Checked(new ReadResult { Total = 12.450m, Solid = 1 }, 12.450m, m);
+        Assert.True(!Proven(m.Digits), "one sum may be the same wrong digit twice");
+        m.Digits.Tell(new[] { (g, '4') }, "paper one");
+        m.Digits.Wait();
+        Assert.True(!Proven(m.Digits), "the same paper again says nothing new");
+        m.Digits.Tell(new[] { (g, '4') }, "paper two");
+        Assert.True(Proven(m.Digits), "another paper does");
+    }
+
+    public static void TestAReprintKeepsTheNumberTwoReadersGave()
+    {
+        string[] rows = { "CORNER GRILL HOUSE", "Invoice No: 48213", "Date: 02/01/2027 17:30", "2 x 1.500   3.000", "1 x 0.500   0.500", "Subtotal   3.500", "TOTAL JOD   3.500", "Cash   5.000", "Change   1.500" };
+        var now = new DateTime(2027, 1, 2, 17, 31, 0);
+        var memory = new ReaderMemory { Decimals = 3 };
+        ReadResult Read(DateTime at, out List<ReceiptPage> pages)
+        {
+            var seen = pages = new List<ReceiptPage>();
+            ReadResult Says(ReceiptPage p) => SmartReader.Read(p, memory, at);
+            ReadResult r = new();
+            for (int i = 0; i < 2; i++) { seen.Add(Picture(false, rows)); r = OcrPages.Judge(seen, Says(seen[0]), Says); if (OcrPages.Enough(r, seen.Count)) break; }
+            return r;
+        }
+        var first = Read(now, out var all);
+        Assert.True(first.Certain && !first.InvoiceMade && first.InvoiceNo == "48213", $"{first.InvoiceNo} {first.InvoiceWhy} {first.TotalWhy}");
+        SmartReader.Remember(all[0], first, memory, now);
+        var again = Read(now.AddMinutes(20), out _);
+        Assert.Equal("48213", again.InvoiceNo);
+    }
+
     public static void TestACaseNamesNobody()
     {
+        foreach (var (text, want) in new[]
+        {
+            ("079.123.4567", "999.999.9567"), ("0791-23-4567", "9999-99-9567"), ("06-55-5012", "99-99-9012"), ("(06) 555 0122", "(99) 999 9122"),
+            ("12.500  3  37.500", "12.500  3  37.500"), ("1250.500", "1250.500"), ("1.234.500", "1.234.500"), ("2027-01-02 13:45", "2027-01-02 13:45"), ("Bill Stan", "Xxxx Xxxx"),
+        }) Assert.Equal(want, CaseFile.Text(text));
+        var page = new ReceiptPage(new[]
+        {
+            new TextRun("العميل علي سند امين", 200, 0, 200, 24), new TextRun("0791", 10, 40, 40, 24), new TextRun("234", 60, 40, 40, 24), new TextRun("567", 110, 40, 40, 24),
+            new TextRun("الزبون", 200, 80, 60, 24), new TextRun("زين بيان", 200, 120, 90, 24), new TextRun("سند 4471", 200, 160, 90, 24), new TextRun("المجموع", 200, 200, 90, 24), new TextRun("12.350", 10, 200, 60, 24),
+        }, "ocr", false, 576);
+        string json = CaseFile.Make(page, new ReadResult(), "typed", "4", "XP-80C");
+        foreach (var name in new[] { "علي", "امين", "زين", "بيان", "0791", "234", "567" }) Assert.True(!json.Contains(name), name + " in " + json);
+        foreach (var kept in new[] { "العميل", "الزبون", "سند 4471", "المجموع", "12.350" }) Assert.True(json.Contains(kept), kept + " not in " + json);
         Assert.Equal("سسسسس سسسس المجموع 12.350", CaseFile.Text("مكتبة سعاد المجموع 12.350"));
         Assert.Equal("Invoice 9999384  Xxxx Xxx", CaseFile.Text("Invoice 5846384  Lara Oud"));
         Assert.Equal("12/09/2026 17:52", CaseFile.Text("12/09/2026 17:52"));

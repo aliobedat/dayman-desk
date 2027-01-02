@@ -19,9 +19,12 @@ public sealed class WatchLog
     public WatchLog(string dir) => _dir = dir;
     public string Dir => _dir;
 
-    public void Add(ReceiptRecord rec, string version)
+    readonly List<string> _held = new();
+
+    /// <param name="read">What was read, where the record does not hold it.</param>
+    public void Add(ReceiptRecord rec, string version, ReadResult? read = null)
     {
-        var r = rec.Result ?? new ReadResult();
+        var r = read ?? rec.Result ?? new ReadResult();
         string decision = rec.NonReceipt || r.Kind is not (PaperKind.Sale or PaperKind.Unknown) ? "no sale" : rec.Copy ? "copy" : r.Certain ? "qr" : "unsure";
         string F(object? v) => Convert.ToString(v, CultureInfo.InvariantCulture) is { } s && s.IndexOfAny(new[] { ',', '"', '\n', '\r' }) >= 0 ? "\"" + s.Replace("\"", "\"\"").Replace("\n", " ").Replace("\r", "") + "\"" : Convert.ToString(v, CultureInfo.InvariantCulture) ?? "";
         string line = string.Join(",", new object?[]
@@ -30,6 +33,7 @@ public sealed class WatchLog
             r.Total?.ToString("0.000", CultureInfo.InvariantCulture), r.InvoiceMade ? "" : r.InvoiceNo, r.InvoiceMade ? "1" : "", r.Certain ? "" : rec.Status, rec.OcrMs, version,
         }.Select(F));
         lock (_lock)
+        try
         {
             Directory.CreateDirectory(_dir);
             string file = Path.Combine(_dir, rec.At.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".csv");
@@ -38,8 +42,11 @@ public sealed class WatchLog
                 File.WriteAllText(file, Head + "\r\n", new UTF8Encoding(true));
                 foreach (var old in Directory.GetFiles(_dir, "*.csv").OrderByDescending(f => f, StringComparer.Ordinal).Skip(KeepDays)) File.Delete(old);
             }
-            File.AppendAllText(file, line + "\r\n", new UTF8Encoding(false));
+            File.AppendAllText(file, string.Concat(_held) + line + "\r\n", new UTF8Encoding(false));
+            _held.Clear();
         }
+        // (Open in Excel: nobody may write to it. The lines go with the next paper.)
+        catch (IOException) { if (_held.Count < 500) _held.Add(line + "\r\n"); }
     }
 }
 
@@ -62,7 +69,7 @@ public static class CaseFile
             kind = read.Kind.ToString(), name = read.Name.ToString(), currency = read.Currency,
             read = new { total = read.Total, sure = read.TotalCertain, why = Cut(read.TotalWhy, 200), row = read.TotalRow, number = Number(no), numberSure = read.InvoiceCertain, made = read.InvoiceMade, numberWhy = Cut(read.InvoiceWhy, 200), numberRow = read.InvoiceRow },
             truth = truth is { } t ? new { total = t.Total, number = Number(t.Number) } : null,
-            rows = page.Rows.Take(250).Select(r => r.Take(40).Select(x => new object[] { Cut(Text(x.Text), 160), Math.Round(x.X), Math.Round(x.Y), Math.Round(x.Width), Math.Round(x.Height), (x.Bold ? 1 : 0) | (x.Sure ? 2 : 0) | (x.Torn ? 4 : 0) })),
+            rows = page.Rows.Zip(Rows(page), (r, t) => r.Zip(t, (x, says) => (X: x, Says: says))).Take(250).Select(r => r.Take(40).Select(q => new object[] { Cut(q.Says, 160), Math.Round(q.X.X), Math.Round(q.X.Y), Math.Round(q.X.Width), Math.Round(q.X.Height), (q.X.Bold ? 1 : 0) | (q.X.Sure ? 2 : 0) | (q.X.Torn ? 4 : 0) })),
         }, Json);
     }
 
@@ -72,7 +79,7 @@ public static class CaseFile
     public static string Signature(ReceiptPage page, string cause, string driver)
     {
         // (What the design prints on every paper: its words of receipts and where they stand, never its numbers.)
-        string design = string.Join("|", page.Rows.Select(r => string.Join(" ", r.Select(x => Text(x.Text)).SelectMany(t => t.Split(' ')).Where(w => w.Length > 1 && w.All(char.IsLetter) && !Masked(w)))).Where(l => l.Length > 0));
+        string design = string.Join("|", Rows(page).Select(r => string.Join(" ", r.SelectMany(t => t.Split(' ')).Where(w => w.Length > 1 && w.All(char.IsLetter) && !Masked(w)))).Where(l => l.Length > 0));
         ulong h = 14695981039346656037;
         foreach (char c in cause + "\n" + driver + "\n" + design) { h ^= c; h *= 1099511628211; }
         return h.ToString("x16", CultureInfo.InvariantCulture);
@@ -80,8 +87,41 @@ public static class CaseFile
 
     static bool Masked(string w) => w.All(c => c is 'س' or 'x' or 'X');
 
+    /// <summary>What stands on these rows is a person's: «الزبون», «هاتف», «عنوان», «Deliver to».</summary>
+    static readonly HashSet<string> Persons = new("الزبون زبون العميل عميل للعميل للزبون الاسم اسم السيد السيده الهاتف هاتف تلفون تليفون موبايل جوال محمول واتساب واتس العنوان عنوان شارع عماره شقه طابق حي المندوب سائق السائق الموظف البائع الكاشير كاشير بائع موظف customer client name phone tel mobile mob whatsapp address street floor deliver driver cashier waiter server guest mr mrs ms email".Split(' ').Select(w => PageText.Canon(w)), StringComparer.Ordinal);
+    /// <summary>Words of receipts that are people's names too: they stay only among other words of receipts.</summary>
+    static readonly HashSet<string> Names = new("علي على امين بيان زين رجاء مثنى نداء موفق ولاء هديه سند صالح صالحه قابل جبر تاجر صراف نقاط صافي كامل شامل وحيد مختار bill mark dana dian grace stan rose may april june frank rich art mina mal mersi".Split(' ').Select(w => PageText.Canon(w)), StringComparer.Ordinal);
+    static readonly System.Text.RegularExpressions.Regex WordRx = new(@"\p{L}[\p{L}\p{Mn}]*", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>The page with nobody in it, row by row, piece by piece.</summary>
+    static List<List<string>> Rows(ReceiptPage page)
+    {
+        var all = new List<List<string>>();
+        bool below = false; // «العميل» alone on its row: the next one is his name
+        foreach (var row in page.Rows)
+        {
+            var words = row.SelectMany(x => WordRx.Matches(x.Text).Cast<System.Text.RegularExpressions.Match>()).Select(m => PageText.Canon(PageText.Fold(m.Value))).ToList();
+            bool person = words.Any(Persons.Contains);
+            bool hide = person || below && words.Count > 0;
+            // «0791  234  567» in three pieces is one number.
+            var digits = row.Where(x => x.Text.Trim().Length > 0 && x.Text.All(c => char.IsDigit(c) || c is ' ' or '-' or '+' or '(' or ')' or '/')).Select(x => x.Text).ToList();
+            bool split = digits.Count > 1 && string.Concat(digits) is var d && d.Count(char.IsDigit) >= 8 && d.TrimStart(' ', '(', '+') is { Length: > 0 } t && (t[0] is '0' or '٠' || d.Contains("962") || d.Contains('+'));
+            bool friends = words.Any(w => Lexicon.Knows(w) && !Names.Contains(w)) && words.All(w => Lexicon.Knows(w)) || words.Count == 1 && row.Any(x => x.Text.Any(char.IsDigit));
+            all.Add(row.Select(x => hide || split && digits.Contains(x.Text) ? Hidden(x.Text, hide) : Text(x.Text, friends)).ToList());
+            below = person && row.All(x => WordRx.Matches(x.Text).Cast<System.Text.RegularExpressions.Match>().All(m => Persons.Contains(PageText.Canon(PageText.Fold(m.Value)))) && !x.Text.Any(char.IsDigit));
+        }
+        return all;
+    }
+
+    /// <summary>A person's row: its labels stay, every other letter and digit is covered.</summary>
+    static string Hidden(string text, bool words) => new(WordRx.Replace(text, m => !words || Persons.Contains(PageText.Canon(PageText.Fold(m.Value))) ? m.Value : Cover(m.Value))
+        .Select(c => c is >= '٠' and <= '٩' ? '٩' : char.IsDigit(c) ? '9' : c == '@' ? '#' : c).ToArray());
+
+    static string Cover(string w) => new(w.Select(c => c < 0x250 ? char.IsUpper(c) ? 'X' : 'x' : 'س').ToArray());
+
     /// <summary>Words of receipts as they are, all others as so many «س» or «x»; long numbers by their last three digits.</summary>
-    public static string Text(string text)
+    /// <param name="names">Words that are people's names too may stay: everything beside them is a word of receipts.</param>
+    public static string Text(string text, bool names = false)
     {
         var o = new StringBuilder();
         for (int i = 0; i < text.Length;)
@@ -91,21 +131,47 @@ public static class CaseFile
             {
                 while (i < text.Length && (char.IsLetter(text[i]) || char.GetUnicodeCategory(text[i]) == UnicodeCategory.NonSpacingMark)) i++;
                 string w = text.Substring(a, i - a);
-                if (Lexicon.Knows(w)) o.Append(w);
-                else foreach (char c in w) o.Append(c < 0x250 ? char.IsUpper(c) ? 'X' : 'x' : 'س');
+                o.Append(Lexicon.Knows(w) && (names || !Names.Contains(PageText.Canon(PageText.Fold(w)))) ? w : Cover(w));
             }
             else if (char.IsDigit(text[i]))
             {
-                // (Marks inside stay: «06-555 0122» and «079/1234567» are one number.)
-                while (i < text.Length && (char.IsDigit(text[i]) || i + 1 < text.Length && "-/ ".IndexOf(text[i]) >= 0 && char.IsDigit(text[i + 1]))) i++;
-                string n = text.Substring(a, i - a);
-                int digits = n.Count(char.IsDigit), at = 0;
-                bool day = System.Text.RegularExpressions.Regex.IsMatch(n, @"^\d{1,4}([-/])\d{1,2}\1\d{1,4}( \d{1,2})?$");
-                foreach (char c in n) o.Append(char.IsDigit(c) && ++at <= digits - 3 && digits >= 6 && !day ? c is >= '٠' and <= '٩' ? '٩' : '9' : c);
+                // (Marks inside stay: «06-555 0122», «079.123.4567» and «079/1234567» are one number.)
+                int k;
+                while (i < text.Length && (char.IsDigit(text[i]) || (k = Next(text, i)) > i)) i = char.IsDigit(text[i]) ? i + 1 : Next(text, i);
+                o.Append(Long(text.Substring(a, i - a)));
             }
             else { o.Append(text[i] == '@' ? '#' : text[i]); i++; }
         }
         return o.ToString();
+    }
+
+    /// <summary>Where the number goes on after the marks at i, or i when it ends there.</summary>
+    static int Next(string t, int i)
+    {
+        int k = i;
+        while (k < t.Length && k - i < 3 && "-/. ()".IndexOf(t[k]) >= 0) k++;
+        return k > i && k < t.Length && char.IsDigit(t[k]) ? k : i;
+    }
+
+    static readonly System.Text.RegularExpressions.Regex ClockRx = new(@"^(?<a>\d{1,4})(?<m>[-/.])(?<b>\d{1,2})\k<m>(?<c>\d{1,4})(?: +\d{1,2})?$", System.Text.RegularExpressions.RegexOptions.Compiled);
+    /// <summary>Money beside money: «12.500  3  37.500», «1.234.500».</summary>
+    static readonly System.Text.RegularExpressions.Regex MoneyRx = new(@"^(?:(?!0\d)\d{1,6}\.\d{1,3}|(?!0)\d{1,3}(?:\.\d{3})+|\d{1,4})(?: +(?:(?!0\d)\d{1,6}\.\d{1,3}|(?!0)\d{1,3}(?:\.\d{3})+|\d{1,4}))*$", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    static string Long(string n)
+    {
+        string latin = new(n.Select(c => c is >= '٠' and <= '٩' ? (char)(c - '٠' + '0') : c).ToArray());
+        int digits = n.Count(char.IsDigit), at = 0;
+        if (digits < 6 || Day(latin) || latin.Contains('.') && MoneyRx.IsMatch(latin)) return n;
+        return new(n.Select(c => char.IsDigit(c) && ++at <= digits - 3 ? c is >= '٠' and <= '٩' ? '٩' : '9' : c).ToArray());
+    }
+
+    static bool Day(string n)
+    {
+        if (ClockRx.Match(n) is not { Success: true } m) return false;
+        int a = int.Parse(m.Groups["a"].Value, CultureInfo.InvariantCulture), b = int.Parse(m.Groups["b"].Value, CultureInfo.InvariantCulture), c = int.Parse(m.Groups["c"].Value, CultureInfo.InvariantCulture);
+        static bool Year(int y, int length) => length == 4 && y is >= 2000 and < 2100 || length == 2;
+        static bool Date(int d, int mo) => d is >= 1 and <= 31 && mo is >= 1 and <= 12;
+        return Year(a, m.Groups["a"].Length) && m.Groups["a"].Length == 4 && Date(c, b) || Year(c, m.Groups["c"].Length) && m.Groups["a"].Length <= 2 && (Date(a, b) || Date(b, a));
     }
 
     static string? Number(string? no) => no == null ? null : Text(no);
@@ -115,6 +181,8 @@ public static class CaseFile
 public sealed class CaseBook
 {
     public const int Most = 200;
+    /// <summary>A case longer than this stays here: the server keeps 64 KB of it in its own, wider form.</summary>
+    const int MostBytes = 48_000;
     readonly string _dir;
     readonly object _lock = new();
 
@@ -160,7 +228,9 @@ public sealed class CaseBook
             {
                 int size = Encoding.UTF8.GetByteCount(x.Json) + 80;
                 if (o.Count >= most) break;
-                if (size > bytes) continue;
+                if (size > bytes || size > MostBytes) continue;
+                // (A file that a power cut left half written would spoil the whole letter.)
+                try { using var _ = JsonDocument.Parse(x.Json); } catch (JsonException) { File.Delete(x.File); continue; }
                 bytes -= size;
                 o.Add((Path.GetFileNameWithoutExtension(x.File), x.Json, x.Times));
             }

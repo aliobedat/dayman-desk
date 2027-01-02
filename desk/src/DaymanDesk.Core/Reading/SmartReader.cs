@@ -245,11 +245,11 @@ public static class SmartReader
     /// <summary>Learns from a paper after it was handled (called once per printed paper, in print order).</summary>
     public static void Remember(ReceiptPage page, ReadResult result, ReaderMemory memory, DateTime now)
     {
-        try { Learn(page, memory, now); }
+        try { Learn(page, result, memory, now); }
         catch (Exception ex) when (ex is not OutOfMemoryException) { }
     }
 
-    static void Learn(ReceiptPage page, ReaderMemory memory, DateTime now)
+    static void Learn(ReceiptPage page, ReadResult result, ReaderMemory memory, DateTime now)
     {
         var r = Reason(page, memory, now);
         if (r == null || r.Kind is not (PaperKind.Sale or PaperKind.Unknown)) return;
@@ -271,8 +271,10 @@ public static class SmartReader
         else if (r.Number.Made) { if (++memory.Unnumbered >= 5) memory.Numbered = 0; }
         else if (memory.Seen.Count > 0 && memory.Seen[memory.Seen.Count - 1].No == r.Number.No) memory.Numbered = 0; // it did not change: no number of a sale
         else { memory.Numbered = Math.Min(memory.Numbered + 1, 50); memory.Unnumbered = 0; }
-        if (r.Number.No != null)
-            memory.Seen.Add(new SeenPaper { Paper = r.Content, No = r.Number.No, Made = r.Number.Made, Sure = r.Number.Certain, Total = r.Total.Certain ? r.Total.Value : 0, Date = r.Day.Time?.ToString("yyMMdd", CultureInfo.InvariantCulture) ?? "", Raw = r.Number.Raw, Day = now.ToString("yyMMdd", CultureInfo.InvariantCulture) });
+        // (The sale keeps the name it was registered by: several readings together may have settled on another than this one does alone.)
+        var (no, made, sure) = result.Certain && result.InvoiceNo != null && r.Total.Value > 0 && result.Total == r.Total.Value / 1000m ? (result.InvoiceNo, result.InvoiceMade, true) : (r.Number.No, r.Number.Made, r.Number.Certain);
+        if (no != null)
+            memory.Seen.Add(new SeenPaper { Paper = r.Content, No = no, Made = made, Sure = sure, Total = r.Total.Certain ? r.Total.Value : 0, Date = r.Day.Time?.ToString("yyMMdd", CultureInfo.InvariantCulture) ?? "", Raw = r.Number.Raw, Day = now.ToString("yyMMdd", CultureInfo.InvariantCulture) });
         if (memory.Seen.Count > SeenPapers) memory.Seen.RemoveRange(0, memory.Seen.Count - SeenPapers);
         memory.Sales = Math.Min(memory.Sales + 1, 100);
     }
@@ -384,7 +386,8 @@ public static class SmartReader
     /// <summary>The same picture read again with what he typed: when its own sums now give his total, the digits he named are this shop's.</summary>
     public static void Checked(ReadResult again, decimal total, ReaderMemory memory)
     {
-        if (again.Total == total && again.Solid >= 1) memory.Digits.Agreed(); else memory.Digits.Wait();
+        // (One sum may be the same wrong digit twice, «1 x 12.450 = 12.450»: two sums, or the digits wait for another paper.)
+        if (again.Total == total && again.Solid >= 2) memory.Digits.Agreed(); else memory.Digits.Wait();
     }
 
     internal static bool Teach(ReceiptPage page, int invoiceRow, int totalRow, ReaderMemory memory, DateTime now, decimal? total)

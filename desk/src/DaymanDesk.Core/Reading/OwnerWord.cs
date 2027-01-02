@@ -45,7 +45,7 @@ internal static class OwnerWord
         var shown = memory.Numbers.Where(n => n.Taught).ToList();
         if (!SmartReader.Teach(right, no?.Row ?? -1, sum.Row, memory, now, total)) return Told.NotFound;
         if (no == null && typed is { Length: > 0 }) { memory.TaughtNoNumber = none; foreach (var n in shown) n.Taught = true; }
-        memory.Digits.Tell(named);
+        memory.Digits.Tell(named, PaperReader.Mark(string.Join("\n", page.Runs.Select(r => r.Text))));
         return Told.Done;
     }
 
@@ -140,9 +140,9 @@ internal static class OwnerWord
         return false;
     }
 
-    /// <summary>The paper proves another total by two sums of its own.</summary>
+    /// <summary>The paper proves another total by its own sums.</summary>
     static bool Against(ReceiptPage page, ReaderMemory memory, DateTime now, decimal total) =>
-        SmartReader.Read(page, memory, now) is { TotalCertain: true, Solid: >= 2 } r && r.Total != total;
+        SmartReader.Read(page, memory, now) is { TotalCertain: true } r && r.Total != total;
 
     static ReceiptPage Right(ReceiptPage page, Spot?[] spots)
     {

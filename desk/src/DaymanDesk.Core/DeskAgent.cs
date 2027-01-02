@@ -731,7 +731,7 @@ public sealed partial class DeskAgent
     (Instant?, string?) PrintInstant(int height, long seq)
     {
         var c = _cfg.Current;
-        if (!c.Paired || !c.FieldsConfirmed || !c.QrEnabled) return (null, null);
+        if (!c.Paired || !c.FieldsConfirmed || !c.QrEnabled || c.Watching) return (null, null);
         // WO-106: a picture is a receipt candidate when it is clearly taller (x1.5) than any picture that was not a
         // receipt; before such a picture was seen, when it reaches 60% of the receipts' learned height.
         int floor = c.ImageOtherMaxHeight > 0 ? c.ImageOtherMaxHeight * 3 / 2 + 1 : c.ImageReceiptMinHeight * 6 / 10;
@@ -863,6 +863,15 @@ public sealed partial class DeskAgent
             rec.Status = "الطابعة لم تُجب: الفاتورة في طابور Windows، بلا QR";
             SetProblem(Problems.PrinterUnreachable);
             await ReportAsync("warn", "other", "tcp/ip printer unreachable: job sent to the spooler queue, no qr").ConfigureAwait(false);
+            return;
+        }
+        if (cfg.Watching)
+        {
+            // The watch gives nothing to anybody, whatever way the job came.
+            bool sure = ext is { InvoiceNo: not null, Total: not null } && ext.InvoiceConfidence >= MinConfidence && ext.TotalConfidence >= MinConfidence && ocrAgree;
+            rec.Watched = true;
+            rec.Status = sure ? $"قرئت: المجموع {ext!.Total:0.000}" : image == ImageRead.Read || analysis.Kind == ReceiptKind.Text ? "لم تُقرأ الفاتورة: بلا QR" : "فاتورة صورة: بلا QR";
+            try { Watch?.Add(rec, _version, new ReadResult { Kind = PaperKind.Sale, Total = ext?.Total, TotalCertain = sure, InvoiceNo = ext?.InvoiceNo, InvoiceCertain = sure }); } catch (Exception ex) { _log.Warn("watch not written: " + ex.GetType().Name); }
             return;
         }
         if (cfg.Paired && cfg.SamplesSent < FirstSamples)
@@ -1962,7 +1971,7 @@ public sealed partial class DeskAgent
             if (!res.Ok) { _casesNext = _clock().AddDays(res.Transient ? 0.1 : 1); _log.Info($"cases not taken: {res.Status}"); }
             if (!res.Ok && res.Error != "BAD_INPUT") return;
             Cases?.Sent(cases);
-            Days?.Sent(days);
+            if (res.Ok || cases.Count == 0) Days?.Sent(days); // (refused with cases beside them: the days go alone next time)
         }
         catch (Exception ex) { _log.Warn("cases not sent: " + ex.GetType().Name); }
     }
