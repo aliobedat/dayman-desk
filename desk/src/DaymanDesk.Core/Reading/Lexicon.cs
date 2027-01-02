@@ -61,15 +61,22 @@ internal static class Lexicon
 
     static HashSet<string> Set(string s) => new(s.Split('|'), StringComparer.Ordinal);
 
-    static Lexicon()
+    static Lexicon() => Build("");
+
+    /// <summary>The lexicon with more phrases, in the form of LexiconData.Words: they come after its own, which they never change. Before anything is read.</summary>
+    internal static void Build(string more)
     {
+        foreach (var c in new System.Collections.IDictionary[] { Phrases, Words, Bones }) c.Clear();
+        foreach (var c in new[] { AllWords, Alarms, Short, Every, Finals, Sums }) c.Clear();
+        Others.Clear();
+        string data = LexiconData.Words + "\n" + more;
         var shy = new HashSet<string>(StringComparer.Ordinal);
         foreach (var line in Lines(LexiconData.Shy))
         {
             string lang = line.Substring(0, 2);
             foreach (var phrase in line.Substring(3).Split('|')) shy.Add(lang + string.Concat(SplitWords(phrase)));
         }
-        foreach (var line in Lines(LexiconData.Words))
+        foreach (var line in Lines(data))
         {
             var head = line.Split(new[] { ' ' }, 3);
             var role = (Role)Enum.Parse(typeof(Role), head[1]);
@@ -90,7 +97,7 @@ internal static class Lexicon
         }
         Fill();
         var elsewhere = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var line in Lines(LexiconData.Words))
+        foreach (var line in Lines(data))
         {
             var head = line.Split(new[] { ' ' }, 3);
             foreach (var w in head[2].Split('|').SelectMany(SplitWords).Where(w => w.Length >= 4)) if (head[1] is "Grand") Finals.Add(w); else if (head[1] is not ("Total" or "Net" or "Sub")) elsewhere.Add(w);

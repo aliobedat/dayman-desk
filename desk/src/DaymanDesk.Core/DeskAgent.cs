@@ -200,6 +200,8 @@ public sealed partial class DeskAgent
     public event Action<ReceiptRecord>? ReceiptProcessed;
     /// <summary>Raised once, for the first text receipt after pairing: the UI opens «تأكيد الحقول».</summary>
     public event Action<FieldConfirmation>? ConfirmationNeeded;
+    /// <summary>The engine pack the server wants here (version, link), or none: on each heartbeat.</summary>
+    public event Action<string?, string?>? EngineNamed;
     /// <summary>A newer version is available (version, https download link). Raised on each heartbeat that says so.</summary>
     public event Action<string, string>? UpdateAvailable;
 
@@ -871,7 +873,7 @@ public sealed partial class DeskAgent
             bool sure = ext is { InvoiceNo: not null, Total: not null } && ext.InvoiceConfidence >= MinConfidence && ext.TotalConfidence >= MinConfidence && ocrAgree;
             rec.Watched = true;
             rec.Status = sure ? $"قرئت: المجموع {ext!.Total:0.000}" : image == ImageRead.Read || analysis.Kind == ReceiptKind.Text ? "لم تُقرأ الفاتورة: بلا QR" : "فاتورة صورة: بلا QR";
-            try { Watch?.Add(rec, _version, new ReadResult { Kind = PaperKind.Sale, Total = ext?.Total, TotalCertain = sure, InvoiceNo = ext?.InvoiceNo, InvoiceCertain = sure }); } catch (Exception ex) { _log.Warn("watch not written: " + ex.GetType().Name); }
+            try { Watch?.Add(rec, _version + EnginePack.Running, new ReadResult { Kind = PaperKind.Sale, Total = ext?.Total, TotalCertain = sure, InvoiceNo = ext?.InvoiceNo, InvoiceCertain = sure }); } catch (Exception ex) { _log.Warn("watch not written: " + ex.GetType().Name); }
             return;
         }
         if (cfg.Paired && cfg.SamplesSent < FirstSamples)
@@ -1941,6 +1943,7 @@ public sealed partial class DeskAgent
             await EnsureKeyAsync().ConfigureAwait(false);
             await RefillPoolAsync().ConfigureAwait(false);
             await SendCasesAsync(token).ConfigureAwait(false);
+            EngineNamed?.Invoke(v.EngineVersion, v.EngineUrl);
         }
         else if (res.Unauthorized) Refused(token, res.Error);
         else

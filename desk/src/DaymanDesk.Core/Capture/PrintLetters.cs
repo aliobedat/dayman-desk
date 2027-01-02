@@ -24,7 +24,15 @@ public sealed class PrintLetters
         return s == null ? null : new PrintLetters(s);
     }
 
-    static readonly Lazy<PrintLetters?> Own = new(() => Load("letters.bin")), Other = new(() => Load("letters2.bin"));
+    static Lazy<PrintLetters?> Own = new(() => Load("letters.bin")), Other = new(() => Load("letters2.bin"));
+
+    /// <summary>The networks of an engine pack in the place of the program's own; null: the program's own again. Before anything is read.</summary>
+    internal static void Use(byte[]? first, byte[]? second)
+    {
+        static Lazy<PrintLetters?> Of(byte[]? b, string own) => b is { Length: > 0 } ? new(new PrintLetters(new MemoryStream(b, false))) : new(() => Load(own));
+        (Own, Other) = (Of(first, "letters.bin"), Of(second, "letters2.bin"));
+    }
+
     /// <summary>A second network that learned from other papers and other printers: asked when the first one leaves a receipt in doubt.</summary>
     public static PrintLetters? Second => Other.Value;
     /// <summary>The network of this version of the program.</summary>

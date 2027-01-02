@@ -598,9 +598,9 @@ public sealed partial class DeskAgent
         finally { placed.TrySetResult(true); }
         _log.Info($"paper: {PaperSummary(read, r)}: {(rec.QrPrinted ? "qr" : rec.Watched ? "watched" : "no qr")}");
         if (!read.Nothing)
-            try { Days?.Paper(rec.At.DateTime, _version, !rec.NonReceipt, r.Certain, rec.OcrMs ?? 0); } catch (Exception ex) { _log.Warn("day not counted: " + ex.GetType().Name); }
+            try { Days?.Paper(rec.At.DateTime, _version + EnginePack.Running, !rec.NonReceipt, r.Certain, rec.OcrMs ?? 0); } catch (Exception ex) { _log.Warn("day not counted: " + ex.GetType().Name); }
         if (rec.Watched && !read.Nothing)
-            try { Watch?.Add(rec, _version); } catch (Exception ex) { _log.Warn("watch not written: " + ex.GetType().Name); }
+            try { Watch?.Add(rec, _version + EnginePack.Running); } catch (Exception ex) { _log.Warn("watch not written: " + ex.GetType().Name); }
         bool paired = _cfg.Current.Paired;
         var care = SelfCare.Step.None;
         if (!rec.NonReceipt && !rec.Unconfirmed && !rec.Copy && !rec.Watched) Count(c =>
@@ -826,7 +826,7 @@ public sealed partial class DeskAgent
     void KeepCase(ReceiptPage page, ReadResult r, string cause, string printer, (decimal, string?)? truth = null)
     {
         if (Cases == null) return;
-        try { Cases.Add(page, r, cause, _version, DriverOf?.Invoke(printer) ?? "", truth); }
+        try { Cases.Add(page, r, cause, _version + EnginePack.Running, DriverOf?.Invoke(printer) ?? "", truth); }
         catch (Exception ex) { _log.Warn("case not kept: " + ex.GetType().Name); }
     }
 

@@ -69,6 +69,8 @@ sealed partial class Runtime : IDisposable
         Queues.Adapted += what => _ = Agent.AdaptedAsync(what);
         Repairs.Add(new Remedy("reader_again", new[] { DeskAgent.Missed.Unreadable, DeskAgent.Missed.UnsureTotal, DeskAgent.Missed.UnsureNumber, DeskAgent.Missed.Error, SelfCare.Slow },
             _ => Ocr.RestartAsync()));
+        // Before anything is read: a signed pack, or the program's own knowledge.
+        Log.Info("engine: " + EnginePack.Start(EngineDir, Version));
         Agent = BuildAgent();
         if (Cfg.TokenUnreadable) Agent.SetProblem(Problems.TokenUnreadable);
     }
@@ -105,8 +107,29 @@ sealed partial class Runtime : IDisposable
         a.ReceiptProcessed += r => { ReceiptProcessed?.Invoke(r); StateChanged?.Invoke(); };
         a.ConfirmationNeeded += p => ConfirmationNeeded?.Invoke(p);
         a.UpdateAvailable += (v, u) => UpdateAvailable?.Invoke(v, u);
+        a.EngineNamed += (v, u) => _ = EngineAsync(v, u);
         a.ReconfirmNeeded += () => { ReconfirmNeeded?.Invoke(); StateChanged?.Invoke(); };
         return a;
+    }
+
+    static string EngineDir => Path.Combine(DataDir, "engine");
+    (string?, string?)? _engine;
+    DateTimeOffset _engineNext = DateTimeOffset.MinValue;
+
+    /// <summary>The pack that the server names comes here once, and waits for the next start; none named takes it back.</summary>
+    async Task EngineAsync(string? version, string? url)
+    {
+        if (!DataDirLocked || _engine == (version, url) || DateTimeOffset.UtcNow < _engineNext) return;
+        _engineNext = DateTimeOffset.UtcNow.AddHours(1);
+        try
+        {
+            using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromMinutes(10) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("DaymanDesk/" + Version);
+            if (await EnginePack.SyncAsync(http, EngineDir, version, url).ConfigureAwait(false) is { } what) Log.Info("engine: " + what);
+            _engine = (version, url);
+            _engineNext = DateTimeOffset.MinValue;
+        }
+        catch (Exception ex) { Log.Warn("engine: not fetched, again within the hour: " + ex.GetType().Name); }
     }
 
     /// <summary>What the watch wrote, a file a day.</summary>
