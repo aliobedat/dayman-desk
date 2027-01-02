@@ -192,9 +192,10 @@ internal static class TotalReader
         {
             Doubt(order.Any(c => c != there && c.At.Any(a => Word(a) >= 2.4 && !a.Borrowed && a.Row > known.amount.Row)), "a total's word further down");
             Doubt(known.place.Twin && there.At.Select(a => a.Row).Distinct().Count() < 2, "it stood on two rows before");
-            // «نقدا 25.00, الباقي 11.87»: the day he showed it, the customer had the exact money.
-            Doubt(known.amount.Role is Role.Paid or Role.Cash && s.Amounts.Any(a => a.Money && a.Units > 0 && a.Row > known.amount.Row && a.Units != there.Value), "money given, and some given back");
         }
+        // «نقدا 25.00, الباقي 11.87»: the day the owner showed this row, the customer had the exact money.
+        bool Given(Amount a) => a.Role is Role.Paid or Role.Cash || s.Hits[a.Row].Any(h => h.Role is Role.Paid or Role.Cash);
+        Doubt(there.At.All(Given) && s.Amounts.Any(a => a.Money && a.Units > 0 && a.Row > known.amount.Row && a.Units != there.Value), "money given, and some given back");
         // A picture's subtotal above it is larger, and nothing printed took anything off: a digit of the total was lost («١٠٨٧٦», then «١٨٧٦»).
         Doubt(!s.Exact && there.Solid < 2 && s.Amounts.Any(a => a.Money && a.Role == Role.Sub && !a.Borrowed && !a.Negative && a.Row > math.ItemsEnd && a.Units > there.Value && !Leads(math, a.Units, there.Value)), "the subtotal is larger");
         // Only its place speaks for it: then nothing larger stands on the paper but what was paid.

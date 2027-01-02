@@ -66,6 +66,7 @@ Report تقرير يومي|التقرير اليومي|تقرير إغلاق|ت�
         string? one = null;
         foreach (var t in s.Rows.SelectMany(r => r.Tokens))
         {
+            if (!s.Exact && one == null && t.Text.Length == 3 && s.Rows[t.Row].Tokens.Any(x => x.Canon is "العمله" or "عمله" or "currency") && Lexicon.CurrencyLike(t.Text) is { } like) { one = like; continue; }
             if (t.Kind != TokenKind.Word || !Codes.TryGetValue(t.Canon, out var c) || Lexicon.IsWordToo(t.Canon) && t.Canon != "sr") continue;
             if (one != null && one != c) return null;
             one = c;

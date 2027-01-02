@@ -122,6 +122,17 @@ internal static class Lexicon
 
     public static bool IsCurrency(string word) => CurrencyDecimals(word) >= 0;
 
+    static readonly string[] Three = { "JOD", "IQD", "KWD", "BHD", "OMR", "SAR", "AED", "QAR", "EGP", "USD", "EUR", "SYP", "LBP", "TRY" };
+
+    /// <summary>«I9D», «J0D» beside «العملة»: the currency's three letters with one read badly, null when it may be two of them.</summary>
+    public static string? CurrencyLike(string text)
+    {
+        if (text.Length != 3 || IsCurrency(text)) return null;
+        string t = text.ToUpperInvariant();
+        var near = Three.Where(c => c.Zip(t, (a, b) => a == b ? 0 : 1).Sum() == 1).ToList();
+        return near.Count == 1 ? near[0] : null;
+    }
+
     /// <summary>How many decimals a currency word prints, -1 when it is none.</summary>
     public static int CurrencyDecimals(string word)
     {
@@ -160,7 +171,7 @@ internal static class Lexicon
                     if (!Phrases.TryGetValue(key, out var list))
                     {
                         // «المجموعالكلي»: a picture whose letters stand so close that no blank was seen.
-                        if (!fuzzy || n > 1 || key.Length < 8 || Every.Contains(key) || key.IndexOf("ال", 2, StringComparison.Ordinal) < 0 || !Phrases.TryGetValue(key.Replace("ال", ""), out list)) continue;
+                        if (!fuzzy || n > 3 || key.Length < 8 || Every.Contains(key) || key.IndexOf("ال", 2, StringComparison.Ordinal) < 0 || !Phrases.TryGetValue(key.Replace("ال", ""), out list)) continue;
                         if (list.FirstOrDefault(p => p.Words > 1) is { } glued) { best = n; of = new List<Phrase> { glued }; }
                         continue;
                     }

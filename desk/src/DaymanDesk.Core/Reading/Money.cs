@@ -59,7 +59,7 @@ internal static class Money
         var digits = new Dictionary<int, int>();
         var open = new Dictionary<char, int>();
         var zero = new HashSet<char>();
-        int currency = -1, footIntegers = 0, fils = 0;
+        int currency = -1, footIntegers = 0, fils = 0, bare = 0;
         bool doubt = false, none = false, three = false; // none, three: a currency without decimals was named, and one of three
         void Add<T>(Dictionary<T, int> d, T k, int n = 1) where T : notnull => d[k] = d.TryGetValue(k, out int c) ? c + n : n;
         foreach (var row in rows)
@@ -70,7 +70,13 @@ internal static class Money
             for (int i = 0; i < row.Tokens.Count; i++)
             {
                 var t = row.Tokens[i];
-                if (t.Kind == TokenKind.Word)
+                // «العملة  I9D»: one of its three letters was read badly.
+                if (t.Text.Length == 3 && t.Kind is TokenKind.Word or TokenKind.Code && row.Tokens.Count <= 4 && row.Tokens.Any(x => x.Canon is "العمله" or "عمله" or "currency") && Lexicon.CurrencyLike(t.Text) is { } like)
+                {
+                    int c = Lexicon.CurrencyDecimals(like);
+                    none |= c == 0; three |= c == 3; currency = c;
+                }
+                else if (t.Kind == TokenKind.Word)
                 {
                     int c = Lexicon.CurrencyDecimals(t.Text);
                     // A currency counts beside a number or among words of money, not inside a sentence («le», «us», «da»).
@@ -93,6 +99,7 @@ internal static class Money
                 if (inside || hits[row.Index].LastOrDefault(h => h.To < i) is { Role: Role.Qty, To: var q } && !row.Tokens.Skip(q + 1).Take(i - q - 1).Any(x => x.Kind == TokenKind.Number)) continue;
                 string s = t.Text.Replace(" ", "").Replace("'", "");
                 int last = s.LastIndexOfAny(Seps);
+                if (s is "0" or "٠" && hits[row.Index].Any(h => h.Role is Role.Change or Role.Discount or Role.Tax)) bare++;
                 if (last < 0) { if (sum && t.Text.Length < 8 && t.Text[0] != '0' && !row.Tokens.Any(x => x.Kind == TokenKind.Number && x.Text.IndexOfAny(Seps) > 0)) footIntegers++; continue; }
                 char m = s[last];
                 int d = s.Length - last - 1, first = s.IndexOfAny(Seps);
@@ -178,6 +185,8 @@ internal static class Money
         // The shop's money has no decimals, and a paper that names no other currency shows some: thousands read badly.
         if (none && three && shop != 3) h.Unsure = true; // «العملة IQD» and a smudge read as «دل»
         if (h.Decimals > 0 && (h.Decimals == 3 || open.Count > 0) && (shop == 0 && currency < 0 || currency == 0 && (shop is null or 0))) h.Unsure = true;
+        // «39,926» and «الباقي 0»: dinars of three decimals print «0.000». Nobody named the currency, so nobody knows.
+        if (bare > 0 && mark != '\0' && h.Decimals == 3 && currency < 0 && shop == null && zero.Count == 0) h.Unsure = true;
         // A total or a payment printed as an integer beside decimals elsewhere: the zeros are dropped («253», «30.36»).
         if (h.Decimals > 0 && footIntegers > 0) h.Short = true;
         return h;
