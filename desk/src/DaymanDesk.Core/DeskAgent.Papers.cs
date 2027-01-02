@@ -426,7 +426,7 @@ public sealed partial class DeskAgent
             if (page == null) return false;
             r.Readings.Add(page);
             read++;
-            return Judge(r, printer).Certain;
+            return OcrPages.Enough(Judge(r, printer), read);
         }
         try
         {

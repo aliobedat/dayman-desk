@@ -109,7 +109,7 @@ internal static class Money
                     if (d > 4 || d == 0) continue;
                     // («0.543 x 26.000 = 14.118»: a weight has three decimals whatever the money is.)
                     if (d == 3 && t.Factor) continue;
-                    if (d == 3) { zero.Add(m); if (s.Any(c => c is >= '1' and <= '9')) fils++; }
+                    if (d == 3) { zero.Add(m); if (s[0] == '0' && s.Any(c => c is >= '1' and <= '9')) fils++; }
                     Add(dec, m, foot ? 4 : 2);
                     if (d <= 3) Add(digits, d, foot ? 2 : 1);
                     if (d < 3 && !t.Sure) doubt = true;

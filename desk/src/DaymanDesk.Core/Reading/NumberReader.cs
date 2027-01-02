@@ -76,6 +76,8 @@ internal sealed class NumberFound
     /// <summary>The number as it was read, sure or not; and whether the sale goes by the program's own mark though a number may be printed.</summary>
     public string Raw = "";
     public bool Own, Unread;
+    /// <summary>The number under its label that one reading alone did not make sure of, where the program's own mark went before it.</summary>
+    public string? Printed;
     /// <summary>Greater than the number before it at its place: no older sale printed again.</summary>
     public bool Grows;
     /// <summary>The papers of this printer always carry a number, and this one does not.</summary>
@@ -131,7 +133,7 @@ internal static class NumberReader
         if (!total.Certain) return f;
         bool numbered = f.Certain && !f.Made && (f.Sure || s.Exact), minute = s.Exact || day.HasTime;
         string date = day.Time?.Date.ToString("yyMMdd", CultureInfo.InvariantCulture) ?? "", raw = f.Raw;
-        NumberFound Name(string no, bool made, string why) => new() { No = no, Certain = true, Made = made, Own = made, Sure = true, Raw = raw, Row = f.Row, Why = why };
+        NumberFound Name(string no, bool made, string why, string? printed = null) => new() { Printed = printed, No = no, Certain = true, Made = made, Own = made, Sure = true, Raw = raw, Row = f.Row, Why = why };
         var same = memory.Seen.Where(p => p.Total == total.Value && p.Date == date).ToList();
         var before = same.LastOrDefault(p => raw.Length > 0 && p.Raw == raw && (s.Exact || p.Paper == content || raw.EndsWith("!", StringComparison.Ordinal) || raw.Count(char.IsDigit) >= 3) && (!f.Made || p.Paper == content || p.Made))
             ?? same.LastOrDefault(p => minute && p.Paper == content && !(numbered && p.Sure && !p.Made && p.No != f.No) && !Later(p.Raw, raw));
@@ -154,8 +156,8 @@ internal static class NumberReader
         if (!s.Exact && memory.Seen.Any(p => p.Total == total.Value && p.Made && p.Date.Length == 0 != (date.Length == 0))) return Doubt("the same amount as a sale before, one of them without its day");
         bool twin = same.Any(p => p.Paper == content);
         // (A picture's content is its total and its minute: without the minute the amounts of its items take part, never the total alone.)
-        if (!day.HasTime) return Name("M" + PaperReader.Mark(content + "|" + string.Join("|", s.Amounts.Where(a => a.Money).Select(a => a.Units)) + "|" + raw), true, "own mark by its items: " + f.Why);
-        return Name("M" + content + (twin ? PaperReader.Mark(raw).Substring(0, 4) : ""), true, "own mark: " + f.Why);
+        if (!day.HasTime) return Name("M" + PaperReader.Mark(content + "|" + string.Join("|", s.Amounts.Where(a => a.Money).Select(a => a.Units)) + "|" + raw), true, "own mark by its items: " + f.Why, f.Why == Once ? f.No : null);
+        return Name("M" + content + (twin ? PaperReader.Mark(raw).Substring(0, 4) : ""), true, "own mark: " + f.Why, f.Why == Once ? f.No : null);
         // No minute was read: the mark is safe only for a sale that is like none before it, on a paper of today or of a till that prints no date.
         bool Alone() => !s.Exact && total.Best is { Word: >= 1.4 } b && b.Proofs.TryGetValue(ProofKind.Items, out var sold) && (sold.Plain || sold.Strength >= TotalReader.Enough) && s.Amounts.Where(a => a.Money && a.Units > 0 && a.Units != b.Value).Select(a => a.Units).Distinct().Count() >= 2 && (day.Printed ? !day.Old : !day.Label || f.Grows) && !memory.Seen.Any(p => p.Total == total.Value);
         NumberFound Doubt(string why) => new() { No = f.No, Made = f.Made, Own = true, Raw = raw, Row = f.Row, Why = why };

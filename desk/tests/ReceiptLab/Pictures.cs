@@ -111,7 +111,7 @@ public sealed class PictureReader : IReader
             if (page == null) return false;
             pages.Add(page);
             Interlocked.Increment(ref Readings);
-            return All().Certain;
+            return OcrPages.Enough(All(), pages.Count);
         }, _letters, memory.Digits).GetAwaiter().GetResult();
         var says = All();
         if (!says.Certain) { foreach (var page in pages) page.Done = true; says = All(); }
@@ -174,7 +174,7 @@ public sealed class KeptReader : IReader
         {
             pages.Add(page);
             says = OcrPages.Judge(pages, Says(pages[0]), Says);
-            if (says.Certain) break;
+            if (OcrPages.Enough(says, pages.Count)) break;
         }
         if (!says.Certain && pages.Count > 0) { foreach (var page in pages) page.Done = true; says = OcrPages.Judge(pages, Says(pages[0]), Says); }
         PictureReader.Turned(p);

@@ -58,6 +58,9 @@ public static class OcrPages
             agreed(await NumbersAgainAsync(ocr, clean, lines, k2, k2, codes).ConfigureAwait(false));
     }
 
+    /// <summary>Certain, and nothing to win by another reading: a mark in the place of a printed number has one more reader look at that number.</summary>
+    public static bool Enough(ReadResult r, int readings) => r.Certain && (r.Printed == null || readings >= 2);
+
     public const string Disagree = "the readings do not agree";
 
     /// <summary>
@@ -79,15 +82,11 @@ public static class OcrPages
                 {
                     readings.Remove(x.Page);
                     readings.Insert(0, x.Page);
-                    return new ReadResult
-                    {
-                        Kind = x.Says.Kind, Total = x.Says.Total, TotalCertain = true, TotalWhy = x.Says.TotalWhy, TotalRow = x.Says.TotalRow, InvoiceNo = x.Says.InvoiceNo, InvoiceCertain = true,
-                        InvoiceWhy = "label, two readers see the same", InvoiceRow = x.Says.InvoiceRow, PrintedTime = x.Says.PrintedTime, Solid = x.Says.Solid, Clear = x.Says.Clear, Name = x.Says.Name, Currency = x.Says.Currency,
-                    };
+                    return Numbered(x.Says, x.Says.InvoiceNo!);
                 }
             return first;
         }
-        static bool Agreed(ReadResult r) => r.Kind == PaperKind.Sale && r.TotalCertain && !r.Old && !r.InvoiceMade && !r.InvoiceCertain && r.InvoiceNo is { } no && no.Count(char.IsDigit) >= 4 && PlainRx.IsMatch(no) && r.InvoiceWhy == NumberReader.Once;
+        static bool Agreed(ReadResult r) => r.Kind == PaperKind.Sale && r.TotalCertain && !r.Old && !r.InvoiceMade && !r.InvoiceCertain && r.InvoiceNo is { } no && Plain(no) && r.InvoiceWhy == NumberReader.Once;
         var best = all[at];
         readings.Remove(best.Page);
         readings.Insert(0, best.Page);
@@ -101,13 +100,22 @@ public static class OcrPages
         bool backed = best.Says.Clear || others.Any(r => r.Certain) || best.Says.Solid >= 2 && others.Any(r => r.Total == best.Says.Total) && (made ? others.All(r => r.InvoiceMade || r.InvoiceNo == null) : others.Any(r => r.InvoiceNo == best.Says.InvoiceNo));
         // Every reader has had its say and none is sure of anything else: the paper's own proof stands.
         backed |= best.Page.Done && (made || best.Says.InvoiceSure);
-        if (backed && !others.Any(Against)) return best.Says;
+        if (backed && !others.Any(Against)) return made && best.Says.Printed is { } printed && Plain(printed) && others.Any(r => r.Printed == printed) && others.All(r => r.Printed == printed) ? Numbered(best.Says, printed) : best.Says;
         return new ReadResult
         {
             Kind = best.Says.Kind, Total = best.Says.Total, TotalRow = best.Says.TotalRow, InvoiceNo = best.Says.InvoiceNo, InvoiceRow = best.Says.InvoiceRow,
             InvoiceMade = best.Says.InvoiceMade, PrintedTime = best.Says.PrintedTime, TotalWhy = Disagree, InvoiceWhy = Disagree, Name = best.Says.Name, Currency = best.Says.Currency,
         };
     }
+
+    static bool Plain(string no) => no.Count(char.IsDigit) >= 4 && PlainRx.IsMatch(no);
+
+    /// <summary>The sale by its printed number: every reader saw the same one under its label.</summary>
+    static ReadResult Numbered(ReadResult r, string number) => new()
+    {
+        Kind = r.Kind, Total = r.Total, TotalCertain = true, TotalWhy = r.TotalWhy, TotalRow = r.TotalRow, InvoiceNo = number, InvoiceCertain = true,
+        InvoiceWhy = "label, two readers see the same", InvoiceRow = r.InvoiceRow, PrintedTime = r.PrintedTime, Solid = r.Solid, Clear = r.Clear, Name = r.Name, Currency = r.Currency,
+    };
 
     /// <summary>The page as the OCR read it. k: how much larger its picture was than the receipt's.</summary>
     public static ReceiptPage Of(IReadOnlyList<OcrLine> lines, double k, double width, IEnumerable<string>? codes = null) =>

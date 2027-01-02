@@ -21,6 +21,8 @@ public sealed class ReadResult
     public int InvoiceRow { get; init; } = -1;
     /// <summary>The paper prints no invoice number: InvoiceNo is made from its content (the same paper gives the same one).</summary>
     public bool InvoiceMade { get; init; }
+    /// <summary>The number that is printed there and that one reading did not make sure of, when InvoiceNo is the program's own mark instead.</summary>
+    public string? Printed { get; init; }
     /// <summary>The sale's date and time as printed, when one is read with confidence.</summary>
     public DateTime? PrintedTime { get; init; }
     /// <summary>A reprint of an older sale (its printed day is not today), or of one that was never seen here: no QR.</summary>
@@ -181,7 +183,7 @@ public static class SmartReader
                 Kind = r.Number.Missing && r.Kind == PaperKind.Sale ? PaperKind.Unknown : r.Kind,
                 Total = total ? r.Total.Value / 1000m : null,
                 TotalCertain = total && r.Total.Certain, TotalWhy = r.Total.Why, TotalRow = r.Total.Row,
-                InvoiceNo = r.Number.No, InvoiceCertain = r.Number.Certain, InvoiceMade = r.Number.Made, InvoiceWhy = r.Number.Why, InvoiceRow = r.Number.Row, Solid = r.Total.Best?.Solid ?? 0, InvoiceSure = r.Number.Sure,
+                InvoiceNo = r.Number.No, InvoiceCertain = r.Number.Certain, InvoiceMade = r.Number.Made, Printed = r.Number.Printed, InvoiceWhy = r.Number.Why, InvoiceRow = r.Number.Row, Solid = r.Total.Best?.Solid ?? 0, InvoiceSure = r.Number.Sure,
                 PrintedTime = r.Day.Time, Old = r.Day.Old, Name = PaperNames.Of(r.Sheet, r.Total, memory.Headings), Currency = PaperNames.Currency(r.Sheet),
                 Clear = total && r.Total.Best!.At.Any(a => !a.Token.Torn) && (r.Total.Best!.Solid >= 2 || r.Total.Best.At.Any(a => a.Token.Sure)) && (r.Number.Made || r.Number.Sure),
             };
