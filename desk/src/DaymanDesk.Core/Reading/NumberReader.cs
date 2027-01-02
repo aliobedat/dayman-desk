@@ -384,6 +384,8 @@ internal static class NumberReader
             // «10432  Invoice No»: the label after its number.
             double after = Worth(s, r, hits, hits[0], false);
             if (after >= 2.5) return (after - 0.5, false);
+            // («51005352  الإيصال», and nothing else on the row: too long to be a count of anything.)
+            if (after >= 2.2 && tokens[k].Text.Count(char.IsDigit) >= 5 && tokens.Count(t => t.Kind != TokenKind.Mark) == hits[0].To - hits[0].From + 2) return (2.1, false);
         }
         // The row above holds the labels.
         if (r > 0 && hits.Count == 0 && (s.Hits[r - 1].Count >= 2 || !tokens.Any(t => t.Kind == TokenKind.Word && t.Canon.Length > 1)) && s.Hits[r - 1].Count > 0 && !s.Rows[r - 1].Tokens.Any(t => t.Kind is TokenKind.Number or TokenKind.Code or TokenKind.Date)

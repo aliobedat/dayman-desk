@@ -153,6 +153,7 @@ internal static class PaperReader
 
     static readonly Regex DateRx = new(@"(?<![\d./\-])(\d{1,4})([-/.])(\d{1,2})\2(\d{1,4})(?![\d/]|[.\-]\d(?!\d?:))", RegexOptions.Compiled);
     static readonly Regex BrokenRx = new(@"(?<!\d)(\d{2})[/\-.]?(\d{2})[/\-.]?(20\d{2})(?!\d)|(?<!\d)(20\d{2})[/\-.]?(\d{2})[/\-.]?(\d{2})(?!\d)", RegexOptions.Compiled);
+    static readonly Regex BlankRx = new(@"(?<=\d) (?=\d)", RegexOptions.Compiled);
     static readonly Regex OctRx = new(@"(?<=[ \-/.])0ct", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     static readonly Regex NamedRx = new(@"(?<!\d)(\d{1,2})[ \-/.,]{0,3}(\p{L}[\p{L}\p{M}]{2,12}(?: ا\p{L}{3,5})?)[ \-/.,']{0,3}(\d{4}|\d{2})(?!\d)|(\p{L}{3,10})[ .\-]{1,2}(\d{1,2}),? {1,2}(\d{4})(?!\d)|(?<!\d)(20\d{2})[\-/. ](\p{L}{3,10})[\-/. ](\d{1,2})(?!\d)", RegexOptions.Compiled);
     static readonly Regex TimeRx = new(@"(?<![\d:.])(\d{1,2}):(\d{2})(?::\d{2})?(?:\.\d+)?\s*([AaPp]\.?\s?[Mm]\b|صباحا|مساء|ص(?!\p{L})|م(?!\p{L}))?", RegexOptions.Compiled);
@@ -207,6 +208,8 @@ internal static class PaperReader
                 var hits = s.Hits[r];
                 if (hits.Any(h => h.Role is Role.Policy or Role.Points or Role.Discount or Role.InvoiceNo)) continue;
                 string text = s.Rows[r].Text;
+                // «التاريخ  2025 02 06»: small marks that no reader saw.
+                if (hits.Any(h => h.Role == Role.Date)) text = BlankRx.Replace(text, "-");
                 var days = BrokenRx.Matches(text).Cast<Match>().SelectMany(m => m.Groups[1].Success ? Numeric(m.Groups[1].Value, m.Groups[2].Value, m.Groups[3].Value) : Numeric(m.Groups[4].Value, m.Groups[5].Value, m.Groups[6].Value)).ToList();
                 if (days.Count == 0 && OctRx.Replace(text, "Oct") is var mended && mended != text && NamedRx.Match(mended) is { Success: true } named) days = Named(named);
                 if (days.Count > 0) all.Add(new Found { Row = r, At = 0, Days = days, Print = hits.Any(h => h.Role is Role.PrintTime or Role.Copy), Labelled = hits.Any(h => h.Role == Role.Date) });

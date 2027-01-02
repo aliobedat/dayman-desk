@@ -28,6 +28,13 @@ public static class EngineTests
         Assert.True(r.Certain && r.Total == 7.250m && r.InvoiceNo == "5846306" && !r.InvoiceMade, "the number stands beside its currency: " + r.InvoiceNo + " " + r.InvoiceWhy);
     }
 
+    /// <summary>Seen on real prints (2 Jan 2027): a shop may be called so, and a narrow paper breaks its name over two rows.</summary>
+    public static void TestAShopMayBeCalledExperimental()
+    {
+        foreach (var name in new[] { new[] { "مختبر دايما التجريبي" }, new[] { "مختبر دايما", "التجريبي" }, new[] { "مركز المطبخ العربي" }, new[] { "مكتبة التقرير" } })
+            Assert.True(Read(name.Concat(Paper("").Skip(1)).ToArray()).Certain, string.Join(" ", name));
+    }
+
     public static void TestPapersThatAreNoSale()
     {
         foreach (var head in new[] { "تقرير يومي", "CLOSING REPORT", "عربون فقط", "DEPOSIT ONLY", "تدريب فقط", "TRAINING ONLY", "طلب تحضير", "PREP TICKET", "حساب مبدئي", "عرض سعر", "ملغاة", "مرتجع", "إذن تسليم", "إعادة طباعة", "DUPLICATE COPY" })

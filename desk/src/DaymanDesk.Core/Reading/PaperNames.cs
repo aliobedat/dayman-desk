@@ -10,7 +10,7 @@ Packing طلب تجهيز|تجهيز|قائمة تعبئة|تعبئة|packing sl
 Kitchen طلب مطبخ|طلب تحضير|نسخة المطبخ|للمطبخ|مطبخ|تحضير|prep ticket|kitchen order|kitchen ticket|kitchen copy|kitchen|kot|order ticket|preparation
 Quote عرض سعر|عرض أسعار|تسعيرة|تسعير|سعر عرض|أسعار عرض|quotation|quote|price quote|estimate|quotation only
 DeliveryNote إذن تسليم|سند تسليم|مذكرة تسليم|delivery note
-Training تدريب فقط|تدريب|وضع التدريب|بيع تجريبي|تجريبي|عملية تجريبية|فاتورة تجريبية|فاتورة تدريب|فاتورة تدريبية|طباعة تجريبية|تجربة طباعة|training only|training|training mode|training receipt|test print|test sale|test receipt|demo sale|practice mode
+Training تدريب فقط|تدريب|وضع التدريب|بيع تجريبي|عملية تجريبية|فاتورة تجريبية|فاتورة تدريب|فاتورة تدريبية|طباعة تجريبية|تجربة طباعة|training only|training|training mode|training receipt|test print|test sale|test receipt|demo sale|practice mode
 Reprint إعادة طباعة|نسخة مكررة|معاد طباعتها|معاد الطباعة|نسخة معادة|صورة طبق الأصل|طبق الأصل|بدل فاقد|نسخة ثانية|نسخة|مكرر|مكررة|reprint|duplicate|duplicate copy|duplicate receipt|reprinted|reprint copy|copy
 Void ملغاة|ملغي|ملغية|فاتورة ملغاة|إلغاء|تم الإلغاء|إلغاء فاتورة|void|voided|cancelled|canceled|cancellation|void receipt|void sale
 Refund مرتجع|مرتجع مبيعات|مرجع مبيعات|فاتورة مرتجع|مردود|مردودات|مردودات مبيعات|مرتجعات|استرجاع|استرداد|إشعار دائن|refund|return|sales return|refund receipt|return receipt|credit note|returned
