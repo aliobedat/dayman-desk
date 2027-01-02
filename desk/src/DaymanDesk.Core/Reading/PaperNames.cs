@@ -14,7 +14,7 @@ Training تدريب فقط|تدريب|وضع التدريب|بيع تجريبي|
 Reprint إعادة طباعة|نسخة مكررة|معاد طباعتها|معاد الطباعة|نسخة معادة|صورة طبق الأصل|طبق الأصل|بدل فاقد|نسخة ثانية|نسخة|مكرر|مكررة|reprint|duplicate|duplicate copy|duplicate receipt|reprinted|reprint copy|copy
 Void ملغاة|ملغي|ملغية|فاتورة ملغاة|إلغاء|تم الإلغاء|إلغاء فاتورة|void|voided|cancelled|canceled|cancellation|void receipt|void sale
 Refund مرتجع|مرتجع مبيعات|مرجع مبيعات|فاتورة مرتجع|مردود|مردودات|مردودات مبيعات|مرتجعات|استرجاع|استرداد|إشعار دائن|refund|return|sales return|refund receipt|return receipt|credit note|returned
-Deposit عربون فقط|سند عربون|إيصال عربون|عربون|deposit only|deposit receipt|advance deposit|booking deposit|deposit
+Deposit عربون فقط|سند عربون|إيصال عربون|deposit only|deposit receipt|advance deposit|booking deposit
 Unpaid غير مدفوعة|غير مدفوع|حساب غير مدفوع|فاتورة غير مدفوعة|لم تدفع|غير مسددة|بانتظار الدفع|unpaid|not paid|unpaid bill|bill not paid|payment pending|pending payment|awaiting payment
 PreBill حساب مبدئي|فاتورة مبدئية|مبدئي|مبدئية|حساب قبل الدفع|قبل الدفع|فاتورة أولية|كشف طاولة|حساب طاولة|حساب مؤقت|فاتورة مؤقتة|شيك مبدئي|pro forma|proforma|proforma invoice|pre bill|prebill|provisional bill|draft|draft bill|guest check|interim bill|temporary bill
 Report تقرير يومي|التقرير اليومي|تقرير إغلاق|تقرير الإغلاق|تقرير المبيعات|تقرير|إغلاق|إغلاق الصندوق|نهاية اليوم|نهاية الوردية|جرد|closing report|z report|x report|daily report|sales report|shift report|end of day|day end|report|z reading|x reading";
