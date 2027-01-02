@@ -38,7 +38,7 @@ public static class EscPosText
 
     /// <summary>
     /// How the words are written: «ال» stands at a word's beginning, «ة» and «ى» at its end, and a shaped word begins with a
-    /// beginning form. Turned words show the opposite. Nothing to go by: turned, as nearly every printer needs it.
+    /// beginning form. Turned words show the opposite, and every word leans one way by its letters. Nothing to go by: turned, as nearly every printer needs it.
     /// </summary>
     static bool InReadingOrder(IReadOnlyList<string> lines)
     {
@@ -62,7 +62,10 @@ public static class EscPosText
                 }
                 i = end;
             }
-        return reading > turned;
+        // (A short paper without one «ال» on it: by how its words begin and end.)
+        // (Letters that come shaped were made for a printer that turns nothing. Plain ones are joined by the printer itself, which then turns them too.)
+        bool shaped = lines.Any(l => l.Any(c => c is >= '\uFB50' and <= '\uFEFC'));
+        return 2 * (reading - turned) + ArabicLook.Forward(lines) > (shaped ? 1 : -4);
     }
 
     /// <summary>A shaped letter that is joined to the one after it (its beginning or middle form).</summary>

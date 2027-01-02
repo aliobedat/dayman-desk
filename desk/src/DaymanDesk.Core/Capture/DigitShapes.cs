@@ -12,6 +12,8 @@ public sealed class DigitMemory
         public int H { get; set; }
         /// <summary>Its dots row by row, eight to a byte, base64.</summary>
         public string Ink { get; set; } = "";
+        /// <summary>The owner named it, and no sum has agreed yet: 1, or 2 while the paper he spoke of is read again (then it counts for that reading only).</summary>
+        public int Told { get; set; }
     }
 
     public List<Shape> Shapes { get; set; } = new();
@@ -23,7 +25,7 @@ public sealed class DigitMemory
             byte[] bits;
             try { bits = Convert.FromBase64String(s.Ink); } catch (FormatException) { continue; }
             if (s.C.Length != 1 || s.W <= 0 || s.H <= 0 || bits.Length < (s.W * s.H + 7) / 8) continue;
-            var g = new DigitShapes.Glyph { Char = s.C[0], Sure = 0.9995f, W = s.W, H = s.H, Ink = new byte[s.W * s.H], Proven = true };
+            var g = new DigitShapes.Glyph { Char = s.C[0], Sure = s.Told == 1 ? 0.97f : 0.9995f, W = s.W, H = s.H, Ink = new byte[s.W * s.H], Proven = s.Told != 1, From = s };
             for (int i = 0; i < g.Ink.Length; i++) if ((bits[i >> 3] >> (i & 7) & 1) != 0) { g.Ink[i] = 1; g.Black++; }
             yield return g;
         }
@@ -39,15 +41,44 @@ public sealed class DigitMemory
             if (s.Length < 2 || !Is(s, total)) continue;
             foreach (var g in number)
             {
+                // What the owner named and the sums now say too is the shop's; what they deny is gone.
+                foreach (var k in known.Where(k => k.From is { Told: > 0 } && DigitShapes.Same(k, g)).ToList())
+                    if (k.Char == g.Char) k.From!.Told = 0; else { Shapes.Remove(k.From!); known.Remove(k); }
                 if (g.Sure < 0.5f || known.Any(k => DigitShapes.Same(k, g))) continue; // (one it knows as another digit was put right, or left the number unsure)
-                var bits = new byte[(g.Ink.Length + 7) / 8];
-                for (int i = 0; i < g.Ink.Length; i++) if (g.Ink[i] != 0) bits[i >> 3] |= (byte)(1 << (i & 7));
-                Shapes.Add(new Shape { C = g.Char.ToString(), W = g.W, H = g.H, Ink = Convert.ToBase64String(bits) });
+                Shapes.Add(Of(g, g.Char));
                 known.Add(g);
             }
         }
         if (Shapes.Count > Most) Shapes.RemoveRange(0, Shapes.Count - Most);
     }
+
+    static Shape Of(DigitShapes.Glyph g, char c)
+    {
+        var bits = new byte[(g.Ink.Length + 7) / 8];
+        for (int i = 0; i < g.Ink.Length; i++) if (g.Ink[i] != 0) bits[i >> 3] |= (byte)(1 << (i & 7));
+        return new Shape { C = c.ToString(), W = g.W, H = g.H, Ink = Convert.ToBase64String(bits) };
+    }
+
+    /// <summary>A shape that the sums of this shop's papers proved to be another digit than he says.</summary>
+    internal bool Denies(DigitShapes.Glyph g, char said) => Known().Any(k => k.From!.Told == 0 && k.Char != said && DigitShapes.Same(k, g));
+
+    /// <summary>The owner named these digits. Said twice, on two papers, they stand; once, they wait for a sum that agrees.</summary>
+    internal void Tell(IEnumerable<(DigitShapes.Glyph, char)> named)
+    {
+        foreach (var (g, c) in named)
+        {
+            var same = Known().Where(k => DigitShapes.Same(k, g)).ToList();
+            foreach (var k in same.Where(k => k.Char != c)) Shapes.Remove(k.From!);
+            if (same.FirstOrDefault(k => k.Char == c) is { } had) { if (had.From!.Told == 1) had.From.Told = 0; continue; }
+            var s = Of(g, c);
+            s.Told = 2;
+            Shapes.Add(s);
+        }
+        if (Shapes.Count > Most) Shapes.RemoveRange(0, Shapes.Count - Most);
+    }
+
+    internal void Agreed() { foreach (var s in Shapes) if (s.Told == 2) s.Told = 0; }
+    internal void Wait() { foreach (var s in Shapes) if (s.Told == 2) s.Told = 1; }
 
     /// <summary>The digits alone, without marks: «1250» of 1.250, 12.50 or 1,250.</summary>
     static bool Is(string digits, decimal total)
@@ -76,6 +107,7 @@ internal static class DigitShapes
         public bool Backed;
         /// <summary>From the shop's memory.</summary>
         public bool Proven;
+        public DigitMemory.Shape? From;
     }
 
     /// <summary>Two dots in ten may differ: where the letter fell between the printer's dots.</summary>

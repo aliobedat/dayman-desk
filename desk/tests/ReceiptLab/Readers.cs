@@ -9,6 +9,7 @@ public interface IReader
     ReadResult Read(Paper p, object m);
     void Remember(Paper p, ReadResult r, object m);
     bool Teach(Paper p, int invoiceRow, int totalRow, object m) => false;
+    bool Tell(Paper p, string? number, decimal total, object m) => false;
 }
 
 public sealed class RealReader : IReader
@@ -16,6 +17,7 @@ public sealed class RealReader : IReader
     public object NewMemory() => new ReaderMemory();
     public ReadResult Read(Paper p, object m) => SmartReader.Read(p.Page, (ReaderMemory)m, p.Now);
     public void Remember(Paper p, ReadResult r, object m) => SmartReader.Remember(p.Page, r, (ReaderMemory)m, p.Now);
+    public bool Tell(Paper p, string? number, decimal total, object m) => SmartReader.Tell(p.Page, -1, number, -1, total, (ReaderMemory)m, p.Now) == Told.Done;
     public bool Teach(Paper p, int invoiceRow, int totalRow, object m) => SmartReader.Teach(p.Page, invoiceRow, totalRow, (ReaderMemory)m, p.Now);
 }
 

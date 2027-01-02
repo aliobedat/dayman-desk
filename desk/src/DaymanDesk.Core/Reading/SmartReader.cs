@@ -23,7 +23,7 @@ public sealed class ReadResult
     public bool InvoiceMade { get; init; }
     /// <summary>The sale's date and time as printed, when one is read with confidence.</summary>
     public DateTime? PrintedTime { get; init; }
-    /// <summary>A reprint of an older sale (its printed day is not today): no QR.</summary>
+    /// <summary>A reprint of an older sale (its printed day is not today), or of one that was never seen here: no QR.</summary>
     public bool Old { get; init; }
     /// <summary>Set by the agent: the paper does not look like the sales the owner confirmed (a pay slip, a supplier's invoice): never a QR, its rows go nowhere.</summary>
     public bool Unlike { get; init; }
@@ -63,6 +63,8 @@ public sealed class LearnedPlace
     public int Idle { get; set; }
     /// <summary>The shop owner pointed at it.</summary>
     public bool Taught { get; set; }
+    /// <summary>On every paper where it was right the same amount stood on another row too: alone it was never seen to be the total.</summary>
+    public bool Twin { get; set; }
 }
 
 /// <summary>A place that holds a number, and what it did from paper to paper.</summary>
@@ -230,6 +232,8 @@ public static class SmartReader
         // One word of a report is enough on a paper that does not look like this till's sales.
         if (r.Kind == PaperKind.Sale && alike < 0.5 && PaperReader.Reports(r.Sheet, excused) >= 1) r.Kind = PaperKind.Report;
         r.Number = NumberReader.Read(r.Whole, memory, codes, r.Content, r.Total, r.Day, page.Done);
+        // «إعادة طباعة» of a sale that this program never saw: whether it has had its points, nobody here knows.
+        if (!r.Day.Old && PaperReader.Copied(r.Sheet, excused) && !memory.Seen.Any(p => p.Paper == r.Content || p.No == r.Number.No)) r.Day.Old = true;
         return r;
     }
 
@@ -365,7 +369,20 @@ public static class SmartReader
     /// </summary>
     public static bool Teach(ReceiptPage page, int invoiceRow, int totalRow, ReaderMemory memory, DateTime now) => Teach(page, invoiceRow, totalRow, memory, now, null);
 
-    static bool Teach(ReceiptPage page, int invoiceRow, int totalRow, ReaderMemory memory, DateTime now, decimal? total)
+    /// <summary>
+    /// The owner typed the total and the number as his paper shows them (rows: where he touched, or -1; number: null when his papers
+    /// print none). Doubt: nothing was learned, this shop's own papers say otherwise; insist says that he looked again.
+    /// </summary>
+    public static Told Tell(ReceiptPage page, int invoiceRow, string? number, int totalRow, decimal total, ReaderMemory memory, DateTime now, bool insist = false) =>
+        OwnerWord.Tell(page, invoiceRow, number, totalRow, total, memory, now, insist);
+
+    /// <summary>The same picture read again with what he typed: when its own sums now give his total, the digits he named are this shop's.</summary>
+    public static void Checked(ReadResult again, decimal total, ReaderMemory memory)
+    {
+        if (again.Total == total && again.Solid >= 1) memory.Digits.Agreed(); else memory.Digits.Wait();
+    }
+
+    internal static bool Teach(ReceiptPage page, int invoiceRow, int totalRow, ReaderMemory memory, DateTime now, decimal? total)
     {
         if (page.Runs.Count == 0 || totalRow < 0 || totalRow >= page.Rows.Count || invoiceRow >= page.Rows.Count) return false;
         var s = Sheet.Read(page, memory.Decimals, memory.Cells)[0];
@@ -399,7 +416,11 @@ public static class SmartReader
         if (memory.Cells != 0) memory.Decimals = Math.Abs(memory.Cells);
         // (A scale that nothing on the paper tells is fixed only by the total he saw and confirmed.)
         if (total != null || !s.Habit.Unsure) memory.Decimals ??= s.Habit.Decimals;
-        Places.Learn(s, memory, amount.Units, at, taught: true);
+        // «مجموع الأصناف 12.00» and under it «المبلغ المستحق 12.00»: he pointed at one of two rows that say the same today. The one
+        // whose word is a total's is the place; the other one is a total only as long as nothing is added or taken off.
+        int place = s.Amounts.Where(a => a.Money && a.Units == amount.Units && !a.Negative && a.Row != at && TotalReader.Word(a) >= 2.4 && !a.Borrowed).OrderByDescending(TotalReader.Word).ThenByDescending(a => a.Row).FirstOrDefault() is { } twin
+            && TotalReader.Word(amount) < 1.4 ? twin.Row : at;
+        Places.Learn(s, memory, amount.Units, place, taught: true);
         Point(memory, new[] { amount });
         memory.TaughtNoNumber = invoiceRow < 0;
         string? before = memory.Numbers.FirstOrDefault(n => n.Taught)?.Key;

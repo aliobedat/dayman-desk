@@ -84,6 +84,8 @@ public static class PictureText
         }
     }
 
+    static readonly System.Threading.Tasks.ParallelOptions Side = new() { MaxDegreeOfParallelism = Math.Min(4, Math.Max(2, Environment.ProcessorCount - 1)) };
+
     /// <summary>A digit fainter than this to one reader is not helped by the other.</summary>
     const float Faint = 0.4f;
 
@@ -92,16 +94,19 @@ public static class PictureText
     {
         letters ??= PrintLetters.Shipped;
         if (letters == null) return null;
-        var all = new List<(Piece P, PrintLetters.Said A, PrintLetters.Said? B, DigitShapes.Glyph?[] Shapes)>();
-        foreach (var p in Pieces(image))
+        var pieces = Pieces(image);
+        var all = new (Piece P, PrintLetters.Said A, PrintLetters.Said? B, DigitShapes.Glyph?[] Shapes)[pieces.Count];
+        // Each piece is read by itself: on two or more cores side by side, never on all of them where the till itself works.
+        System.Threading.Tasks.Parallel.For(0, pieces.Count, Side, i =>
         {
+            var p = pieces[i];
             int row = p.RowBottom - p.RowTop + 1, above = Math.Max(0, p.Top - p.RowTop);
             var a = Look(letters, p, above, Math.Max(p.Height, (int)(0.75 * row)));
-            if (!a.Text.Any(char.IsDigit)) { all.Add((p, a, null, Array.Empty<DigitShapes.Glyph?>())); continue; }
+            if (!a.Text.Any(char.IsDigit)) { all[i] = (p, a, null, Array.Empty<DigitShapes.Glyph?>()); return; }
             var b = Look(letters, p, above, Math.Max(p.Height, row / 2));
             if (Weakest(b) > Weakest(a) && Digits(a.Text) != Digits(b.Text)) (a, b) = (b, a);
-            all.Add((p, a, b, Shapes(p, a)));
-        }
+            all[i] = (p, a, b, Shapes(p, a));
+        });
         var result = new Seen { Width = image.Width };
         var each = all.SelectMany(x => x.A.Sure).ToList();
         if (each.Count > 0) result.Clear = each.Average();

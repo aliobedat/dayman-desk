@@ -31,10 +31,13 @@ internal sealed class NumberCandidate
     public static string Normal(string text)
     {
         string s = text.Replace(" ", "").TrimEnd('.', ':', '#', '-', '/', '_', '\\');
-        int cut = 0;
+        int cut = NoRx.Match(s).Length;
         for (int i = 0; i < s.Length && !char.IsDigit(s[i]); i++) if (s[i] is '.' or ':' or '#' || s[i] >= 0x80) cut = i + 1;
         return cut < s.Length ? s.Substring(cut) : s;
     }
+
+    /// <summary>«Order No-9-»: the label glued to its number.</summary>
+    static readonly Regex NoRx = new(@"^(?:NO|No|no|NR|Nr|№)[-._/]+(?=\d)", RegexOptions.Compiled);
 
     /// <summary>The row its key names (LearnedNumber.Key without the place in the row).</summary>
     public static string RowOf(string key) => key.IndexOf('|') is var i && i >= 0 ? key.Substring(0, i) : key;
@@ -179,7 +182,7 @@ internal static class NumberReader
             var c = all.FirstOrDefault(x => x.Key == taught.Key);
             // (A tax number's or a phone's label on it: only once it was seen to grow.)
             if (c is { Rank: -1, Order: false } && taught.Grew == 0) c = null;
-            if (c != null) return Found(c, (s.Exact || c.Token.Sure || Expected(c, memory) || c.Twice) && !(c.Learned is { Changed: 0, Same: >= 1 }), "the place the shop showed");
+            if (c != null) return Found(c, (s.Exact || (c.Token.Sure || Expected(c, memory) || c.Twice) && !Half(s, c) && !Beside(s, c) && !Shorter(c)) && !(c.Learned is { Changed: 0, Same: >= 1 }), "the place the shop showed");
         }
 
         // By its label.
@@ -232,6 +235,13 @@ internal static class NumberReader
     static bool Half(Sheet s, NumberCandidate c) =>
         c.Token.Torn && s.Rows[c.Token.Row].Tokens.Any(t => t != c.Token && t.Kind == TokenKind.Number && t.Torn && t.Text.Length >= 2 && t.Text.All(char.IsDigit));
 
+    /// <summary>«2026/07» after «2026/106»: a till's numbers do not get shorter, a picture loses a digit.</summary>
+    static bool Shorter(NumberCandidate c) => c.Learned is { } l && NumberCandidate.Normal(l.Last).Count(char.IsDigit) > c.Text.Count(char.IsDigit);
+
+    /// <summary>Digits stand right beside it, a letter's width away: «٢٠٢٦/٣ ٠٨٨» is one thing cut in two.</summary>
+    static bool Beside(Sheet s, NumberCandidate c) =>
+        !s.Exact && s.Rows[c.Token.Row].Tokens.Any(t => t != c.Token && !t.Right.Equals(c.Token.Right) && t.Text.Any(char.IsDigit) && Math.Max(t.X - c.Token.Right, c.Token.X - t.Right) < 0.9 * c.Token.Height);
+
     /// <summary>A number from before the last one, on a paper whose day was not read: an older sale printed again.</summary>
     static bool Back(NumberCandidate c, ReaderMemory memory, DayFound day) =>
         !day.Printed && c.Learned is { } l && NumberCandidate.Growth(c.Text, l.Last) is > 0 and <= 1000 && !memory.Seen.Any(p => p.No == NumberCandidate.Normal(c.Text));
@@ -271,7 +281,7 @@ internal static class NumberReader
                 if (WayRx.Match(t.Text) is { Success: true } way)
                     t = new Token { Kind = TokenKind.Number, Text = way.Groups[1].Value, Row = t.Row, PageRow = t.PageRow, X = t.X, Right = t.Right, Height = t.Height, Bold = t.Bold, Sure = t.Sure, Hash = t.Hash };
                 // «Till-1», «POS 2»: the till's own name.
-                if (TillRx.IsMatch(t.Text) || !s.Exact && MonthRx.IsMatch(t.Text)) continue;
+                if (TillRx.IsMatch(t.Text) || !s.Exact && (MonthRx.IsMatch(t.Text) || DayRx.IsMatch(t.Text))) continue;
                 if (!s.Exact && t.Kind == TokenKind.Number && t.Text == "0") continue; // the label's colon, read as «٠»
                 // «Sl-91131» on a picture: the small l among capitals is the I of «SI», a sales invoice.
                 if (!s.Exact && t.Kind == TokenKind.Code && SmallRx.IsMatch(t.Text))
@@ -314,6 +324,8 @@ internal static class NumberReader
 
     /// <summary>A date whose parts changed places («Nov-2026-22»).</summary>
     static readonly Regex MonthRx = new(@"(?:^|[-/. ])(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|0ct|nov|dec)[a-z]*[-/. ]", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    /// <summary>A date with what stands beside it («22/04/202615.58»).</summary>
+    static readonly Regex DayRx = new(@"^(?:\d{1,2}[-/.]\d{1,2}[-/.](?:19|20)\d\d|(?:19|20)\d\d[-/]\d{1,2}[-/]\d{1,2})", RegexOptions.Compiled);
     /// <summary>«7R0NP0AN»: digits and letters in one word, where an O and a 0 (an I and a 1) are told apart by nobody on a picture.</summary>
     static readonly Regex MixedRx = new(@"(?=[A-Za-z0-9]*[01OIl])(?:[A-Za-z]+\d+[A-Za-z]|\d+[A-Za-z]+\d|\d+[A-Za-z]*[OIl]|[A-Za-z]*[OIl]\d)", RegexOptions.Compiled);
     static readonly Regex SmallRx = new(@"^(?=[A-Zl]*[A-Z])(?=[A-Zl]*l)[A-Zl]+[-/_.#]?\d", RegexOptions.Compiled);
@@ -415,7 +427,7 @@ internal static class NumberReader
             case Role.SerialNo: return 1.6;
             case Role.No:
                 // «Loyalty No 50829»: a word that is not known names another number.
-                if (l.From > 0 && s.Rows[r].Tokens[l.From - 1] is { Kind: TokenKind.Word } name && name.Canon.Length > 2 && !hits.Any(h => h.From <= l.From - 1 && l.From - 1 <= h.To)) return 1;
+                if (l.From > 0 && s.Rows[r].Tokens[l.From - 1] is { Kind: TokenKind.Word } name && name.Canon.Length > 2 && !Lexicon.IsCurrency(name.Text) && !hits.Any(h => h.From <= l.From - 1 && l.From - 1 <= h.To)) return 1;
                 // «Invoice ... No»: the word before it tells which number.
                 for (int i = hits.Count - 1; i >= 0; i--)
                     if (hits[i].To < l.From) return hits[i].Role is Role.InvoiceNo or Role.InvoiceWord or Role.Check ? 4 : hits[i].Role is Role.ReceiptWord or Role.ReceiptNo ? 3 : hits[i].Role is Role.Other or Role.Date ? Gap(s.Rows[r], hits[i], l) ? Apart : -1 : 1;
@@ -423,7 +435,7 @@ internal static class NumberReader
                 if (t > 0) return t;
                 // «NO. 009399/SARI/01» alone on its row, or beside the date: not a street's number.
                 return hits.All(h => h.Role is Role.No or Role.Date) && s.Rows[r].Tokens.Count(x => x.Kind is TokenKind.Number or TokenKind.Code) == 1
-                    && s.Rows[r].Tokens.All(x => x.Kind != TokenKind.Word || x.Canon.Length <= 2 || hits.Any(h => s.Rows[r].Tokens.IndexOf(x) >= h.From && s.Rows[r].Tokens.IndexOf(x) <= h.To)) ? 2.2 : 1;
+                    && s.Rows[r].Tokens.All(x => x.Kind != TokenKind.Word || x.Canon.Length <= 2 || Lexicon.IsCurrency(x.Text) || hits.Any(h => s.Rows[r].Tokens.IndexOf(x) >= h.From && s.Rows[r].Tokens.IndexOf(x) <= h.To)) ? 2.2 : 1;
             case Role.Refund or Role.Policy or Role.Copy or Role.CustomerCopy or Role.Incl or Role.Excl or Role.None: return 0;
             default: return -1;
         }

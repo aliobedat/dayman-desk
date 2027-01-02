@@ -54,6 +54,14 @@ public static class OwnerEye
         return any;
     }
 
+    /// <summary>He sees the paper itself, not what was read of it.</summary>
+    public static bool Tell(List<Paper> papers, IReader reader, object memory)
+    {
+        bool any = false;
+        foreach (var p in papers) any |= reader.Tell(p, p.Truth.Numbers.FirstOrDefault(), p.Truth.Total, memory);
+        return any;
+    }
+
     static string? Common(List<Dictionary<string, int>> of, Func<string, double> by) =>
         of[0].Keys.Where(k => of.All(o => o.ContainsKey(k))).OrderByDescending(k => k.Length > 0).ThenBy(k => Math.Round(by(k), 1)).ThenBy(k => of[0][k]).FirstOrDefault();
 
@@ -84,6 +92,8 @@ public sealed class Bench
     /// come he has pointed at the two rows, and from then on the bench counts. A wrong number before that he sees himself.
     /// </summary>
     public int Owner;
+    /// <summary>He types the two numbers as his paper shows them, whatever the program read.</summary>
+    public bool Types;
     public IReader Reader = new RealReader();
     public TextWriter Out = Console.Out;
 
@@ -131,7 +141,7 @@ public sealed class Bench
                 if (paper.Truth is { Kind: Kind.Sale, Old: false, Reprint: false })
                 {
                     setup.Add(paper);
-                    if (setup.Count == Owner) res.Taught = OwnerEye.Teach(setup, Reader, memory);
+                    if (setup.Count == Owner) res.Taught = Types ? OwnerEye.Tell(setup, Reader, memory) : OwnerEye.Teach(setup, Reader, memory);
                 }
             }
             // The program starts again now and then: the memory lives in config.json.

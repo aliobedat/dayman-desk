@@ -84,6 +84,7 @@ public sealed class TrueLetters : IReader
     public ReadResult Read(Paper p, object m) { p.Page = Page(p); return SmartReader.Read(p.Page, (ReaderMemory)m, p.Now); }
     public void Remember(Paper p, ReadResult r, object m) => SmartReader.Remember(p.Page, r, (ReaderMemory)m, p.Now);
     public bool Teach(Paper p, int invoiceRow, int totalRow, object m) => SmartReader.Teach(p.Page, invoiceRow, totalRow, (ReaderMemory)m, p.Now);
+    public bool Tell(Paper p, string? number, decimal total, object m) => SmartReader.Tell(p.Page, -1, number, -1, total, (ReaderMemory)m, p.Now) == Told.Done;
 }
 
 /// <summary>The program's reading of a picture: several readings, two must agree.</summary>
@@ -116,18 +117,74 @@ public sealed class PictureReader : IReader
         if (!says.Certain) { foreach (var page in pages) page.Done = true; says = All(); }
         Interlocked.Add(ref Ticks, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
         Interlocked.Increment(ref Papers);
-        // «ايصال 01-001407»: in an Arabic line the parts of the number change places on the paper, and the cashier reads them so.
+        Turned(p);
+        p.Page = pages.FirstOrDefault() ?? new ReceiptPage(Array.Empty<TextRun>(), "ocr", false);
+        return says;
+    }
+
+    /// <summary>«ايصال 01-001407»: in an Arabic line the parts of the number change places on the paper, and the cashier reads them so.</summary>
+    internal static void Turned(Paper p)
+    {
         foreach (var n in p.Truth.Numbers.ToList())
             foreach (char mark in "-/")
                 if (n.Split(mark) is { Length: 2 } two && two[0].All(char.IsDigit) && two[1].All(char.IsDigit) && !p.Truth.Numbers.Contains(two[1] + mark + two[0]) && Arabic(p)) p.Truth.Numbers.Add(two[1] + mark + two[0]);
-        p.Page = pages.FirstOrDefault() ?? new ReceiptPage(Array.Empty<TextRun>(), "ocr", false);
-        return says;
     }
 
     static bool Arabic(Paper p) => p.Page.Lines.Any(l => l.Any(c => c is >= '\u0621' and <= '\u066F'));
 
     public void Remember(Paper p, ReadResult r, object m) => SmartReader.Remember(p.Page, r, (ReaderMemory)m, p.Now);
     public bool Teach(Paper p, int invoiceRow, int totalRow, object m) => SmartReader.Teach(p.Page, invoiceRow, totalRow, (ReaderMemory)m, p.Now);
+    public bool Tell(Paper p, string? number, decimal total, object m)
+    {
+        if (SmartReader.Tell(p.Page, -1, number, -1, total, (ReaderMemory)m, p.Now) != Told.Done) return false;
+        var page = p.Page;
+        SmartReader.Checked(Read(p, m), total, (ReaderMemory)m);
+        p.Page = page;
+        return true;
+    }
+}
+
+/// <summary>
+/// The readings of a folder's pictures, kept once in its pages.jsonl (-kept): the reader's own steps over thousands of papers in seconds.
+/// The shapes of the digits are not kept, so a shop's own digits do not take part.
+/// </summary>
+public sealed class KeptReader : IReader
+{
+    readonly Dictionary<string, List<ReceiptPage>> _pages = new();
+    public KeptReader(string file)
+    {
+        foreach (var line in File.ReadLines(file))
+        {
+            using var d = JsonDocument.Parse(line);
+            _pages[d.RootElement.GetProperty("n").GetString()!] = d.RootElement.GetProperty("p").EnumerateArray().Select(p => new ReceiptPage(
+                p.GetProperty("r").EnumerateArray().Select(r => new TextRun(r[0].GetString()!, r[1].GetDouble(), r[2].GetDouble(), r[3].GetDouble(), r[4].GetDouble(), (r[5].GetInt32() & 1) != 0) { Sure = (r[5].GetInt32() & 2) != 0, Torn = (r[5].GetInt32() & 4) != 0 }),
+                "ocr", false, p.GetProperty("w").GetDouble(), p.GetProperty("c").EnumerateArray().Select(c => c.GetString()!).ToList())).ToList();
+        }
+    }
+
+    public object NewMemory() => new ReaderMemory();
+
+    public ReadResult Read(Paper p, object m)
+    {
+        var memory = (ReaderMemory)m;
+        ReadResult Says(ReceiptPage page) => SmartReader.Read(page, memory, p.Now);
+        var pages = new List<ReceiptPage>();
+        ReadResult says = new();
+        foreach (var page in _pages.TryGetValue(p.Name, out var kept) ? kept : new())
+        {
+            pages.Add(page);
+            says = OcrPages.Judge(pages, Says(pages[0]), Says);
+            if (says.Certain) break;
+        }
+        if (!says.Certain && pages.Count > 0) { foreach (var page in pages) page.Done = true; says = OcrPages.Judge(pages, Says(pages[0]), Says); }
+        PictureReader.Turned(p);
+        p.Page = pages.FirstOrDefault() ?? new ReceiptPage(Array.Empty<TextRun>(), "ocr", false);
+        return says;
+    }
+
+    public void Remember(Paper p, ReadResult r, object m) => SmartReader.Remember(p.Page, r, (ReaderMemory)m, p.Now);
+    public bool Teach(Paper p, int invoiceRow, int totalRow, object m) => SmartReader.Teach(p.Page, invoiceRow, totalRow, (ReaderMemory)m, p.Now);
+    public bool Tell(Paper p, string? number, decimal total, object m) => SmartReader.Tell(p.Page, -1, number, -1, total, (ReaderMemory)m, p.Now) == Told.Done;
 }
 
 /// <summary>Tesseract of this system (libtesseract5, tessdata_fast ara and eng as the program ships them). What it said is kept beside the pictures.</summary>

@@ -21,6 +21,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="DaymanDesk.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Desk 3: the network that reads the letters of a picture (tests/ReceiptLab/pictures/letters). -->
     <EmbeddedResource Include="Capture\letters.bin" LogicalName="letters.bin" Condition="Exists('Capture\letters.bin')" />
     <EmbeddedResource Include="Capture\letters2.bin" LogicalName="letters2.bin" Condition="Exists('Capture\letters2.bin')" />

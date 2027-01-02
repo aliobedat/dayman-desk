@@ -11,6 +11,7 @@ using DaymanDesk.ReceiptLab;
 //   -way W, -country XX, -family F   only such shops
 //   -noise X       OCR: mistakes per digit (0.004)
 //   -owner N       the owner looks at the first N sales at setup and points at the two rows; counted from then on
+//   -types         ... and types the two numbers as his paper shows them (with -owner)
 //   -hidden, -hidden-only            with, or only, the families of the file a build took with -p:Hidden=<file>
 //   -print N       print N papers as text with their truth, no reading
 //   -shop N        one shop's day with what the reader said
@@ -19,6 +20,7 @@ using DaymanDesk.ReceiptLab;
 //   -selftest      proves that the bench catches each kind of wrong
 //   -draw DIR      writes the papers for pictures/draw.py; -pictures DIR reads the pictures it made with the real OCR (same shops,
 //                  papers, seed and countries; -country takes several: JO,IQ,AE)
+//   -kept F.jsonl  the readings of those pictures kept once (KeptReader)
 //   -data F.jsonl  real receipts converted by datasets/convert.py, each as one paper never seen before; -ocr takes them as OCR
 CultureInfo.DefaultThreadCurrentCulture = CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 Console.OutputEncoding = new UTF8Encoding(false);
@@ -47,6 +49,7 @@ try
             case "noise": bench.Noise = Real(); break;
             case "threads": bench.Threads = int.Parse(Next()); break;
             case "owner": bench.Owner = int.Parse(Next()); break;
+            case "types": bench.Types = true; break;
             case "hidden": bench.Hidden = 1; break;
             case "hidden-only": bench.Hidden = 2; break;
             case "print": print = int.Parse(Next()); break;
@@ -58,6 +61,7 @@ try
             case "draw": draw = Next(); break;
             case "pictures": pictures = Next(); break;
             case "letters": letters = Next(); break;
+            case "kept": bench.Reader = new KeptReader(Next()); break;
             case "truth": bench.Reader = new TrueLetters(); break;
             case "no-own": DaymanDesk.Core.SmartReader.OwnNames = false; break;
             case "no-ocr": noOcr = true; break;

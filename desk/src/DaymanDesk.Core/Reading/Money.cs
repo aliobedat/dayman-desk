@@ -78,6 +78,8 @@ internal static class Money
                         || i + 1 < row.Tokens.Count && row.Tokens[i + 1].Kind == TokenKind.Number || foot || row.Tokens.Count == 1
                         || row.Tokens.Count <= 3 && t.Text.Length == 3 && t.Text.All(l => l is >= 'A' and <= 'Z') && !row.Tokens.Any(x => x.Kind is TokenKind.Number or TokenKind.Code)
                         || row.Tokens.Count <= 4 && row.Tokens.Any(x => x.Canon is "العمله" or "عمله" or "currency"); // «العملة JOD»
+                    // «رقم 7434993      IQD»: the currency by its three capitals at the end of a short row.
+                    near |= t.Text.Length == 3 && t.Text.All(l => l is >= 'A' and <= 'Z') && (i == 0 || i == row.Tokens.Count - 1) && row.Tokens.Count <= 4 && !Lexicon.IsWordToo(t.Canon);
                     // «Call us 3600», «Le 05/03»: short names that are words too stand beside a real amount.
                     if (c >= 0 && Lexicon.IsWordToo(t.Canon)) near = i > 0 && Parted(row.Tokens[i - 1]) || i + 1 < row.Tokens.Count && Parted(row.Tokens[i + 1]);
                     if (c >= 0 && near) { none |= c == 0; three |= c == 3; if (currency < 0 || c == 3 || c == 0) currency = c; }

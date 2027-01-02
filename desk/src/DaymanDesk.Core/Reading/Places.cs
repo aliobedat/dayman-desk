@@ -237,6 +237,9 @@ internal static class Places
         return prev[b.Length];
     }
 
+    /// <summary>The same amount stands on another row below the items.</summary>
+    static bool Twin(Sheet s, Amount a) => s.Amounts.Any(b => b.Money && b.Units == a.Units && b.Row != a.Row && b.Row > s.ItemsEnd);
+
     /// <summary>A paper whose own arithmetic proved its total: the places on it win or lose, a new one is added.</summary>
     public static void Learn(Sheet s, ReaderMemory memory, long value, int row, bool taught = false)
     {
@@ -245,13 +248,13 @@ internal static class Places
         {
             if (At(s, p) is not { } a) { p.Idle++; continue; }
             p.Idle = 0;
-            if (a.Units == value) { p.Wins = Math.Min(p.Wins + 1, 50); p.FromEnd = s.Rows.Count - 1 - a.Row; p.Layout = LayoutOf(s, p); if (a.Row == row) known = true; }
+            if (a.Units == value) { p.Twin &= Twin(s, a); p.Wins = Math.Min(p.Wins + 1, 50); p.FromEnd = s.Rows.Count - 1 - a.Row; p.Layout = LayoutOf(s, p); if (a.Row == row) known = true; }
             else { p.Losses++; if (p.Losses >= 3 && p.Losses > p.Wins || taught) memory.Totals.Remove(p); }
         }
         if (!known)
         {
             var p = New(s, row, value);
-            (p.Wins, p.Taught, p.Layout) = (1, taught, LayoutOf(s));
+            (p.Wins, p.Taught, p.Layout, p.Twin) = (1, taught, LayoutOf(s), At(s, p) is { } a && Twin(s, a));
             memory.Totals.Add(p);
         }
         else if (taught) foreach (var p in memory.Totals.Where(p => At(s, p)?.Row == row)) p.Taught = true;

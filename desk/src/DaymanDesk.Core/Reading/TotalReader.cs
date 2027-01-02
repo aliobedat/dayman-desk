@@ -87,7 +87,7 @@ internal static class TotalReader
         {
             only.Proofs[ProofKind.Items] = new Proof(ProofKind.Items, only.Value, 2.5, "a x b = c", true);
             var at = only.At.OrderByDescending(a => a.Row).First();
-            (found.Value, found.Best, found.Row, found.SheetRow, found.Certain, found.Why) = (only.Value, only, at.Token.PageRow, at.Row, !s.Habit.Unsure && !Nothing(s, only) && !(!s.Exact && s.Amounts.Any(a => a.Role == Role.Discount && a.Units != 0)), "a x b = c, the paper's only amounts");
+            (found.Value, found.Best, found.Row, found.SheetRow, found.Certain, found.Why) = (only.Value, only, at.Token.PageRow, at.Row, !s.Habit.Unsure && !Cut(s, only) && !Nothing(s, only) && !(!s.Exact && s.Amounts.Any(a => a.Role == Role.Discount && a.Units != 0)), "a x b = c, the paper's only amounts");
             return found;
         }
         var heights = s.Amounts.Where(a => a.Money).Select(a => a.Token.Height).OrderBy(h => h).ToList();
@@ -104,8 +104,10 @@ internal static class TotalReader
         foreach (var st in math.Steps.OrderBy(x => x.Key))
             if (all.TryGetValue(st.Key, out var from) && (st.Value.strength >= Enough || st.Value.plain))
             {
+                // («صافي 93.07» printed above the items: no sum leads from the total down to what one item costs.)
+                if (all.TryGetValue(st.Value.to, out var to) && from.Word >= 2.4 && to.Word <= 0 && from.Proofs.ContainsKey(ProofKind.Items) && to.At.All(a => a.Row <= math.ItemsEnd)) continue;
                 from.Step = true;
-                if (!all.TryGetValue(st.Value.to, out var to)) continue;
+                if (to == null) continue;
                 if (from.Proofs.TryGetValue(ProofKind.Items, out var p) && (!to.Proofs.TryGetValue(ProofKind.Items, out var q) || q.Strength < p.Strength))
                     to.Proofs[ProofKind.Items] = new Proof(ProofKind.Items, to.Value, Math.Min(p.Strength, st.Value.strength), p.Why + ", then charges");
             }
@@ -165,27 +167,46 @@ internal static class TotalReader
             found.Certain = Leads(math, there.Value, best.Value) && best.Word > 0;
             return found;
         }
-        bool doubt = s.Habit.Unsure || Nothing(s, there, trust == 3) || there.Step && !sure || math.PaidOther(there.Value) || math.TakenFrom(there.Value) || Factor(s, known.amount)
-            // OCR: the amount must also stand on another row, or in an equation.
-            || !s.Exact && !known.amount.Token.Sure && there.Solid == 0 && there.At.Where(a => a.Row > math.ItemsEnd).Select(a => a.Row).Distinct().Count() < 2
-            || !sure && order.Any(c => c != there && !c.Step && (c.Solid >= 2 || c.Solid >= 1 && c.Word >= 2.4 && (trust < 3 || there.Solid == 0)));
-        if (trust < 3) doubt |= Word(known.amount) < 0 || there.Solid == 0 && (math.Loose(there.Value) || known.amount.Role is Role.Paid or Role.Cash or Role.Card && s.Amounts.Any(a => a.Money && a.Units > 0 && a.Units != there.Value));
+        // Why the place alone is not enough today, null when it is.
+        string? doubt = null;
+        void Doubt(bool when, string why) { if (when) doubt ??= why; }
+        Doubt(s.Habit.Unsure, "how this paper prints money is not clear");
+        Doubt(Torn(s, there, order, math), "two totals that do not agree");
+        Doubt(Nothing(s, there, trust == 3), "nothing is payable");
+        Doubt(there.Step && !sure, "a step to a later total");
+        Doubt(math.PaidOther(there.Value), "another amount was paid");
+        Doubt(math.TakenFrom(there.Value), "something was taken off it");
+        Doubt(Factor(s, known.amount), "a price, not what the row costs");
+        // OCR: the amount must also stand on another row, or in an equation.
+        Doubt(!s.Exact && !known.amount.Token.Sure && there.Solid == 0 && there.At.Where(a => a.Row > math.ItemsEnd).Select(a => a.Row).Distinct().Count() < 2, "a digit that was not clear");
+        Doubt(!sure && order.Any(c => c != there && !c.Step && (c.Solid >= 2 || c.Solid >= 1 && c.Word >= 2.4 && (trust < 3 || there.Solid == 0))), "another amount has sums of its own");
+        if (trust < 3) Doubt(Word(known.amount) < 0 || there.Solid == 0 && (math.Loose(there.Value) || known.amount.Role is Role.Paid or Role.Cash or Role.Card && s.Amounts.Any(a => a.Money && a.Units > 0 && a.Units != there.Value)), "its word says no total");
         // The best guess of the papers before, and a total's word further down with another amount.
-        if (trust < 3) doubt |= order.Any(c => c != there && !c.Step && c.At.Any(a => Word(a) >= 2.4 && a.Row > known.amount.Row));
+        if (trust < 3) Doubt(order.Any(c => c != there && !c.Step && c.At.Any(a => Word(a) >= 2.4 && a.Row > known.amount.Row)), "a total's word further down");
+        // The owner showed a row that says no total, and today a total's word stands under it with another amount; or its amount
+        // always stood on another row too, and today it does not: something was added or taken off between them.
+        if (trust == 3 && Word(known.amount) < 1.4 && there.Solid == 0)
+        {
+            Doubt(order.Any(c => c != there && c.At.Any(a => Word(a) >= 2.4 && !a.Borrowed && a.Row > known.amount.Row)), "a total's word further down");
+            Doubt(known.place.Twin && there.At.Select(a => a.Row).Distinct().Count() < 2, "it stood on two rows before");
+            // «نقدا 25.00, الباقي 11.87»: the day he showed it, the customer had the exact money.
+            Doubt(known.amount.Role is Role.Paid or Role.Cash && s.Amounts.Any(a => a.Money && a.Units > 0 && a.Row > known.amount.Row && a.Units != there.Value), "money given, and some given back");
+        }
         // A picture's subtotal above it is larger, and nothing printed took anything off: a digit of the total was lost («١٠٨٧٦», then «١٨٧٦»).
-        doubt |= !s.Exact && there.Solid < 2 && s.Amounts.Any(a => a.Money && a.Role == Role.Sub && !a.Borrowed && !a.Negative && a.Row > math.ItemsEnd && a.Units > there.Value && !Leads(math, a.Units, there.Value));
+        Doubt(!s.Exact && there.Solid < 2 && s.Amounts.Any(a => a.Money && a.Role == Role.Sub && !a.Borrowed && !a.Negative && a.Row > math.ItemsEnd && a.Units > there.Value && !Leads(math, a.Units, there.Value)), "the subtotal is larger");
         // Only its place speaks for it: then nothing larger stands on the paper but what was paid.
-        if ((trust < 3 || !Places.Worded(known.place.Key)) && there.Solid == 0) doubt |= order.Any(c => c.Value > there.Value && !c.Step && !c.At.All(a => a.Role is Role.Paid or Role.Cash or Role.Card));
+        if ((trust < 3 || !Places.Worded(known.place.Key)) && there.Solid == 0) Doubt(order.Any(c => c.Value > there.Value && !c.Step && !c.At.All(a => a.Role is Role.Paid or Role.Cash or Role.Card)), "something larger on the paper");
         // Never against the exact sum of the items, printed under them.
-        doubt |= there.Solid == 0 && order.Any(c => c != there && !c.Step && c.Proofs.TryGetValue(ProofKind.Items, out var q) && q.Plain && c.At.Any(a => a.Row > math.ItemsEnd || math.Foot < 0));
+        Doubt(there.Solid == 0 && order.Any(c => c != there && !c.Step && c.Proofs.TryGetValue(ProofKind.Items, out var q) && q.Plain && c.At.Any(a => a.Row > math.ItemsEnd || math.Foot < 0)), "the items give another sum");
         // A row without words is told only by its place: nothing else on the paper may look like the total.
-        if (!Places.Worded(known.place.Key)) doubt |= (there.Solid == 0 || trust < 3) && Rival(order, there);
+        if (!Places.Worded(known.place.Key)) Doubt((there.Solid == 0 || trust < 3) && Rival(order, there), "a row without words, and a rival");
         found.Value = there.Value;
         found.Best = there;
         found.Row = known.amount.Token.PageRow;
         found.SheetRow = known.amount.Row;
-        found.Certain = !doubt;
+        found.Certain = doubt == null;
         found.Why = trust == 3 ? "the place the shop showed" : trust == 2 ? "the place of the proven totals" : "the same place on paper after paper";
+        if (doubt != null) found.Why += "; " + doubt;
         return found;
     }
 
@@ -205,7 +226,7 @@ internal static class TotalReader
         return x.Length == y.Length && x.Zip(y, (p, q) => p != q).Count(d => d) == 1;
     }
 
-    static double Word(Amount a)
+    internal static double Word(Amount a)
     {
         double w = a.Role switch
         {
@@ -270,9 +291,39 @@ internal static class TotalReader
     static bool Rival(List<Candidate> order, Candidate best) =>
         order.Any(c => c != best && !c.Step && !c.At.All(a => best.At.Any(b => b.Row == a.Row)) && c.Proofs.Values.Any(p => p.Kind is ProofKind.Items or ProofKind.Foot or ProofKind.Pay && (p.Plain || p.Strength >= Enough)));
 
+    /// <summary>A subtotal is printed and nothing after it: no total, no payment. The paper was cut, or is no sale.</summary>
+    static bool Cut(Sheet s, Candidate best) =>
+        best.At.Any(a => a.Role == Role.Sub && !a.Borrowed) && !s.Amounts.Any(a => a.Role is Role.Grand or Role.Total or Role.Net or Role.Amount or Role.Paid or Role.Cash or Role.Card or Role.Change);
+
+    /// <summary>
+    /// «الإجمالي الصافي 82.06» and under it «المبلغ النهائي 83.06»: two rows, each with the word of what is to be paid, near each
+    /// other and unlike, and nothing on the paper leads from one to the other. Which of them the customer paid is not for a reader to say.
+    /// </summary>
+    static bool Torn(Sheet s, Candidate best, List<Candidate> order, Arithmetic math)
+    {
+        var mine = best.At.Where(a => a.Role is Role.Grand or Role.Total or Role.Net or Role.Amount && !a.Borrowed).ToList();
+        if (mine.Count == 0) return false;
+        foreach (var c in order)
+        {
+            if (c == best || c.Step || c.Value * 2 < best.Value || best.Value * 2 < c.Value) continue;
+            // (A picture: under the total a row whose word was not read whole, with an amount a little off: «المبدغ النهائي 223.62» under 222.62.)
+            var other = c.At.Where(a => a.Role == Role.Grand && !a.Borrowed || !s.Exact && a.Role is Role.None or Role.Total or Role.Net or Role.Amount && a.Row > mine.Max(x => x.Row) && Math.Abs(c.Value - best.Value) <= Math.Max(1000, best.Value / 50)
+                && s.Rows[a.Row].Tokens.Any(t => Lexicon.Final(t) || t.Canon is "مبلغ" or "amount") && !s.Rows[a.Row].Tokens.All(Lexicon.Spelled)).ToList();
+            if (other.Count == 0 || Leads(math, c.Value, best.Value) || Leads(math, best.Value, c.Value) || math.Converted(best.Value, c.Value)) continue;
+            // «TOTAL 12.37, TO PAY 12.35»: the later row is the rounder one.
+            if (Math.Abs(c.Value - best.Value) <= s.Grid && other.Max(a => a.Row) is var at && mine.Max(a => a.Row) is var own && at != own && (at > own ? Round(c.Value) > Round(best.Value) : Round(best.Value) > Round(c.Value))) continue;
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>The largest step of money that gives this value.</summary>
+    static long Round(long v) => new long[] { 1_000_000, 500_000, 250_000, 100_000, 50_000, 10_000, 5_000, 1000, 500, 250, 100, 50, 10, 5 }.FirstOrDefault(u => v % u == 0);
+
     static bool Certain(Candidate best, List<Candidate> order, Arithmetic math, Sheet s)
     {
         if (s.Habit.Unsure || best.Step) return false;
+        if (Cut(s, best) || Torn(s, best, order, math)) return false;
         // A code that says the amount proves it on a paper that shows it as one: under a word, twice, or with a sum. A code alone makes no sale.
         if (best.Proofs.ContainsKey(ProofKind.Code) && (best.Word >= 1.4 || best.Solid >= 2 || best.At.Select(a => a.Row).Distinct().Count() >= 2)) return true;
         // «TOTAL  3 | 600» with no header: 3.600 or 600? Only an amount that also stands alone is sure.

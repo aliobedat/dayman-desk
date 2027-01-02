@@ -8,7 +8,7 @@ public sealed class DecodingScore
 {
     public int CodePage { get; init; }
     public string Name { get; init; } = "";
-    public double Score { get; init; }
+    public double Score { get; set; }
     public int ArabicLetters { get; init; }
     public int Replacements { get; init; }
     public int WordHits { get; init; }
@@ -108,6 +108,9 @@ public static class ReceiptAnalyzer
             decoded[cp] = s;
             scores.Add(Score(cp, s));
         }
+        // The job names its own table, as Epson numbers them. (Others number theirs otherwise, so it is one more word, not the last.)
+        int? named = job.CodeTable switch { 37 => Cp864, 32 => Cp720, 50 => Cp1256, _ => null };
+        if (named != null) foreach (var x in scores.Where(x => x.CodePage == named && x.ArabicLetters > 0 && x.Replacements == 0)) x.Score += 12;
         var best = scores.OrderByDescending(x => x.Score).ThenBy(x => Array.IndexOf(Candidates, x.CodePage)).First();
         string bestText = decoded[best.CodePage];
         bool hasArabic = best.ArabicLetters >= 3;
@@ -182,7 +185,7 @@ public static class ReceiptAnalyzer
         string rev = TextNormalizer.Normalize(TextNormalizer.Reverse(s));
         int words = Math.Max(CountWords(fwd), CountWords(rev));
         int al = Math.Max(Count(fwd, "ال"), Count(rev, "ال"));
-        double score = arabic + 15.0 * words + 2.0 * al - 8.0 * repl - 3.0 * odd;
+        double score = arabic + 15.0 * words + 2.0 * al - 8.0 * repl - 3.0 * odd + ArabicLook.Fit(s);
         return new DecodingScore { CodePage = cp, Name = Label(cp), Score = score, ArabicLetters = arabic, Replacements = repl, WordHits = words };
     }
 

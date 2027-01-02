@@ -43,6 +43,8 @@ internal static class Lexicon
     /// <summary>The four-letter words of the lexicon: read right as they are.</summary>
     static readonly HashSet<string> Short = new(StringComparer.Ordinal);
     static readonly HashSet<string> Every = new(StringComparer.Ordinal);
+    /// <summary>The words that only a total's phrases have («نهائي», «مستحق», «payable»).</summary>
+    static readonly HashSet<string> Finals = new(StringComparer.Ordinal);
     /// <summary>The words that stand beside amounts.</summary>
     static readonly HashSet<string> Sums = new(StringComparer.Ordinal);
     const int MaxWords = 7;
@@ -87,6 +89,13 @@ internal static class Lexicon
             }
         }
         Fill();
+        var elsewhere = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var line in Lines(LexiconData.Words))
+        {
+            var head = line.Split(new[] { ' ' }, 3);
+            foreach (var w in head[2].Split('|').SelectMany(SplitWords).Where(w => w.Length >= 4)) if (head[1] is "Grand") Finals.Add(w); else if (head[1] is not ("Total" or "Net" or "Sub")) elsewhere.Add(w);
+        }
+        Finals.ExceptWith(elsewhere);
         foreach (var w in Alarms.Where(w => w[0] >= 0x80)) Bones[Bone(w)] = w;
     }
 
@@ -145,9 +154,17 @@ internal static class Lexicon
                     if (n > 1 && Gap(t[i + n - 2], t[i + n - 1]) > 2.6 * Math.Max(t[i].Height, t[i + n - 1].Height)) break;
                     key += words[i + n - 1];
                     letters &= words[i + n - 1]!.Length == 1;
-                    if (!Phrases.TryGetValue(key, out var list)) continue;
+                    if (!Phrases.TryGetValue(key, out var list))
+                    {
+                        // «المجموعالكلي»: a picture whose letters stand so close that no blank was seen.
+                        if (!fuzzy || n > 1 || key.Length < 8 || Every.Contains(key) || key.IndexOf("ال", 2, StringComparison.Ordinal) < 0 || !Phrases.TryGetValue(key.Replace("ال", ""), out list)) continue;
+                        if (list.FirstOrDefault(p => p.Words > 1) is { } glued) { best = n; of = new List<Phrase> { glued }; }
+                        continue;
+                    }
                     // «not a» is not «nota»: joined words match only a phrase of several words, or spelled letters («T.V.A»).
-                    var ok = n == 1 || letters ? list : list.Where(p => p.Words > 1).ToList();
+                    // (A picture's «مجمو ع», «السا عة»: pieces that are no words, and one word together.)
+                    bool pieces = fuzzy && n is 2 or 3 && key.Length >= 5 && !Enumerable.Range(i, n).Any(k => words[k]!.Length > 1 && Every.Contains(words[k]!));
+                    var ok = n == 1 || letters || pieces ? list : list.Where(p => p.Words > 1).ToList();
                     if (ok.Count > 0) { best = n; of = ok; }
                 }
                 if (best == 0) { i++; continue; }
@@ -196,7 +213,7 @@ internal static class Lexicon
 
     /// <summary>The phrases of two words or more that name another paper than a sale, without blanks and articles.</summary>
     static readonly List<(string Key, Role Role)> Others = new();
-    static void Fill() => Others.AddRange(Phrases.SelectMany(p => p.Value.Where(x => x.Words >= 2 && x.Role is Role.PreBill or Role.Refund or Role.Report or Role.Slip or Role.Kitchen).Select(x => (p.Key.Replace("ال", ""), x.Role))).Where(p => p.Item1.Length >= 7));
+    static void Fill() => Others.AddRange(Phrases.SelectMany(p => p.Value.Where(x => x.Words >= 2 && x.Role is Role.PreBill or Role.Refund or Role.Report or Role.Slip or Role.Kitchen or Role.Copy).Select(x => (p.Key.Replace("ال", ""), x.Role))).Where(p => p.Item1.Length >= 7));
 
     /// <summary>What a whole row says when its blanks do not count: a phrase of two words or more that names another paper than a sale, one letter may differ.</summary>
     public static Role? Whole(List<Token> row)
@@ -218,6 +235,9 @@ internal static class Lexicon
     /// <summary>OCR: «T0TAL», «T0TA1».</summary>
     static string Undigit(string code) =>
         PageText.Canon(code.Replace('0', 'o').Replace('1', 'l').Replace('5', 's').Replace('8', 'b'));
+
+    /// <summary>A word of what is to be paid at the end, whatever stands beside it.</summary>
+    public static bool Final(Token t) => t.Kind == TokenKind.Word && Finals.Contains(t.Canon);
 
     /// <summary>The word is the lexicon's own, letter by letter.</summary>
     public static bool Spelled(Token t) => t.Kind != TokenKind.Word || Every.Contains(t.Canon);

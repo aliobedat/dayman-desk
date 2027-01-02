@@ -48,9 +48,9 @@ internal static class PaperReader
 
     /// <summary>
     /// Words that say «no sale» but may stand on a shop's own sales («DELIVERY ORDER», «سند قبض», «operation successful»): all but
-    /// a refund's and a copy's.
+    /// a refund's.
     /// </summary>
-    static bool Doubtful(Role r) => r is Role.PreBill or Role.Kitchen or Role.Check or Role.Voucher or Role.Slip or Role.Report;
+    static bool Doubtful(Role r) => r is Role.PreBill or Role.Kitchen or Role.Check or Role.Voucher or Role.Slip or Role.Report or Role.Copy;
 
     /// <summary>The rows of this paper that hold such a word, for the memory: the owner showed it as his sale.</summary>
     public static IEnumerable<string> Headings(Sheet s) =>
@@ -63,6 +63,7 @@ internal static class PaperReader
         int first = Enumerable.Range(0, s.Rows.Count).FirstOrDefault(r => s.ByRow[r].Any(a => a.Units != 0));
         int foot = s.Foot;
         int report = 0, slip = 0;
+        bool closing = false, ticket = false;
         bool refund = codes.Refund, prebill = false, kitchen = false, voucher = false, check = false, paid = false;
         // The heading ends where the items begin: at their table's header, or at a row of several numbers.
         int items = Enumerable.Range(0, s.Rows.Count).FirstOrDefault(r => s.Hits[r].Count(h => h.Role is Role.Item or Role.Qty or Role.Amount) >= 2 || s.Numbers[r].Count >= 2 && !s.Hits[r].Any(h => h.Role is Role.Other or Role.Date or Role.No));
@@ -81,7 +82,7 @@ internal static class PaperReader
             // «حسا بقبلالدفع», «تقريرإغلاق»: a heading whose blanks were lost or moved.
             if (!s.Exact && s.Rows[r].Tokens.Count > 0 && s.Rows[r].Tokens.All(t => t.Kind == TokenKind.Word) && Lexicon.Whole(s.Rows[r].Tokens) is { } what)
             {
-                if (what == Role.PreBill) prebill = true; else if (what == Role.Refund) refund = true; else if (what == Role.Report) report += 2; else if (what == Role.Kitchen) kitchen = true; else slip++;
+                if (what == Role.PreBill) prebill = true; else if (what == Role.Refund) refund = true; else if (what == Role.Report) report += 2; else if (what == Role.Kitchen) kitchen = true; else if (what != Role.Copy) slip++;
             }
             // «مرقجم مبيعات», «مرجع مبيعات»: a return's heading that lost its letters.
             if (!s.Exact && r < items && s.Rows[r].Tokens.Where(t => t.Kind == TokenKind.Word).Select(t => t.Canon).ToList() is { Count: >= 2 } head && (head[head.Count - 1] is "مبيعات" or "المبيعات" or "بيع")
@@ -104,15 +105,17 @@ internal static class PaperReader
                 // («THIS IS NOT A RECEIPT», «BILL NOT PAID»: a whole phrase of its own.)
                 bool title = !amounts && (!policy || h.Role == Role.PreBill && covers >= 2) && words <= 7 && covers * 3 >= words;
                 bool whole = !amounts && covers >= words - 1 && words <= covers + 1;
+                // «CLOSING REPORT», «PREP TICKET»: the row says this and nothing else, in two words or more, spelled out.
+                bool alone = !amounts && covers == words && covers >= 2 && s.Rows[r].Tokens.All(t => t.Kind is TokenKind.Word or TokenKind.Mark) && s.Rows[r].Tokens.Skip(h.From).Take(covers).All(Lexicon.Spelled);
                 switch (h.Role)
                 {
                     // Above the items, or a row that says nothing else and is not one of the items' lines.
                     case Role.Refund: if (title && (r < first || r < items || !money) || whole && !policy && (foot < 0 || r > foot || r <= first)) refund = true; break;
-                    case Role.Report: report += whole || title && r < first ? 2 : 1; break;
+                    case Role.Report: report += whole || title && r < first ? 2 : 1; closing |= alone; break;
                     case Role.PreBill: if (title || whole) prebill = true; break;
                     // («CHECK # 13603» only names the number.)
                     case Role.Check: if (whole && !s.Rows[r].Tokens.Any(t => t.Kind is TokenKind.Number or TokenKind.Code)) check = true; break;
-                    case Role.Kitchen: if (title) kitchen = true; break;
+                    case Role.Kitchen: if (title) kitchen = true; ticket |= alone; break;
                     case Role.Voucher: if (title && r < Math.Max(first, 1) + 1 && !hits.Any(x => x.Role is Role.InvoiceNo or Role.ReceiptNo or Role.InvoiceWord)) voucher = true; break;
                     case Role.Slip: slip++; break;
                     case Role.Paid: case Role.Cash: case Role.Card: if (s.ByRow[r].Count > 0 || foot >= 0 && r > foot) paid = true; break;
@@ -124,7 +127,7 @@ internal static class PaperReader
         if (totals.Count > 0 && totals.All(a => a.Negative)) refund = true;
         bool proven = total.Best is { } b && b.Solid >= 1;
         if (refund) return PaperKind.Refund;
-        if (report >= 2 && !(report == 2 && total.Certain && s.Lines > 0) || Reports(s, known) >= 3) return PaperKind.Report;
+        if (closing || report >= 2 && !(report == 2 && total.Certain && s.Lines > 0) || Reports(s, known) >= 3) return PaperKind.Report;
         // «طلب #24», the things and how many of each, and no price anywhere: the cook's ticket, whatever it calls itself.
         kitchen |= !proven && s.Hits.Any(h => h.Any(x => x.Role == Role.Order)) && s.Hits.Any(h => h.Any(x => x.Role is Role.Qty or Role.Item))
             && !s.Hits.Any(h => h.Any(x => x.Role is Role.Grand or Role.Total or Role.Net or Role.Sub or Role.Tax or Role.Paid or Role.Cash or Role.Card or Role.Change))
@@ -133,10 +136,18 @@ internal static class PaperReader
         if (!money) return kitchen ? PaperKind.Kitchen : PaperKind.Other;
         if (prebill || check && !paid) return PaperKind.PreBill;
         // («Pine Hill Kitchen» is a shop's name: a ticket for the cook tells no payment.)
-        if (kitchen && !proven && !paid) return PaperKind.Kitchen;
+        if (kitchen && (!proven || ticket) && !paid) return PaperKind.Kitchen;
         if (voucher || slip >= 2 && !proven) return PaperKind.Other;
         return total.Best != null && total.Value > 0 ? PaperKind.Sale : PaperKind.Unknown;
     }
+
+    /// <summary>A heading says that this is a printed sale printed again.</summary>
+    public static bool Copied(Sheet s, List<string> known) =>
+        !s.Exact && s.Rows.Any(r => r.Tokens.Count > 0 && r.Tokens.All(t => t.Kind == TokenKind.Word) && Lexicon.Whole(r.Tokens) == Role.Copy && !known.Any(k => Places.Same(s, k, r.Static))) ||
+        s.Rows.Any(r => !known.Any(k => Places.Same(s, k, r.Static)) && !s.ByRow[r.Index].Any(a => a.Decimals > 0) && s.Hits[r.Index].Any(h => h.Role == Role.Copy)
+            && !s.Hits[r.Index].Any(h => h.Role is Role.CustomerCopy or Role.Policy or Role.Qty) && r.Tokens.Count(t => t.Kind == TokenKind.Word && t.Canon.Length > 1) is var words && s.Hits[r.Index].Where(h => h.Role == Role.Copy).Sum(h => h.To - h.From + 1) >= words
+            // («Key Copy» and «Copy Paper A4 500» are things one buys.)
+            && !r.Tokens.Any(t => t.Kind == TokenKind.Code || t.Kind == TokenKind.Number && t.Text.Length > 1));
 
     // ---- The day ----
 
