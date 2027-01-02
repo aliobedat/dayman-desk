@@ -71,7 +71,7 @@ public static class OutlineTests
     /// <summary>The fonts of this PC, or null where it is not Windows: said aloud, for a skipped check is no passed one.</summary>
     static IFontOutlines? OfWindows(string test)
     {
-        if (OperatingSystem.IsWindows()) return new DaymanDesk.App.GdiFontOutlines();
+        if (System.OperatingSystem.IsWindows()) return new DaymanDesk.App.GdiFontOutlines();
         Console.WriteLine($"     SKIPPED {test}: it needs the fonts of Windows");
         return null;
     }

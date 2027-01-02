@@ -574,7 +574,7 @@ public static class TokenTests
 
     public static void TestDpapiRoundTripOnWindows()
     {
-        if (!OperatingSystem.IsWindows()) { Console.WriteLine("  (skipped: DPAPI needs Windows; runs in CI)"); return; }
+        if (!System.OperatingSystem.IsWindows()) { Console.WriteLine("  (skipped: DPAPI needs Windows; runs in CI)"); return; }
         var d = new DpapiProtector();
         var sealedText = d.Protect(Token);
         Assert.True(!sealedText.Contains(Token), "sealed");
