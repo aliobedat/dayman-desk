@@ -133,7 +133,8 @@ internal static class NumberReader
         if (before != null)
         {
             if (!before.Sure) return numbered ? f : Doubt("like a sale before that had none");
-            if (before.Made && !day.HasTime) return f; // the same things on the same day: a reprint or another customer
+            // The same things on the same day: a reprint or another customer, unless the number under its label reads the same too.
+            if (before.Made && !day.HasTime && !(before.Raw == raw && !f.Made && raw.Count(char.IsDigit) >= 4)) return f;
             // (Told only by numbers without a label, which may be the shop's own: the same sale again or another one, nobody knows.)
             if (before.Paper != content && before.Made && f.Made) return Doubt("like a sale before, at another time");
             return Name(before.No, before.Made, "the same sale as before");

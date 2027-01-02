@@ -152,6 +152,33 @@ public static class CompatTests
         Assert.True(!RasterDecoder.Beside(RasterDecoder.Decode(logo, EscPosParser.Parse(logo), out var under)!, under) && under.Count >= 4, "a logo");
     }
 
+    /// <summary>A narrow paper (58 mm) with its total white on a black band: the band is no letter, and the letters around it stay whole.</summary>
+    public static void TestBlackBandOnNarrowPaper()
+    {
+        var m = new MonoBitmap(384, 400);
+        void Box(int x, int y, int w, int h, byte ink) { for (int j = y; j < y + h; j++) for (int i = x; i < x + w; i++) m.Pixels[j * 384 + i] = ink; }
+        void Letter(int x, int y, int k, byte ink) { Box(x, y, 3 * k, 24, ink); Box(x, y + 20, 14, 3, ink); Box(x + 11, y + 6, 3, 17, ink); }
+        for (int row = 0; row < 7; row++) for (int i = 0; i < 9; i++) Letter(12 + i * 20, 10 + row * 34, 1, 1);
+        Box(8, 260, 361, 61, 1);
+        for (int i = 0; i < 6; i++) Letter(20 + i * 24, 280, 1, 0);
+        var c = PictureClean.Clean(m);
+        int Ink(int x, int y, int w, int h) { int n = 0; for (int j = y; j < y + h; j++) for (int i = x; i < x + w; i++) n += c.Pixels[j * 384 + i]; return n; }
+        Assert.Equal(0, Ink(250, 265, 100, 50), "the band is white now");
+        Assert.True(Ink(20, 280, 3, 24) >= 60, "its letters are black");
+        Assert.True(Ink(12, 10, 3, 24) >= 60, "the letters above are whole");
+    }
+
+    /// <summary>«حساب قبل الدفع» in a print so small that half of its letters were lost: no slip for a bill nobody has paid.</summary>
+    public static void TestBrokenUnpaidHeading()
+    {
+        ReceiptPage Page(string heading) => new(new[] { ("شاورما بيوت الريف", ""), (heading, ""), ("رقم الفاتورة", "23096415"), ("التاريخ", "01/01/2027 18:02"), ("شاورما دجاج", "2.250"), ("بطاطا مقلية", "1.500"), ("المجموع الفرعي", "3.750"), ("الخصم", "0.500"), ("الإجمالي", "3.250") }
+            .SelectMany((r, i) => new[] { new TextRun(r.Item1, 300, i * 34, 200, 24) { Sure = true }, new TextRun(r.Item2, 4, i * 34, 90, 24) { Sure = true } }).Where(r => r.Text != ""), "ocr", exact: false, 576);
+        PaperKind Kind(string heading) => SmartReader.Read(Page(heading), new ReaderMemory { Decimals = 3 }, new DateTime(2027, 1, 1, 18, 10, 0)).Kind;
+        Assert.Equal(PaperKind.PreBill, Kind("حسا قا الدف"));
+        Assert.Equal(PaperKind.Sale, Kind("فاتورة مبيعات"));
+        Assert.Equal(PaperKind.Sale, Kind("حسام قدري"));
+    }
+
     /// <summary>A ticket for the cook that never says «kitchen»: an order number, things, counts, and no price.</summary>
     public static void TestAnOrderWithoutPricesIsTheCooks()
     {

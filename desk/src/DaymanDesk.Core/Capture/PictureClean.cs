@@ -50,7 +50,8 @@ internal sealed class Spot
     /// <summary>The height of the letters: that of the shapes which carry most of the ink (dots are many, frames are few).</summary>
     public static double Usual(IEnumerable<Spot> spots)
     {
-        var l = spots.Where(s => s.High <= 80 && s.Wide <= 6 * Math.Max(12, s.High) && s.Ink * 10 >= s.High * s.Wide).OrderBy(s => s.High).ToList();
+        // (A black band behind a total is six times as wide as high on a narrow paper, and holds more ink than all the letters: no letter.)
+        var l = spots.Where(s => s.High <= 80 && s.Wide <= 6 * Math.Max(12, s.High) && s.Ink * 10 >= s.High * s.Wide && !(s.Wide >= 3 * s.High && s.High >= 20 && s.Ink * 2 >= s.High * s.Wide)).OrderBy(s => s.High).ToList();
         long half = l.Sum(s => (long)s.Ink) / 2, sum = 0;
         foreach (var s in l) if ((sum += s.Ink) >= half) return s.High;
         return 1;
