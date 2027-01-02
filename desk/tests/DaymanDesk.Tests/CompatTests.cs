@@ -179,6 +179,20 @@ public static class CompatTests
         Assert.Equal(PaperKind.Sale, Kind("حسام قدري"));
     }
 
+    /// <summary>A mark misread in one number must not make thousands of dinars («207.672» was 207672), nor dinars of Iraq's thousands.</summary>
+    public static void TestOneBadMarkChangesNoScale()
+    {
+        ReadResult Read(string currency, int? shop, string[] a, string no = "24926598") => SmartReader.Read(new ReceiptPage(new[] { ("هواتف دار البستان", ""), ("الإيصال", no), ("التاريخ", "01/01/2027 18:02"), ("العملة", currency), ("بطارية متنقلة", a[0]), ("سماعة سلكية", a[1]), ("شاحن سريع", a[2]), ("المجموع الفرعي", a[3]), ("الخصم", a[4]), ("الإجمالي", a[5]), ("المدفوع", a[5]), ("الباقي", a[6]) }
+            .SelectMany((r, i) => new[] { new TextRun(r.Item1, 300, i * 34, 200, 24) { Sure = true }, new TextRun(r.Item2, 4, i * 34, 90, 24) { Sure = true } }).Where(r => r.Text != ""), "ocr", exact: false, 576), new ReaderMemory { Decimals = shop }, new DateTime(2027, 1, 1, 18, 10, 0));
+        var jod = Read("JOD", 3, new[] { "49.500", "1.0.450", "15.400", "75.350", "5.000", "70.350", "0.000" });
+        Assert.True(!jod.Certain || jod.Total == 70.35m, $"{jod.Total}");
+        var iqd = Read("IQD", 0, new[] { "6٫000", "1٫50", "2٫500", "10٫000", "1٫000", "9٫000", "0" });
+        Assert.True(!iqd.Certain || iqd.Total == 9000m, $"{iqd.Total}");
+        // A letter at the end of digits is a digit read badly: the sale goes by another name than «2452738o».
+        var odd = Read("JOD", 3, new[] { "49.500", "10.450", "15.400", "75.350", "5.000", "70.350", "0.000" }, "2452738o");
+        Assert.True(odd.Total == 70.35m && !(odd.InvoiceCertain && odd.InvoiceNo == "2452738o"), odd.InvoiceNo ?? "");
+    }
+
     /// <summary>A ticket for the cook that never says «kitchen»: an order number, things, counts, and no price.</summary>
     public static void TestAnOrderWithoutPricesIsTheCooks()
     {

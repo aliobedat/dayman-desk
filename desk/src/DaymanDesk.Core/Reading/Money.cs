@@ -60,7 +60,7 @@ internal static class Money
         var open = new Dictionary<char, int>();
         var zero = new HashSet<char>();
         int currency = -1, footIntegers = 0, fils = 0;
-        bool doubt = false;
+        bool doubt = false, none = false, three = false; // none, three: a currency without decimals was named, and one of three
         void Add<T>(Dictionary<T, int> d, T k, int n = 1) where T : notnull => d[k] = d.TryGetValue(k, out int c) ? c + n : n;
         foreach (var row in rows)
         {
@@ -80,9 +80,10 @@ internal static class Money
                         || row.Tokens.Count <= 4 && row.Tokens.Any(x => x.Canon is "العمله" or "عمله" or "currency"); // «العملة JOD»
                     // «Call us 3600», «Le 05/03»: short names that are words too stand beside a real amount.
                     if (c >= 0 && Lexicon.IsWordToo(t.Canon)) near = i > 0 && Parted(row.Tokens[i - 1]) || i + 1 < row.Tokens.Count && Parted(row.Tokens[i + 1]);
-                    if (c >= 0 && near && (currency < 0 || c == 3 || c == 0)) currency = c;
+                    if (c >= 0 && near) { none |= c == 0; three |= c == 3; if (currency < 0 || c == 3 || c == 0) currency = c; }
                 }
                 if (t.Kind != TokenKind.Number || t.Unit) continue;
+                (none, three) = (none || t.Coins == 0, three || t.Coins == 3);
                 if (t.Coins >= 0 && (currency < 0 || t.Coins != 2) && t.Text.IndexOfAny(Seps) > 0) currency = t.Coins;
                 // A size inside an item's name («0.7 مم», «16 x 22») is no money: only the numbers after the last word count.
                 bool inside = !foot && !t.Currency && row.Tokens.Skip(i + 1).Any(x => x.Kind == TokenKind.Word && x.Canon.Length > 1 && !Lexicon.IsCurrency(x.Text))
@@ -106,7 +107,8 @@ internal static class Money
                     if (t.Spaced || t.Text.IndexOf('\'') > 0) Add(dec, m, 2);
                 }
                 else if (s[first] != m) { Add(dec, m, 4); Add(thousands, s[first], 4); if (d <= 3) Add(digits, d, 2); }
-                else if (d == 3) Add(thousands, m, 4);
+                // («1.0.450» is 10.450 read badly: thousands stand in threes.)
+                else if (d == 3 && s.Split(m).Skip(1).All(g => g.Length == 3) && first <= 3) Add(thousands, m, 4);
             }
         }
         var h = new Habit();
@@ -140,7 +142,9 @@ internal static class Money
             bool Speaks(string l) => langs.TryGetValue(l, out int n) && n > 0;
             bool round = rows.All(row => row.Tokens.All(t => t.Kind != TokenKind.Number || t.Unit || t.Text.LastIndexOfAny(Seps) != t.Text.Length - 4 || t.Text.Length < 5 || t.Text.EndsWith("000", StringComparison.Ordinal)));
             bool ar = Speaks("ar"), other = langs.Any(l => l.Value > 0 && l.Key != "ar" && l.Key != "en");
-            if (thousands.ContainsKey(m)) { }
+            // Dinars of three decimals never print «1.234.500» beside «3.500» with one mark for both: something was misread.
+            if (thousands.ContainsKey(m) && currency == 3) { mark = m; h.Unsure = true; }
+            else if (thousands.ContainsKey(m)) { }
             else if (currency == 3) { mark = m; h.Shown = true; }
             else if (currency is 0 or 2) h.Shown = true;
             else if (shop != null) { if (shop == 3) mark = m; }
@@ -169,6 +173,9 @@ internal static class Money
             if (digits.TryGetValue(1, out int one) && (h.Decimals == 1 || one * 5 >= all)) { h.Short = true; h.Decimals = Math.Max(2, h.Decimals); }
             else if (h.Decimals == 3 && digits.TryGetValue(2, out int two) && two * 5 >= all) h.Short = true;
         }
+        // The shop's money has no decimals, and a paper that names no other currency shows some: thousands read badly.
+        if (none && three && shop != 3) h.Unsure = true; // «العملة IQD» and a smudge read as «دل»
+        if (h.Decimals > 0 && (h.Decimals == 3 || open.Count > 0) && (shop == 0 && currency < 0 || currency == 0 && (shop is null or 0))) h.Unsure = true;
         // A total or a payment printed as an integer beside decimals elsewhere: the zeros are dropped («253», «30.36»).
         if (h.Decimals > 0 && footIntegers > 0) h.Short = true;
         return h;

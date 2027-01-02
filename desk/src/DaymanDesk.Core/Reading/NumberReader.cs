@@ -97,6 +97,8 @@ internal static class NumberReader
     public static NumberFound Read(Sheet s, ReaderMemory memory, CodeFacts codes, string content, TotalFound total, DayFound day, bool done = false)
     {
         var f = Printed(s, memory, codes, content, total, day);
+        // «2452738o»: a letter that looks like a digit at the end of digits or among them is one read badly.
+        if (!s.Exact && !f.Made && f.Certain && f.No is { } no && no.Count(char.IsDigit) >= 5 && no.Where(char.IsLetter).ToList() is { Count: 1 } odd && "oOlI".IndexOf(odd[0]) >= 0 && !char.IsLetter(no[0])) (f.Certain, f.Sure, f.Why) = (false, false, Once);
         if (!OwnNames) return f;
         f.Raw = f.Made ? Unnamed(s, memory, codes) : f.No + (f.Sure || s.Exact ? "!" : "");
         return Named(f, s, memory, content, total, day, done);
