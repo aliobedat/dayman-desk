@@ -102,6 +102,9 @@ internal static class Lexicon
     static IEnumerable<string> Lines(string data) =>
         data.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 3);
 
+    /// <summary>A phrase as the page's own rows are compared: folded, without articles and blanks.</summary>
+    public static string Joined(string phrase) => string.Concat(SplitWords(phrase));
+
     static List<string> SplitWords(string phrase)
     {
         var r = new List<string>();

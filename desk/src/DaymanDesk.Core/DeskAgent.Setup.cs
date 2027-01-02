@@ -44,6 +44,13 @@ public sealed partial class DeskAgent
         if (paper.Kept is not KeptPaper { Read.Page: { } page } k) return "لم تعد هذه الفاتورة في ذاكرة البرنامج. اطبع فاتورة أخرى.";
         var was = paper.Result ?? new ReadResult();
         if (ConfirmFields(Confirmation(k.Read, was, k.Printer), invoiceRow, totalRow) is { } reason) return reason;
+        Corrected(k, was, invoiceRow, totalRow);
+        return null;
+    }
+
+    /// <summary>The owner showed or typed the numbers of his own receipt: its printer is confirmed, and a paper that was sure and wrong is told of.</summary>
+    void Corrected(KeptPaper k, ReadResult was, int invoiceRow, int totalRow)
+    {
         ConfirmPrinter(k.Printer); // he showed the numbers of his receipt on its paper
         Forget(k.Printer);
         if (was.Certain && (was.TotalRow != totalRow || was.InvoiceRow != invoiceRow))
@@ -52,9 +59,51 @@ public sealed partial class DeskAgent
             _log.Error("the owner corrected a receipt that was read as certain");
             Count(c => c.TodayCorrected++);
             _ = ReportAsync("error", "other", $"the owner corrected a certain receipt: total row {was.TotalRow} -> {totalRow} ({was.TotalWhy}), invoice row {was.InvoiceRow} -> {invoiceRow} ({was.InvoiceWhy})",
-                SampleOf(page), force: true);
+                SampleOf(k.Read.Page!), force: true);
         }
+    }
+
+    public const string LookAgain = "هذا يخالف ما قرأه البرنامج على فواتيرك السابقة. راجع الورقة، وإن كنت متأكداً فاضغط «حفظ» مرة أخرى.";
+
+    /// <summary>
+    /// The owner typed what his paper says, where a digit was read wrong (rows: the lines he touched; number: null when his papers print
+    /// none). The same paper is then read again: only when its own sums give his total do the digits he named count as this printer's.
+    /// Null when learned, LookAgain when this shop's papers say otherwise (insist: he looked), else the Arabic reason.
+    /// </summary>
+    public async Task<string?> TellPaperAsync(ReceiptRecord paper, int invoiceRow, string? number, int totalRow, decimal total, bool insist = false)
+    {
+        if (paper.Kept is not KeptPaper { Read.Page: { } page } k) return "لم تعد هذه الفاتورة في ذاكرة البرنامج. اطبع فاتورة أخرى.";
+        var told = Told.NotFound;
+        Learn(k.Printer, m => told = SmartReader.Tell(page, invoiceRow, number, totalRow, total, m, TillTime, insist));
+        if (told == Told.Doubt) return LookAgain;
+        if (told == Told.NotFound) return "لم يجد البرنامج هذا الرقم في السطر الذي اخترته. تأكد من السطر ومن الرقم.";
+        Answered();
+        var was = paper.Result ?? new ReadResult();
+        Corrected(k, was, was.Total == total ? was.InvoiceRow : invoiceRow, was.Total == total ? was.TotalRow : totalRow);
+        _log.Info("the owner typed the numbers of a receipt");
+        var again = new ReadResult();
+        if (k.Read.Kind == ReceiptKind.Image)
+        {
+            try
+            {
+                var read = await ReadPaperAsync(new Paper { Content = k.Paper.Content, At = k.Paper.At }, k.Printer).ConfigureAwait(false);
+                if (read.Page != null) { again = Judge(read, k.Printer); if (again.Total == total) k.Read = read; }
+            }
+            catch (Exception ex) { _log.Warn("the corrected paper was not read again: " + ex.GetType().Name); } // its file is gone: the digits wait for the next receipt
+        }
+        Learn(k.Printer, m => SmartReader.Checked(again, total, m));
         return null;
+    }
+
+    /// <summary>The questions about unsure papers are answered, here and on the dashboard.</summary>
+    void Answered()
+    {
+        lock (_lock)
+        {
+            if (_remote != null) _appliedSampleId = _remote.SampleId;
+            _pending = null; _remote = null; _remoteProblem = null;
+            foreach (var lane in _lanes.Values) lane.Unsure = 0;
+        }
     }
 
     /// <summary>The owner saw these numbers beside the papers and went on: their places count as confirmed by a person.</summary>
@@ -77,12 +126,7 @@ public sealed partial class DeskAgent
             if (!p.Result!.Certain) Forget(p.Printer ?? "");
         }
         // The dashboard's own question about these papers, if one waits there, is answered too.
-        lock (_lock)
-        {
-            if (_remote != null) _appliedSampleId = _remote.SampleId;
-            _pending = null; _remote = null; _remoteProblem = null;
-            foreach (var lane in _lanes.Values) lane.Unsure = 0;
-        }
+        Answered();
     }
 
     /// <summary>The setup's papers all say that they are no sale: we hear why, and see the last one's rows only from a confirmed printer.</summary>

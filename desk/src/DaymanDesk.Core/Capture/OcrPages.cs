@@ -82,7 +82,7 @@ public static class OcrPages
                     return new ReadResult
                     {
                         Kind = x.Says.Kind, Total = x.Says.Total, TotalCertain = true, TotalWhy = x.Says.TotalWhy, TotalRow = x.Says.TotalRow, InvoiceNo = x.Says.InvoiceNo, InvoiceCertain = true,
-                        InvoiceWhy = "label, two readers see the same", InvoiceRow = x.Says.InvoiceRow, PrintedTime = x.Says.PrintedTime, Solid = x.Says.Solid, Clear = x.Says.Clear,
+                        InvoiceWhy = "label, two readers see the same", InvoiceRow = x.Says.InvoiceRow, PrintedTime = x.Says.PrintedTime, Solid = x.Says.Solid, Clear = x.Says.Clear, Name = x.Says.Name, Currency = x.Says.Currency,
                     };
                 }
             return first;
@@ -105,7 +105,7 @@ public static class OcrPages
         return new ReadResult
         {
             Kind = best.Says.Kind, Total = best.Says.Total, TotalRow = best.Says.TotalRow, InvoiceNo = best.Says.InvoiceNo, InvoiceRow = best.Says.InvoiceRow,
-            InvoiceMade = best.Says.InvoiceMade, PrintedTime = best.Says.PrintedTime, TotalWhy = Disagree, InvoiceWhy = Disagree,
+            InvoiceMade = best.Says.InvoiceMade, PrintedTime = best.Says.PrintedTime, TotalWhy = Disagree, InvoiceWhy = Disagree, Name = best.Says.Name, Currency = best.Says.Currency,
         };
     }
 

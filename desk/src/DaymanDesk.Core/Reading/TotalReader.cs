@@ -25,6 +25,8 @@ internal sealed class TotalFound
 {
     public long Value;
     public bool Certain;
+    /// <summary>Two rows of what is to be paid that differ; a paper that ends at its subtotal.</summary>
+    public bool Torn, Cut;
     public string Why = "";
     /// <summary>Its row in ReceiptPage.Rows, and in the sheet.</summary>
     public int Row = -1, SheetRow = -1;
@@ -87,7 +89,7 @@ internal static class TotalReader
         {
             only.Proofs[ProofKind.Items] = new Proof(ProofKind.Items, only.Value, 2.5, "a x b = c", true);
             var at = only.At.OrderByDescending(a => a.Row).First();
-            (found.Value, found.Best, found.Row, found.SheetRow, found.Certain, found.Why) = (only.Value, only, at.Token.PageRow, at.Row, !s.Habit.Unsure && !Cut(s, only) && !Nothing(s, only) && !(!s.Exact && s.Amounts.Any(a => a.Role == Role.Discount && a.Units != 0)), "a x b = c, the paper's only amounts");
+            (found.Value, found.Best, found.Row, found.SheetRow, found.Certain, found.Why) = (only.Value, only, at.Token.PageRow, at.Row, !s.Habit.Unsure && !(found.Cut = Cut(s, only)) && !Nothing(s, only) && !(!s.Exact && s.Amounts.Any(a => a.Role == Role.Discount && a.Units != 0)), "a x b = c, the paper's only amounts");
             return found;
         }
         var heights = s.Amounts.Where(a => a.Money).Select(a => a.Token.Height).OrderBy(h => h).ToList();
@@ -140,7 +142,8 @@ internal static class TotalReader
             return found;
         }
         // What this paper proves by itself.
-        bool proven = (order.Count < 2 || best.Score - order[1].Score >= 1) && Certain(best, order, math, s);
+        (found.Cut, found.Torn) = (Cut(s, best), Torn(s, best, order, math));
+        bool proven = !found.Cut && !found.Torn && (order.Count < 2 || best.Score - order[1].Score >= 1) && Certain(best, order, math, s);
         // A tax QR that names another amount (beyond a cash rounding): one of the two is misread or not of this sale.
         if (code is { } said && Math.Abs(said * 1000 - best.Value) > s.Grid) proven = false;
         // The items add up to what was paid less the change: whatever a place says.
@@ -323,7 +326,6 @@ internal static class TotalReader
     static bool Certain(Candidate best, List<Candidate> order, Arithmetic math, Sheet s)
     {
         if (s.Habit.Unsure || best.Step) return false;
-        if (Cut(s, best) || Torn(s, best, order, math)) return false;
         // A code that says the amount proves it on a paper that shows it as one: under a word, twice, or with a sum. A code alone makes no sale.
         if (best.Proofs.ContainsKey(ProofKind.Code) && (best.Word >= 1.4 || best.Solid >= 2 || best.At.Select(a => a.Row).Distinct().Count() >= 2)) return true;
         // «TOTAL  3 | 600» with no header: 3.600 or 600? Only an amount that also stands alone is sure.

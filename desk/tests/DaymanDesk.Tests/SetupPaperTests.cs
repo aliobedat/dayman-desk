@@ -201,6 +201,16 @@ public static class SetupPaperTests
         Assert.True(next.Total == 15.5m && next.QrPrinted && !rig.Steps.BadSlip && rig.Steps.AskQr, $"{next.Total} {next.Status}");
     }
 
+    public static async Task TestTheOwnerTypesTheNumbers()
+    {
+        var rig = new Rig();
+        var first = await rig.Paper(Tailor(4471, "35.000"));
+        Assert.Equal(null, await rig.Agent.TellPaperAsync(first, 2, "4471", 4, 35.000m));
+        Assert.True(await rig.Agent.TellPaperAsync(first, 2, "4471", 4, 99.000m) != null, "no such amount on that line");
+        var next = await rig.Paper(Tailor(4472, "20.000"));
+        Assert.True(next.Result!.Certain && next.Total == 20m && next.InvoiceNo == "4472" && next.QrPrinted, $"{next.Total} {next.InvoiceNo} {next.Status}");
+    }
+
     public static async Task TestANewerPaperKeepsTheSlipAway()
     {
         var rig = new Rig();

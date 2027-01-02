@@ -20,10 +20,12 @@ sealed class PickRowsForm : Form
         DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = Ui.Px(32), Dock = DockStyle.Fill, IntegralHeight = false, BorderStyle = BorderStyle.None,
         Font = new Font("Consolas", 11.5f), RightToLeft = RightToLeft.Yes, Cursor = Cursors.Hand,
     };
-    readonly RoundButton _save = Ui.Primary("حفظ"), _none = Ui.Secondary("لا يوجد رقم على الفاتورة"), _cancel = Ui.Secondary("إلغاء");
+    readonly RoundButton _save = Ui.Primary("حفظ"), _none = Ui.Secondary("لا يوجد رقم على الفاتورة"), _type = Ui.Secondary("الرقم مقروء خطأ؟ اكتبه"), _cancel = Ui.Secondary("إلغاء");
     Field _active;
     int _totalRow, _numberRow;
     bool _noNumber;
+    /// <summary>He was told that his own papers say otherwise, and has not changed what he typed since.</summary>
+    bool _warned;
     readonly bool _arabic;
 
     public PickRowsForm(ReceiptRecord paper, DeskAgent agent)
@@ -86,8 +88,8 @@ sealed class PickRowsForm : Form
         host.Controls.Add(paperCard);
         foreach (var l in _lines) _list.Items.Add(l);
 
-        foreach (var b in new[] { _save, _none, _cancel }) { b.Font = Ui.Heading; b.MinimumSize = new Size(Ui.Px(110), Ui.Px(46)); }
-        var bottom = Ui.Row(_save, _none, _cancel);
+        foreach (var b in new[] { _save, _type, _none, _cancel }) { b.Font = Ui.Heading; b.MinimumSize = new Size(Ui.Px(110), Ui.Px(46)); }
+        var bottom = Ui.Row(_save, _type, _none, _cancel);
         bottom.Dock = DockStyle.Bottom;
         bottom.BackColor = Ui.Canvas;
         bottom.Padding = new Padding(20, 6, 20, 14);
@@ -112,7 +114,9 @@ sealed class PickRowsForm : Form
             _number.Value = "لا يوجد";
             Activate(_totalRow < 0 ? _total : _number);
         };
-        _save.Click += (_, _) => Save();
+        _type.Click += (_, _) => Type();
+        foreach (var f in new[] { _total, _number }) f.Typed += () => { _warned = false; Activate(f); };
+        _save.Click += async (_, _) => await SaveAsync();
         int show = Math.Max(_totalRow, 0);
         Shown += (_, _) => { _list.TopIndex = Math.Max(0, show - 8); _list.Focus(); };
         Activate(_active);
@@ -169,9 +173,28 @@ sealed class PickRowsForm : Form
         Activate(_number);
     }
 
-    void Save()
+    /// <summary>The line is right and the picture of its digits was read wrong: he types what his paper says.</summary>
+    void Type()
     {
-        if (_agent.TeachPaper(_paper, _noNumber ? -1 : _numberRow, _totalRow) is { } reason) { Activate(_active, reason); return; }
+        if (_active == _total ? _totalRow < 0 : _numberRow < 0) { Activate(_active); return; }
+        _active.Edit(money: _active == _total);
+    }
+
+    async Task SaveAsync()
+    {
+        _total.Finish();
+        _number.Finish();
+        string? reason;
+        if (_total.HasTyped || _number.HasTyped)
+        {
+            if (!decimal.TryParse(Ui.Latin(_total.Value ?? "").Replace('٫', '.').Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var total) || total <= 0) { Activate(_total, "اكتب المجموع أرقاماً، مثل 12.350"); return; }
+            _save.Enabled = false;
+            reason = await _agent.TellPaperAsync(_paper, _noNumber ? -1 : _numberRow, _noNumber ? null : Ui.Latin(_number.Value ?? ""), _totalRow, total, _warned);
+            if (IsDisposed) return;
+            _warned = reason == DeskAgent.LookAgain;
+        }
+        else reason = _agent.TeachPaper(_paper, _noNumber ? -1 : _numberRow, _totalRow);
+        if (reason != null) { Activate(_active, reason); return; }
         DialogResult = DialogResult.OK;
         Close();
     }
@@ -220,7 +243,51 @@ sealed class PickRowsForm : Form
             Cursor = Cursors.Hand;
         }
 
-        public string? Value { get => _value; set { _value = value; Invalidate(); } }
+        public string? Value { get => _value; set { _value = value; HasTyped = false; Invalidate(); } }
+        /// <summary>He wrote this value himself.</summary>
+        public bool HasTyped { get; private set; }
+        public event Action? Typed;
+        TextBox? _box;
+
+        /// <summary>The value in a box he can write in; Enter or leaving it takes what he wrote, Escape leaves it as it was.</summary>
+        public void Edit(bool money)
+        {
+            if (_box != null) return;
+            int top = Ui.Px(32);
+            _box = new TextBox { Text = Ui.Latin(_value ?? ""), Font = Ui.BigNumber, TextAlign = HorizontalAlignment.Center, BorderStyle = BorderStyle.None, RightToLeft = RightToLeft.No, MaxLength = 40, BackColor = Ui.Surface, ForeColor = Ui.Ink, AccessibleName = _name };
+            _box.SetBounds(Ui.Px(14), top, Width - Ui.Px(28), Height - top - Ui.Px(6));
+            _box.KeyPress += (_, e) => { if (money && !char.IsControl(e.KeyChar) && !char.IsDigit(e.KeyChar) && ".,٫".IndexOf(e.KeyChar) < 0) e.Handled = true; };
+            _box.KeyDown += (_, e) =>
+            {
+                if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; Finish(); }
+                else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; Close(); }
+            };
+            _box.Leave += (_, _) => Finish();
+            Controls.Add(_box);
+            _box.SelectAll();
+            _box.Focus();
+        }
+
+        void Close()
+        {
+            var box = _box;
+            _box = null;
+            if (box == null) return;
+            Controls.Remove(box);
+            box.Dispose();
+            Invalidate();
+        }
+
+        public void Finish()
+        {
+            if (_box == null) return;
+            string text = Ui.Latin(_box.Text.Trim());
+            Close();
+            if (text.Length == 0 || text == Ui.Latin(_value ?? "")) return;
+            (_value, HasTyped) = (text, true);
+            Invalidate();
+            Typed?.Invoke();
+        }
         public bool Active { set { _active = value; Invalidate(); } }
 
         protected override void OnPaint(PaintEventArgs e)

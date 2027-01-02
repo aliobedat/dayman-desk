@@ -33,6 +33,9 @@ public sealed class ReadResult
     public int Solid { get; init; }
     /// <summary>The number's own digits were read without doubt.</summary>
     public bool InvoiceSure { get; init; }
+    /// <summary>What the paper calls itself («عرض سعر», «إعادة طباعة»), None for a plain sale; and its currency, when it names one (JOD).</summary>
+    public PaperName Name { get; init; }
+    public string? Currency { get; init; }
     public bool Certain => Kind == PaperKind.Sale && TotalCertain && InvoiceCertain && !Old;
 }
 
@@ -179,7 +182,7 @@ public static class SmartReader
                 Total = total ? r.Total.Value / 1000m : null,
                 TotalCertain = total && r.Total.Certain, TotalWhy = r.Total.Why, TotalRow = r.Total.Row,
                 InvoiceNo = r.Number.No, InvoiceCertain = r.Number.Certain, InvoiceMade = r.Number.Made, InvoiceWhy = r.Number.Why, InvoiceRow = r.Number.Row, Solid = r.Total.Best?.Solid ?? 0, InvoiceSure = r.Number.Sure,
-                PrintedTime = r.Day.Time, Old = r.Day.Old,
+                PrintedTime = r.Day.Time, Old = r.Day.Old, Name = PaperNames.Of(r.Sheet, r.Total, memory.Headings), Currency = PaperNames.Currency(r.Sheet),
                 Clear = total && r.Total.Best!.At.Any(a => !a.Token.Torn) && (r.Total.Best!.Solid >= 2 || r.Total.Best.At.Any(a => a.Token.Sure)) && (r.Number.Made || r.Number.Sure),
             };
         }

@@ -630,7 +630,7 @@ public sealed partial class DeskAgent
             placed.TrySetResult(true);
             rec.Unconfirmed = true;
             rec.Unsure = read.Page != null && !rec.NonReceipt && !r.Certain;
-            rec.Status = rec.NonReceipt ? KindStatus(r.Kind) : read.Page == null ? read.Status : "لم يؤكد صاحب المحل هذه الطابعة بعد: بلا QR";
+            rec.Status = rec.NonReceipt ? KindStatus(r) : read.Page == null ? read.Status : "لم يؤكد صاحب المحل هذه الطابعة بعد: بلا QR";
             if (read.NoEngine) SetProblem(Problems.OcrUnavailable, _ocr?.Failure);
             if (cfg.LastPrintKind != read.Wire && read.Page != null && SaleLike(r)) _cfg.UpdateSoon(c => c.LastPrintKind = read.Wire);
             return;
@@ -653,7 +653,7 @@ public sealed partial class DeskAgent
         if (read.Kind == ReceiptKind.Image) ClearProblem(Problems.OcrUnavailable);
         if (rec.NonReceipt)
         {
-            rec.Status = KindStatus(r.Kind);
+            rec.Status = KindStatus(r);
             // The cook's ticket of the sale before it: when it was faster than the slip, the slip goes behind it (Ali, 31 Dec 2026).
             if (r.Kind == PaperKind.Kitchen)
                 lock (_slips)
@@ -715,6 +715,7 @@ public sealed partial class DeskAgent
         else
         {
             rec.Status = r.TotalWhy == OcrPages.Disagree ? "قراءتا الصورة مختلفتان: بلا QR"
+                : !r.TotalCertain && r.Name == PaperName.Conflict ? "على الفاتورة مجموعان مختلفان: بلا QR"
                 : !r.TotalCertain ? "لم يتأكد البرنامج من المجموع: بلا QR" : "لم يتأكد البرنامج من رقم الفاتورة: بلا QR";
             rec.Missed = r.TotalCertain ? Missed.UnsureNumber : Missed.UnsureTotal;
             SetProblem(read.Kind == ReceiptKind.Image ? Problems.ImageUnreadable : Problems.ParseFailed);
@@ -797,6 +798,18 @@ public sealed partial class DeskAgent
         CountLost(printer);
     }
 
+    static string KindStatus(ReadResult r) => r.Name switch
+    {
+        PaperName.Quote => "ليست فاتورة بيع (عرض سعر): بلا QR",
+        PaperName.DeliveryNote => "ليست فاتورة بيع (إذن تسليم): بلا QR",
+        PaperName.Training => "ليست فاتورة بيع (تجربة أو تدريب): بلا QR",
+        PaperName.Deposit => "ليست فاتورة بيع (عربون): بلا QR",
+        PaperName.Unpaid => "ليست فاتورة بيع (لم تُدفع بعد): بلا QR",
+        PaperName.Void => "ليست فاتورة بيع (ملغاة): بلا QR",
+        PaperName.Packing => "ليست فاتورة (طلب تجهيز): بلا QR",
+        _ => KindStatus(r.Kind),
+    };
+
     static string KindStatus(PaperKind kind) => kind switch
     {
         PaperKind.Refund => StatusRefund,
@@ -851,12 +864,7 @@ public sealed partial class DeskAgent
         bool taught = false;
         Learn(p.Printer ?? "", m => taught = SmartReader.Teach(p.Page, invoiceRow, totalRow, m, TillTime));
         if (!taught) return "لم يجد البرنامج رقماً في أحد السطرين. اختر سطر المجموع وسطر رقم الفاتورة كما طُبعا.";
-        lock (_lock)
-        {
-            if (_remote != null) _appliedSampleId = _remote.SampleId;
-            _pending = null; _remote = null; _remoteProblem = null;
-            foreach (var lane in _lanes.Values) lane.Unsure = 0;
-        }
+        Answered();
         _log.Info($"the owner showed the reader the fields (invoice row {invoiceRow}, total row {totalRow}, of {p.Lines.Count})");
         _ = ReportAsync("info", "other", "the owner showed the reader the fields", force: true);
         return null;
