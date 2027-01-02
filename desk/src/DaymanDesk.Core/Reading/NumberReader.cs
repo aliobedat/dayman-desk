@@ -436,7 +436,7 @@ internal static class NumberReader
                 // «NO. 009399/SARI/01» alone on its row, or beside the date: not a street's number.
                 return hits.All(h => h.Role is Role.No or Role.Date) && s.Rows[r].Tokens.Count(x => x.Kind is TokenKind.Number or TokenKind.Code) == 1
                     && s.Rows[r].Tokens.All(x => x.Kind != TokenKind.Word || x.Canon.Length <= 2 || Lexicon.IsCurrency(x.Text) || hits.Any(h => s.Rows[r].Tokens.IndexOf(x) >= h.From && s.Rows[r].Tokens.IndexOf(x) <= h.To)) ? 2.2 : 1;
-            case Role.Refund or Role.Policy or Role.Copy or Role.CustomerCopy or Role.Incl or Role.Excl or Role.None: return 0;
+            case Role.Refund or Role.Policy or Role.Kitchen or Role.Copy or Role.CustomerCopy or Role.Incl or Role.Excl or Role.None: return 0;
             default: return -1;
         }
     }

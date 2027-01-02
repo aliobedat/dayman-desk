@@ -107,7 +107,7 @@ internal static class TotalReader
             if (all.TryGetValue(st.Key, out var from) && (st.Value.strength >= Enough || st.Value.plain))
             {
                 // («صافي 93.07» printed above the items: no sum leads from the total down to what one item costs.)
-                if (all.TryGetValue(st.Value.to, out var to) && from.Word >= 2.4 && to.Word <= 0 && from.Proofs.ContainsKey(ProofKind.Items) && to.At.All(a => a.Row <= math.ItemsEnd)) continue;
+                if (all.TryGetValue(st.Value.to, out var to) && from.Word >= 1.4 && to.Word <= 0 && from.Proofs.ContainsKey(ProofKind.Items) && to.At.All(a => a.Row <= math.ItemsEnd)) continue;
                 from.Step = true;
                 if (to == null) continue;
                 if (from.Proofs.TryGetValue(ProofKind.Items, out var p) && (!to.Proofs.TryGetValue(ProofKind.Items, out var q) || q.Strength < p.Strength))
@@ -306,13 +306,15 @@ internal static class TotalReader
     {
         var mine = best.At.Where(a => a.Role is Role.Grand or Role.Total or Role.Net or Role.Amount && !a.Borrowed).ToList();
         if (mine.Count == 0) return false;
+        // (A tax, a discount or a rounding explains the other one only when it is printed.)
+        bool charged = s.Amounts.Any(a => a.Role is Role.Tax or Role.Discount or Role.Service or Role.Round && a.Units != 0 && a.Row > math.ItemsEnd);
         foreach (var c in order)
         {
-            if (c == best || c.Step || c.Value * 2 < best.Value || best.Value * 2 < c.Value) continue;
+            if (c == best || c.Step && charged || (c.Value * 2 < best.Value || best.Value * 2 < c.Value) && Math.Abs(c.Value - best.Value) > 5000) continue;
             // (A picture: under the total a row whose word was not read whole, with an amount a little off: «المبدغ النهائي 223.62» under 222.62.)
             var other = c.At.Where(a => a.Role == Role.Grand && !a.Borrowed || !s.Exact && a.Role is Role.None or Role.Total or Role.Net or Role.Amount && a.Row > mine.Max(x => x.Row) && Math.Abs(c.Value - best.Value) <= Math.Max(1000, best.Value / 50)
                 && s.Rows[a.Row].Tokens.Any(t => Lexicon.Final(t) || t.Canon is "مبلغ" or "amount") && !s.Rows[a.Row].Tokens.All(Lexicon.Spelled)).ToList();
-            if (other.Count == 0 || Leads(math, c.Value, best.Value) || Leads(math, best.Value, c.Value) || math.Converted(best.Value, c.Value)) continue;
+            if (other.Count == 0 || charged && (Leads(math, c.Value, best.Value) || Leads(math, best.Value, c.Value)) || math.Converted(best.Value, c.Value)) continue;
             // «TOTAL 12.37, TO PAY 12.35»: the later row is the rounder one.
             if (Math.Abs(c.Value - best.Value) <= s.Grid && other.Max(a => a.Row) is var at && mine.Max(a => a.Row) is var own && at != own && (at > own ? Round(c.Value) > Round(best.Value) : Round(best.Value) > Round(c.Value))) continue;
             return true;
@@ -336,7 +338,10 @@ internal static class TotalReader
         // and the learned place. Round amounts make every equation weak («20.000 + 20.000»): then two plain ones.
         // A vague word («net», «amount») counts when no other row of the paper claims to be a total.
         if (!word && best.Word >= 1.4 && plain >= 1 && !order.Any(c => c != best && !c.Step && c.At.Any(a => a.Row > math.ItemsEnd && a.Role is Role.Grand or Role.Total or Role.Net or Role.Amount or Role.Sub))) word = true;
-        if (!(best.Solid >= 1 && (word || best.Learned) || word && plain >= 2 || best.Solid >= 2 && best.Proven >= 2.2)) return false;
+        // «4 x 0.46 = 1.84», then 1.84 as the subtotal, the total and what was paid: one small thing bought, and each row says so.
+        bool single = s.Exact && best.Word >= 1.4 && best.Proofs.ContainsKey(ProofKind.Items) && best.Proofs.ContainsKey(ProofKind.Pay) && best.At.Select(a => a.Row).Distinct().Count() >= 3
+            && best.At.Any(a => a.Row <= math.ItemsEnd && s.Costs(a.Row)?.Units == best.Value) && !order.Any(c => c != best && c.At.Any(a => a.Row > math.ItemsEnd && a.Role is not (Role.Change or Role.Points or Role.Debt or Role.Balance)));
+        if (!(single || best.Solid >= 1 && (word || best.Learned) || word && plain >= 2 || best.Solid >= 2 && best.Proven >= 2.2)) return false;
         if (best.Solid < 2 && Doubtful(s, math, best)) return false;
         bool paid = best.Proofs.TryGetValue(ProofKind.Pay, out var pay) && (pay.Strength >= Enough || pay.Plain);
         if (!paid && (math.Bare.Contains(best.Value) || math.Loose(best.Value) || math.PaidOther(best.Value))) return false;
