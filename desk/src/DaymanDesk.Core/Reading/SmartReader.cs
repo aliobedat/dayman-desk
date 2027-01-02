@@ -178,13 +178,17 @@ public static class SmartReader
             var r = Reason(page, memory, now);
             if (r == null) return new ReadResult { Kind = PaperKind.Other };
             bool total = r.Total.Value > 0;
+            var name = PaperNames.Of(r.Sheet, r.Total, memory.Headings);
+            // The last word against a slip: whatever the sums say, a paper that calls itself a kitchen's or a quotation is paid by nobody.
+            // (A kitchen's part may stand on one paper with the receipt itself: then the receipt has a total's word.)
+            if (r.Total.Certain && name is not (PaperName.None or PaperName.Reprint or PaperName.Conflict or PaperName.Incomplete) && !(name is PaperName.Kitchen or PaperName.Packing && r.Total.Best is { Word: >= 1.4 })) (r.Total.Certain, r.Total.Why) = (false, "it calls itself " + name + "; " + r.Total.Why);
             return new ReadResult
             {
                 Kind = r.Number.Missing && r.Kind == PaperKind.Sale ? PaperKind.Unknown : r.Kind,
                 Total = total ? r.Total.Value / 1000m : null,
                 TotalCertain = total && r.Total.Certain, TotalWhy = r.Total.Why, TotalRow = r.Total.Row,
                 InvoiceNo = r.Number.No, InvoiceCertain = r.Number.Certain, InvoiceMade = r.Number.Made, Printed = r.Number.Printed, InvoiceWhy = r.Number.Why, InvoiceRow = r.Number.Row, Solid = r.Total.Best?.Solid ?? 0, InvoiceSure = r.Number.Sure,
-                PrintedTime = r.Day.Time, Old = r.Day.Old, Name = PaperNames.Of(r.Sheet, r.Total, memory.Headings), Currency = PaperNames.Currency(r.Sheet),
+                PrintedTime = r.Day.Time, Old = r.Day.Old, Name = name, Currency = PaperNames.Currency(r.Sheet),
                 Clear = total && r.Total.Best!.At.Any(a => !a.Token.Torn) && (r.Total.Best!.Solid >= 2 || r.Total.Best.At.Any(a => a.Token.Sure)) && (r.Number.Made || r.Number.Sure),
             };
         }

@@ -247,6 +247,7 @@ internal static class Lexicon
                 if (role == Role.PreBill && key.Length >= 9 && key.EndsWith("دفع", StringComparison.Ordinal) && s[0] == key[0] && s[1] == key[1] && Places.Distance(s, key, key.Length * 2 / 5) <= key.Length * 2 / 5) return role;
         if (s.Length < 8 || s.Length > 30) return null;
         // («بيع تحريي»: a dot and a letter of «بيع تجريبي» lost. Letters of one shape count as one.)
+        static string Bone(string w) => new(Lexicon.Bone(w).Select(c => c is 'ب' or 'ن' or 'ي' ? 'ت' : c).ToArray()); // a whole row speaks: the letters that only their dots tell apart count as one too
         string bone = Bone(s);
         foreach (var (key, role) in Others)
             if (Math.Abs(key.Length - s.Length) <= 1 && (key == s || OneOff(s, key) || Bone(key) is var k && (k == bone || OneOff(bone, k)))) return role;

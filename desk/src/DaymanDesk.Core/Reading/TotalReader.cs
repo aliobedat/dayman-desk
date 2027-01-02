@@ -306,6 +306,10 @@ internal static class TotalReader
     static bool Torn(Sheet s, Candidate best, List<Candidate> order, Arithmetic math)
     {
         var mine = best.At.Where(a => a.Role is Role.Grand or Role.Total or Role.Net or Role.Amount && !a.Borrowed).ToList();
+        // The same words twice, one row under the other, with two amounts («المبدغ النهائي 13.975» and «14.975»), whether they were read well or not.
+        foreach (var a in best.At.Where(a => a.Row > math.ItemsEnd))
+            foreach (int near in new[] { a.Row - 1, a.Row + 1 })
+                if (near >= 0 && near < s.Rows.Count && s.Rows[near].Static is { Length: >= 5 } words && words == s.Rows[a.Row].Static && s.Amounts.Where(x => x.Row == near && x.Money).ToList() is { Count: 1 } one && one[0].Units != best.Value && one[0].Units > 0) return true;
         if (mine.Count == 0) return false;
         // (A tax, a discount or a rounding explains the other one only when it is printed.)
         bool charged = s.Amounts.Any(a => a.Role is Role.Tax or Role.Discount or Role.Service or Role.Round && a.Units != 0 && a.Row > math.ItemsEnd);
@@ -356,6 +360,8 @@ internal static class TotalReader
         if (!s.Exact && Given(s, best)) return false;
         // «٨٥١٠٠٠٠» beside «٩٧٠١٫٤٠»: a picture's mark was lost, the zeros after it were not.
         if (!s.Exact && (s.Habit.Decimals is 2 or 3) && best.At.All(a => a.Decimals == 0 && a.Token.Text.Length >= s.Habit.Decimals + 3 && a.Token.Text.EndsWith(new string('0', s.Habit.Decimals), StringComparison.Ordinal))) return false;
+        // «٤٦١  ١٥»: the mark between the thousands was lost, and the number fell in two. Each row of it did so.
+        if (!s.Exact && best.At.All(a => a.Token.Text.Length == 3 && a.Token.Text.All(char.IsDigit) && s.Rows[a.Row].Tokens.Any(t => t != a.Token && t.Kind == TokenKind.Number && t.Text.Length <= 3 && t.Text.All(char.IsDigit)))) return false;
         // «OFFER 100% -4.000, BALANCE DUE 0.000»: nothing is payable.
         if (Nothing(s, best)) return false;
         // No word, and another amount with an equation of its own («OLD 20.000, NEW 25.000»): either may be it.

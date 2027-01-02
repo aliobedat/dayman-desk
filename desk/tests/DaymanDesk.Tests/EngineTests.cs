@@ -215,6 +215,15 @@ public static class EngineTests
     static ReceiptPage Picture(bool sure, params string[] rows) =>
         new(rows.Select((t, i) => new TextRun(t, 10, i * 30, t.Length * 10, 24) { Sure = sure || !t.StartsWith("Invoice") }), "ocr", exact: false, 576);
 
+    public static void TestWhatAPaperCallsItselfIsTheLastWord()
+    {
+        foreach (var head in new[] { "PREP TICKET", "طلب تحضير", "عرض سعر", "تدريب فقط" })
+            Assert.True(!Read(new[] { "زهور 9601", head, "رقم 9989299  JOD", "12/09/2026 17:34", "بطاقة  2  11.424  22.848", "شكرا" }).Certain, head + " with one priced row");
+        var two = Picture(true, "CORNER GRILL HOUSE", "Invoice No: 48213", "Date: 12/09/2026 17:30", "2 x 1.500   3.000", "1 x 0.500   0.500", "Subtotal   3.500", "Fina1 amaunt   3.500", "Fina1 amaunt   4.500");
+        Assert.True(!SmartReader.Read(two, new ReaderMemory { Decimals = 3 }, Now).Certain, "the same words with two amounts, read badly");
+        Assert.True(Lexicon.Whole(new List<Token> { new() { Kind = TokenKind.Word, Canon = PageText.Canon("بيع") }, new() { Kind = TokenKind.Word, Canon = PageText.Canon("نجريي") } }) != null, "«بيع تجريبي» without its dots");
+    }
+
     public static void TestTheOwnersDigitsNeedASecondPaper()
     {
         var g = new DigitShapes.Glyph { Char = '3', Sure = 0.9f, W = 2, H = 4, Black = 5, Ink = new byte[] { 1, 1, 0, 1, 0, 1, 1, 0 } };
