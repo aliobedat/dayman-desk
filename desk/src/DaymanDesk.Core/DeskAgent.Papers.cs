@@ -595,10 +595,12 @@ public sealed partial class DeskAgent
             await ReportAsync("error", "crash", "process paper: " + ex.GetType().Name + ": " + ex.Message).ConfigureAwait(false);
         }
         finally { placed.TrySetResult(true); }
-        _log.Info($"paper: {PaperSummary(read, r)}: {(rec.QrPrinted ? "qr" : "no qr")}");
+        _log.Info($"paper: {PaperSummary(read, r)}: {(rec.QrPrinted ? "qr" : rec.Watched ? "watched" : "no qr")}");
+        if (rec.Watched && !read.Nothing)
+            try { Watch?.Add(rec, _version); } catch (Exception ex) { _log.Warn("watch not written: " + ex.GetType().Name); }
         bool paired = _cfg.Current.Paired;
         var care = SelfCare.Step.None;
-        if (!rec.NonReceipt && !rec.Unconfirmed && !rec.Copy) Count(c =>
+        if (!rec.NonReceipt && !rec.Unconfirmed && !rec.Copy && !rec.Watched) Count(c =>
         {
             c.TodayReceipts++;
             if (rec.Registered) c.TodayRegistered++;
@@ -637,6 +639,16 @@ public sealed partial class DeskAgent
         }
         if (cfg.LastPrintKind != read.Wire && read.Page != null && SaleLike(r)) _cfg.UpdateSoon(c => c.LastPrintKind = read.Wire);
         if (!r.Certain) placed.TrySetResult(true); // nothing will print: the next paper goes on
+        if (cfg.Watching)
+        {
+            placed.TrySetResult(true);
+            rec.Watched = true;
+            rec.Status = rec.NonReceipt ? KindStatus(r) : read.Page == null ? read.Status : r.Old ? "نسخة من فاتورة سابقة" : IsCopy(printer, r, (_, _) => false) ? Twin() : r.Certain ? $"قرئت: المجموع {r.Total:0.000}" : UnsureStatus(r);
+            if (r.Certain && !rec.Copy) lock (_slips) _slips[printer] = new LastSlip { Sale = r, At = _now() };
+            if (read.Page != null && !rec.NonReceipt && !r.Certain && !r.Old) KeepCase(read.Page, r, r.TotalCertain ? Missed.UnsureNumber : Missed.UnsureTotal, printer);
+            string Twin() { rec.Copy = true; return "نسخة ثانية من الفاتورة نفسها"; }
+            return;
+        }
         if (!cfg.Paired) { rec.Status = "الجهاز غير مربوط بالمحل"; return; }
         if (read.Page == null)
         {
@@ -714,9 +726,8 @@ public sealed partial class DeskAgent
         }
         else
         {
-            rec.Status = r.TotalWhy == OcrPages.Disagree ? "قراءتا الصورة مختلفتان: بلا QR"
-                : !r.TotalCertain && r.Name == PaperName.Conflict ? "على الفاتورة مجموعان مختلفان: بلا QR"
-                : !r.TotalCertain ? "لم يتأكد البرنامج من المجموع: بلا QR" : "لم يتأكد البرنامج من رقم الفاتورة: بلا QR";
+            rec.Status = UnsureStatus(r);
+            KeepCase(read.Page, r, r.TotalCertain ? Missed.UnsureNumber : Missed.UnsureTotal, printer);
             rec.Missed = r.TotalCertain ? Missed.UnsureNumber : Missed.UnsureTotal;
             SetProblem(read.Kind == ReceiptKind.Image ? Problems.ImageUnreadable : Problems.ParseFailed);
             rec.Unsure = true;
@@ -796,6 +807,23 @@ public sealed partial class DeskAgent
         try { if (last != null && Later(printer!, last)) return; }
         catch (Exception ex) { _log.Warn("slip behind the copy: " + ex.GetType().Name); }
         CountLost(printer);
+    }
+
+    static string UnsureStatus(ReadResult r) => r.TotalWhy == OcrPages.Disagree ? "قراءتا الصورة مختلفتان: بلا QR"
+        : !r.TotalCertain && r.Name == PaperName.Conflict ? "على الفاتورة مجموعان مختلفان: بلا QR"
+        : !r.TotalCertain ? "لم يتأكد البرنامج من المجموع: بلا QR" : "لم يتأكد البرنامج من رقم الفاتورة: بلا QR";
+
+    /// <summary>What the watch and the cases are written to; null: nowhere (tests, a PC without the folder).</summary>
+    public WatchLog? Watch { get; init; }
+    public CaseBook? Cases { get; init; }
+    /// <summary>The name of a printer's driver («XP-80C»): the same trouble on two drivers is two cases.</summary>
+    public Func<string, string>? DriverOf { get; init; }
+
+    void KeepCase(ReceiptPage page, ReadResult r, string cause, string printer, (decimal, string?)? truth = null)
+    {
+        if (Cases == null) return;
+        try { Cases.Add(page, r, cause, _version, DriverOf?.Invoke(printer) ?? "", truth); }
+        catch (Exception ex) { _log.Warn("case not kept: " + ex.GetType().Name); }
     }
 
     static string KindStatus(ReadResult r) => r.Name switch

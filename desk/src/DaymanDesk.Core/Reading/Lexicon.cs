@@ -242,6 +242,9 @@ internal static class Lexicon
     /// <summary>A word of what is to be paid at the end, whatever stands beside it.</summary>
     public static bool Final(Token t) => t.Kind == TokenKind.Word && Finals.Contains(t.Canon);
 
+    /// <summary>A word of receipts, or a currency: it tells nothing about whose paper it is.</summary>
+    public static bool Knows(string word) { string c = PageText.Canon(PageText.Fold(word)); return Every.Contains(c) || IsCurrency(c); }
+
     /// <summary>The word is the lexicon's own, letter by letter.</summary>
     public static bool Spelled(Token t) => t.Kind != TokenKind.Word || Every.Contains(t.Canon);
 

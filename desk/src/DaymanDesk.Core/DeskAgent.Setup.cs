@@ -81,6 +81,7 @@ public sealed partial class DeskAgent
         var was = paper.Result ?? new ReadResult();
         Corrected(k, was, was.Total == total ? was.InvoiceRow : invoiceRow, was.Total == total ? was.TotalRow : totalRow);
         _log.Info("the owner typed the numbers of a receipt");
+        KeepCase(page, was, was.Certain ? "certain-wrong" : "typed", k.Printer, (total, number));
         var again = new ReadResult();
         if (k.Read.Kind == ReceiptKind.Image)
         {

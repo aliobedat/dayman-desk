@@ -76,6 +76,7 @@ sealed class MainForm : Form
     readonly Label _netIp = Ui.Text("", Ui.Strong, Ui.Ink, CardWidth - 60);
     readonly LatinTextBox _qrFrom = new() { Width = 90, MaxLength = 8, RightToLeft = RightToLeft.No, Font = Ui.Mono, Margin = new Padding(4, 8, 4, 4) };
     readonly Button _qrFromSave = Ui.Secondary("حفظ الحد");
+    readonly Button _watch = Ui.Secondary("تشغيل وضع المراقبة"), _watchOpen = Ui.Secondary("فتح السجل");
     readonly Button _refresh = Ui.Secondary("تحديث القائمة");
     readonly Button _start = Ui.Primary("تشغيل دايماً ديسك");
     readonly Button _stop = Ui.Secondary("إيقاف وإرجاع الطابعة");
@@ -388,6 +389,12 @@ sealed class MainForm : Form
             Ui.Text(Ui.Latin("الفاتورة التي مجموعها أقل من هذا المبلغ لا يُطبع خلفها QR. أقل حد ممكن هو 1."), Ui.Body, Ui.Muted, CardWidth - 60),
             Ui.Row(Ui.Text("اطبع QR من مبلغ"), new FieldBox(_qrFrom), _qrFromSave)));
 
+        _watch.Click += (_, _) => SwitchWatch();
+        _watchOpen.Click += (_, _) => { Directory.CreateDirectory(_rt.WatchDir); Ui.OpenFolder(_rt.WatchDir); };
+        stack.Controls.Add(new Card("وضع المراقبة", CardWidth, Glyph.Receipt).Add(
+            Ui.Text("يقرأ البرنامج الفواتير ويكتب ما قرأه في سجل على هذا الجهاز فقط. لا يُطبع QR ولا تُحتسب نقاط. قارن السجل بتقرير الكاشير قبل أن تبدأ.", Ui.Body, Ui.Muted, CardWidth - 60),
+            Ui.Row(_watch, _watchOpen)));
+
         _netSave.Click += (_, _) => SaveNetwork();
         stack.Controls.Add(new Card("وضع الشبكة (أجهزة كاشير بلا Windows)", CardWidth, Glyph.Wifi).Add(
             Ui.Text("للتابلت وأجهزة الكاشير التي تطبع مباشرة إلى عنوان IP الطابعة. اكتب هنا عنوان الطابعة الحقيقي، ثم اكتب عنوان هذا الجهاز في جهاز الكاشير مكان عنوان الطابعة، مرة واحدة.", Ui.Body, Ui.Muted, CardWidth - 60),
@@ -668,6 +675,13 @@ sealed class MainForm : Form
         RunBusy(() => _rt.Cfg.Update(c => c.QrFrom = from), "بقي الحد كما كان.", $"تم الحفظ. الفاتورة التي مجموعها أقل من {from:0.###} تُطبع بلا QR.", after: LoadQrFrom);
     }
 
+    void SwitchWatch()
+    {
+        bool on = !_rt.Cfg.Current.Watching;
+        RunBusy(() => _rt.Cfg.Update(c => c.Watching = on), "بقي الوضع كما كان.",
+            on ? "وضع المراقبة يعمل: تُقرأ الفواتير وتُكتب في السجل، بلا QR وبلا نقاط." : "أُوقف وضع المراقبة: يُطبع QR بعد كل فاتورة بيع.", after: RefreshState);
+    }
+
     void SaveNetwork()
     {
         bool on = _netOn.Checked;
@@ -689,7 +703,9 @@ sealed class MainForm : Form
         bool netOn = net != null && _rt.Server.IsRunning(net.Id);
         bool ready = c.FieldsConfirmed || c.Listen; // Desk 3 reads a receipt it was never shown
 
-        if (on && c.Paired && ready && !c.QrEnabled) SetHeadline("يعمل: تُسجَّل الفواتير بلا QR (أوقف صاحب المحل QR من لوحة التحكم).", Ui.Warning);
+        _watch.Text = c.Watching ? "إيقاف وضع المراقبة" : "تشغيل وضع المراقبة";
+        if (on && c.Watching) SetHeadline("وضع المراقبة: تُقرأ الفواتير وتُكتب في السجل فقط، بلا QR وبلا نقاط.", Ui.Warning);
+        else if (on && c.Paired && ready && !c.QrEnabled) SetHeadline("يعمل: تُسجَّل الفواتير بلا QR (أوقف صاحب المحل QR من لوحة التحكم).", Ui.Warning);
         else if (on && c.Paired && ready && c.LastPrintKind == "image" && c.LastProblem == Problems.OcrUnavailable)
             SetHeadline("يعمل، لكن قراءة صور الفواتير غير متاحة على هذا الجهاز: بلا QR. انظر «آخر مشكلة».", Ui.Warning);
         else if (on && c.Paired && c.Listen) SetHeadline("يعمل: يُطبع QR بعد كل فاتورة بيع على هذا الجهاز.", Ui.Success);

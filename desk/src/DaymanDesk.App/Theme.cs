@@ -91,6 +91,12 @@ static class Ui
         try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
     }
 
+    /// <summary>A folder of this program, in Windows' own window.</summary>
+    public static void OpenFolder(string dir)
+    {
+        try { Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true }); } catch { }
+    }
+
     /// <summary>
     /// WO-91: U+206F NOMINAL DIGIT SHAPES. Windows with an Arabic locale and native digits draws 0-9 as ١٠٠١ in every
     /// GDI text (labels, lists, menus, message boxes, the tray tooltip); GDI draws the digits after this invisible

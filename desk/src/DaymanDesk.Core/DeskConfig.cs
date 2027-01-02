@@ -160,6 +160,8 @@ public sealed class DeskConfig
     /// DeskAgent.MinAmount, under which the server takes none.
     /// </summary>
     public decimal QrFrom { get; set; } = DeskAgent.MinAmount;
+    /// <summary>The watch: papers are read and written down on this PC; nothing is registered, and no QR is printed.</summary>
+    public bool Watching { get; set; }
     public int CodeValidityDays { get; set; } = 2;
 
     // WO-90 pool (contract v1.2): codes the server reserved for this device (POST /codes), printed at once on the

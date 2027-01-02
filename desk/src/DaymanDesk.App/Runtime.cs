@@ -100,13 +100,17 @@ sealed partial class Runtime : IDisposable
         var url = Cfg.Current.ServerUrl;
         if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
             && !(url.StartsWith("http://127.0.0.1:", StringComparison.Ordinal) && Environment.GetEnvironmentVariable("CI") == "true")) url = DeskApiClient.DefaultBaseUrl;
-        var a = new DeskAgent(Cfg, new DeskApiClient(_http, url), Queue, Log, PrintSlipIfCurrent, Version, ocr: Ocr) { RenderMetafile = MetafileRenderer.Render, DecodePicture = MetafileRenderer.Picture, Fonts = () => _fonts.Value, Repairs = Repairs };
+        var a = new DeskAgent(Cfg, new DeskApiClient(_http, url), Queue, Log, PrintSlipIfCurrent, Version, ocr: Ocr) { RenderMetafile = MetafileRenderer.Render, DecodePicture = MetafileRenderer.Picture, Fonts = () => _fonts.Value, Repairs = Repairs,
+            Watch = new WatchLog(WatchDir), Cases = new CaseBook(Path.Combine(DataDir, "cases")), DriverOf = p => Cfg.Read(c => c.PrinterPlaces.TryGetValue(p, out var at) ? at.Substring(at.LastIndexOf('|') + 1) : "") };
         a.ReceiptProcessed += r => { ReceiptProcessed?.Invoke(r); StateChanged?.Invoke(); };
         a.ConfirmationNeeded += p => ConfirmationNeeded?.Invoke(p);
         a.UpdateAvailable += (v, u) => UpdateAvailable?.Invoke(v, u);
         a.ReconfirmNeeded += () => { ReconfirmNeeded?.Invoke(); StateChanged?.Invoke(); };
         return a;
     }
+
+    /// <summary>What the watch wrote, a file a day.</summary>
+    public string WatchDir => Path.Combine(DataDir, "watch");
 
     /// <summary>Only an absolute https URL; a new host means pairing again. Returns false when refused.</summary>
     public bool SetServerUrl(string url)

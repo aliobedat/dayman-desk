@@ -26,6 +26,8 @@ public sealed class ReceiptRecord
     public bool Unconfirmed { get; set; }
     /// <summary>Desk 3: the POS's second copy of the sale before it: its QR is with the first.</summary>
     public bool Copy { get; set; }
+    /// <summary>The watch only wrote it down: not registered, no QR.</summary>
+    public bool Watched { get; set; }
     /// <summary>Desk 3: why this receipt got no QR (Missed), null when it did or needed none.</summary>
     public string? Missed { get; set; }
     /// <summary>Desk 3: the paper's text with places and what the reader said of it, while this record lives (never stored).</summary>

@@ -135,4 +135,33 @@ public static class EngineTests
         m.Digits.Learn(new List<IReadOnlyList<DigitShapes.Glyph>> { "12350".Select(c => Shape(c, c)).ToList() }, 12.350m);
         Assert.True(!m.Digits.Shapes.Any(s => s.C == "8") && m.Digits.Shapes.Any(s => s.C == "3"), "the shop's own receipts put it right");
     }
+
+    /// <summary>The watch writes down what it would have done, and gives nothing.</summary>
+    public static async Task TestTheWatchGivesNothing()
+    {
+        string dir = Tmp.Dir();
+        var rig = new PaperTests.Rig(watch: new WatchLog(Path.Combine(dir, "watch")), cases: new CaseBook(Path.Combine(dir, "cases")));
+        rig.Agent.ReadPage = SmartReader.Read;
+        rig.Cfg.Update(c => c.Watching = true);
+        string[] Sale(int no, string total) => new[] { "CORNER GRILL HOUSE", "Invoice No: " + no, "Date: 25/12/2026 17:30", "Burger   1.500", "Cola   0.500", "TOTAL JOD   " + total, "Cash   " + total };
+        var a = await rig.Job("a", PaperTests.Page(Sale(1001, "2.000")));
+        var b = await rig.Job("b", PaperTests.Page("KITCHEN ORDER 55", "Table 4", "2 x Burger no onion", "1 x Cola"));
+        var c = await rig.Job("c", PaperTests.Page("محل خياطة النور", "هاتف 0791234567", "للسيدة سعاد الخطيب", "سند 4471", "تفصيل ثوب", "35.000", "شكرا لكم"));
+        Assert.True(a.Watched && a.Result!.Certain && !a.QrPrinted && !a.Registered && rig.Slips.Count == 0, a.Status);
+        lock (rig.Http.Calls) Assert.True(!rig.Http.Calls.Any(x => x.req.RequestUri!.AbsolutePath.EndsWith("/receipt")), "nothing is registered");
+        var lines = File.ReadAllLines(Directory.GetFiles(Path.Combine(dir, "watch")).Single());
+        Assert.Equal(4, lines.Length);
+        Assert.True(lines[1].Contains(",qr,2.000,1001,") && lines[2].Contains(",no sale,") && lines[3].Contains(",unsure,"), string.Join("\n", lines));
+        var one = new CaseBook(Path.Combine(dir, "cases")).All().Single();
+        foreach (var name in new[] { "سعاد", "الخطيب", "النور", "0791234567", "079123" }) Assert.True(!one.Json.Contains(name), name + " stays in the shop");
+        Assert.True(one.Json.Contains("35.000") && one.Json.Contains("شكرا"), one.Json);
+    }
+
+    public static void TestACaseNamesNobody()
+    {
+        Assert.Equal("سسسسس سسسس المجموع 12.350", CaseFile.Text("مكتبة سعاد المجموع 12.350"));
+        Assert.Equal("Invoice 9999384  Xxxx Xxx", CaseFile.Text("Invoice 5846384  Lara Oud"));
+        Assert.Equal("12/09/2026 17:52", CaseFile.Text("12/09/2026 17:52"));
+        Assert.Equal("99-999 9122", CaseFile.Text("06-555 0122"));
+    }
 }
